@@ -1,2 +1,3 @@
 /papers/io/**/*.pdf
 /papers/ri/**/*.pdf
+__pycache__/

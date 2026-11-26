@@ -5,7 +5,7 @@ algorithm. Check the addressed operands and ordered updates as they execute.
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent
+**Status:** complete. [Replay tests](../../../tests/test_replay.py)
 
-- [ ] Verify the integer result, four reads, one write and three live words.
-- [ ] Reject insufficient capacity, missing operands and invalid update order.
+- [x] Verify the integer result, four reads, one write and three live words.
+- [x] Reject insufficient capacity, missing operands and invalid update order.

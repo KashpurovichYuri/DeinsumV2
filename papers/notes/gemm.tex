@@ -1,0 +1,189 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=23mm]{geometry}
+\usepackage{amsmath}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\sect}[1]{\par\vspace{4pt}\noindent{\large\bfseries #1}\par}
+\begin{document}
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 1}
+\begin{center}
+{\LARGE When can a $2\times2$ matrix product read each input once?}
+\end{center}
+
+\sect{1. The program and the exact question}
+Compute $C=AB$ with updates $C_{ij}\gets C_{ij}+A_{ik}B_{kj}$, in increasing
+$k$ for each $(i,j)$. One update counts as one unit of work. Fast memory starts
+empty, holds $S$ scalar words, and must contain both inputs and a distinct
+accumulator during each update. A fresh accumulator is zero without a load.
+Inputs reside in slow memory; all final outputs must be stored there. Each
+load or store costs one. Independent updates can interleave; recomputation
+and reassociation are excluded.
+
+For two values of each index, four $A$ reads, four $B$
+reads and four $C$ writes are compulsory. \textbf{Twelve transfers are
+attainable if and only if $S\ge6$.}
+
+\sect{2. A cut in the update order}
+Each of the twelve logical words occurs at exactly two of the eight updates.
+Draw an edge between those updates. At exactly twelve transfers, an input
+stays resident from its first use through its second, and an output from its
+first update through its second. A word must be live at both endpoints of
+its lifetime. At each step the resident words therefore include all edges
+whose first vertex has been reached and whose last vertex has not yet passed.
+
+\begin{center}
+\begin{minipage}[c]{0.34\linewidth}
+\setlength{\unitlength}{0.9pt}
+\begin{picture}(153,92)
+\put(24,8){\line(1,0){64}}\put(24,54){\line(1,0){64}}
+\put(24,8){\line(0,1){46}}\put(88,8){\line(0,1){46}}
+\put(47,31){\line(1,0){64}}\put(47,77){\line(1,0){64}}
+\put(47,31){\line(0,1){46}}\put(111,31){\line(0,1){46}}
+\multiput(24,8)(64,0){2}{\line(1,1){23}}
+\multiput(24,54)(64,0){2}{\line(1,1){23}}
+\multiput(24,8)(64,0){2}{\circle*{4}}\multiput(24,54)(64,0){2}{\circle*{4}}
+\multiput(47,31)(64,0){2}{\circle*{4}}\multiput(47,77)(64,0){2}{\circle*{4}}
+\put(22,8){\makebox(0,0)[r]{\scriptsize 000}}
+\put(113,77){\makebox(0,0)[l]{\scriptsize 111}}
+\put(56,5){\makebox(0,0)[t]{\scriptsize $j$ ($A$)}}
+\put(22,36){\makebox(0,0)[r]{\scriptsize $i$ ($B$)}}
+\put(103,13){\makebox(0,0)[l]{\scriptsize $k$ ($C$)}}
+\end{picture}
+\end{minipage}
+\begin{minipage}[c]{0.59\linewidth}\small
+\textbf{Figure 1.} A vertex is an update $(i,j,k)$; an edge is a shared
+word. Moving in $j$ preserves $A_{ik}$, moving in $i$ preserves $B_{kj}$,
+and moving in $k$ preserves $C_{ij}$. Only the $k$ edges impose an order.
+\end{minipage}
+\end{center}
+
+\textbf{Necessity.} Consider the first two visited vertices. If nonadjacent,
+all six incident edges cross to unvisited vertices, so six words are live.
+If adjacent, four edges cross. A third vertex can be adjacent to at most one
+of the first two (a cube contains no triangle). During its update the four
+crossing words are still needed, and at least two of its three words are new.
+Again six slots are necessary.
+
+\textbf{Attainment.} Visit the vertices in lexicographic $(i,j,k)$ order.
+Load inputs at first use, store outputs at last update, and discard words
+immediately after last use. The successive live counts are
+$3,5,6,6,6,6,5,3$. Loading earlier or retaining words longer cannot reduce
+these counts for this order.
+
+\textbf{Independent finite check.} Choosing one unfinished output's next
+update enumerates $8!/(2!)^4=2{,}520$ orders once each. Of these, 400 peak
+at six words, 1,544 at seven, 504 at eight, and 72 at nine.
+Addressed replay verifies the first minimum witness: eight reads, four writes,
+six slots, and the numerical product.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill GEMM}
+\sect{3. From the statement to a SOAP work bound}
+Let $D=[m]\times[n]\times[d]$, with $[r]=\{0,\ldots,r-1\}$ and reduction
+length $d$. For an arbitrary set of updates $H\subseteq D$, write $\alpha$,
+$\beta$, $\gamma$ for its distinct $(i,k)$, $(k,j)$, $(i,j)$ pairs. These
+are the three projections of the update in Section 1:
+\[
+\begin{array}{rcll}
+ (i,j,k)&\mapsto& A_{ik}& j\text{ may vary without changing the input},\\
+ (i,j,k)&\mapsto& B_{kj}& i\text{ may vary without changing the input},\\
+ (i,j,k)&\mapsto& C_{ij}& k\text{ advances the version at one address}.
+\end{array}
+\]
+For a box of extents $I,J,K$ the projection sizes are $IK, KJ, IJ$; work is $IJK$. Following COSMA
+Sections 5.1--5.2 and SOAP Section 4.5, introduce a \emph{projection budget}
+$X$. The continuous work problem and its relaxed solution are
+\[
+ \max IJK\quad\text{s.t. } IK+KJ+IJ\le X,
+ \qquad I=J=K=\sqrt{X/3},\qquad \chi_{\rm rel}(X)=(X/3)^{3/2}.
+\]
+Indeed, for \emph{any} set $H$, the discrete Loomis--Whitney inequality gives
+$|H|^2\le|\alpha||\beta||\gamma|$. AM--GM bounds the product by $(X/3)^3$.
+A continuous cube realizes both equalities in the box relaxation. Integer
+sizes, finite extents, and dependencies can reduce attainable work. No
+assumption about a rectangular execution is needed for the upper bound.
+
+\textbf{Why does a phase obey the budget?} A $C$ projection is an address,
+not necessarily an incoming value. To account for free zeros, count an
+\emph{analytical} read at the first update of each output. This does not
+execute a transfer. If $R$ is the actual read count, the augmented count is
+$R'=R+mn\le Q$: the real schedule already has at least $mn$ final stores.
+Let $L=X-S$ be a positive integer. Split the trace just before augmented
+reads $L+1,2L+1,\ldots$; attach intervening arithmetic to the preceding read.
+The phases have at most $L$ augmented reads each. Every projected address
+used by a phase was either resident at entry (at most $S$), read during it,
+or first created as a zero (charged once as above). Thus
+$|\alpha|+|\beta|+|\gamma|\le S+L=X$.
+
+This uses the phase-count idea of SOAP Section 2.2 with a direct address
+budget for this model. It does not identify every $C$ projection with
+a dominator or charge an actual read for initialization. If $W=mnd$ and
+$w=\min(W,\lfloor\chi_{\rm rel}(X)\rfloor)$, there must be at least
+$\lceil W/w\rceil$ phases. All except possibly the last have $L$ augmented
+reads. Consequently a sound finite bound is
+\[
+ Q\ \ge\ \max\{md+dn+mn,\ L(\lceil W/w\rceil-1)\}.
+\]
+The two terms may charge the same words and cannot simply be added.
+
+\textbf{Intensity and choice of $X$.} For a full phase the relaxed work per
+charged word is at most $\rho(X)=(X/3)^{3/2}/(X-S)$. Its logarithmic
+derivative is $3/(2X)-1/(X-S)$, with a minimum at $X=3S$. This gives
+$L=2S$, $\rho=\sqrt S/2$, and hence the leading traffic term $2W/\sqrt S$.
+Keeping the last-phase correction gives $Q\ge 2W/\sqrt S-2S$; the integer
+bound above is the one evaluated here. The relaxed cube at $X=3S$ describes
+work over a phase; its $3S$ projected words need not coexist in memory.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill GEMM}
+\sect{4. Turning the bound into an executable schedule}
+The projections suggest keeping one output tile across the reduction, as in
+the sequential construction of COSMA Section 5.2.7. Choose a square tile
+width $b$ with $b^2+2b\le S$. For each $C$ tile and each $k$ in order, load
+the associated $A$ column segment and $B$ row segment, update the tile, then
+release both input segments. Store the tile after the last $k$. Edge tiles are
+clipped. This particular schedule retains no input between tiles, so
+\[
+ Q_{\rm tile}(b)=md\lceil n/b\rceil+dn\lceil m/b\rceil+mn .
+\]
+Each input segment supplies up to $b$ uses per word. When both output extents
+are multiples of $b$, the count is $2W/b+mn$. With
+$b=\lfloor\sqrt{S+1}-1\rfloor$ it approaches the leading coefficient
+of the bound as $S$ grows and $m,n,d$ are all much larger than $\sqrt S$.
+COSMA's standing assumption $S<\min(md,dn,mn)$ excludes the tiny threshold
+at $S=6$. We compare with our own finite bound there.
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+Instance / schedule & $S$ & lower bound & reads & writes & peak\\ \hline
+$2^3$, tile $b=1$ & 3 & 12 & 16 & 4 & 3\\
+$2^3$, first/last-use witness & 6 & 12 & 8 & 4 & 6\\
+$2^3$, tile $b=2$ & 8 & 12 & 8 & 4 & 8\\
+$8^3$, tile $b=2$ & 8 & 368 & 512 & 64 & 8
+\end{tabular}
+\end{center}
+Here $r^3$ denotes $r$ values of each iteration index. Reads, writes and
+peaks are from replay; the bound column uses $X=3S$. For the last row,
+$w=\lfloor 8^{3/2}\rfloor=22$ and 24 phases are required, giving
+$23\cdot16=368$ versus the compulsory floor of 192.
+
+\textbf{What the comparison tells us.} On the tiny product the finite bound
+returns 12 at every feasible capacity. At $S=3$, at most five updates fit the
+relaxed work estimate for one phase; charging just the first of two phases
+gives six words, below the compulsory floor. For $S\ge4$ the estimate admits
+all eight updates in one phase. Neither calculation retains which edges in
+Figure 1 are simultaneously live. The two-by-two tile also holds both input
+segments whole, so it needs eight slots; a different order attains the same
+traffic with six. The exact traffic for $3\le S<6$ is not computed here.
+
+\textbf{Reproduce.} From the repository root, run
+\texttt{python3 -m gemm.exact} for the peak histogram and addressed witness,
+and \texttt{python3 -m unittest discover -s tests -v} for the replay,
+projection and comparison examples. No external Python packages are required.
+
+\textbf{Sources.} G.~Kwasniewski et al., \emph{Red--Blue Pebbling Revisited:
+Near Optimal Parallel Matrix--Matrix Multiplication} (SC 2019), Sections 5.1--5.2.
+G.~Kwasniewski et al., \emph{Pebbles, Graphs, and a Pinch of Combinatorics}
+(SPAA 2021), Sections 2.2 and 4.5. The finite address accounting above
+specifies the cold, zero-output convention of this experiment.
+\end{document}

@@ -5,8 +5,8 @@
 
 **Blocked by:** [01: Replay a length-two dot product](01-dot-replay.md) for witness verification.
 
-**Status:** ready-for-agent
+**Status:** complete. [Proof, §§1–2](../../../papers/notes/gemm.pdf) · [Search](../../../gemm/exact.py)
 
-- [ ] Prove necessity for all legal interleavings and give an attaining order.
-- [ ] Search all 2,520 orders; justify how each order's peak is determined.
-- [ ] Replay the returned witness and check peak, eight reads, four stores and output.
+- [x] Prove necessity for all legal interleavings and give an attaining order.
+- [x] Search all 2,520 orders; justify how each order's peak is determined.
+- [x] Replay the returned witness and check peak, eight reads, four stores and output.

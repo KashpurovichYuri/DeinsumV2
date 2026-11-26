@@ -5,9 +5,9 @@ three access projections, with a citation for the partition argument.
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent
+**Status:** complete. [Derivation, §3](../../../papers/notes/gemm.pdf) · [Projection tests](../../../tests/test_soap.py)
 
-- [ ] Check individual projection sizes for rectangular, unequal extents.
-- [ ] Justify the bound for nonrectangular subcomputations as well as boxes.
-- [ ] Explain how physical capacity, the partition budget, initial accumulators,
+- [x] Check individual projection sizes for rectangular, unequal extents.
+- [x] Justify the bound for nonrectangular subcomputations as well as boxes.
+- [x] Explain how physical capacity, the partition budget, initial accumulators,
       finite dimensions and the last partial phase enter the traffic statement.
