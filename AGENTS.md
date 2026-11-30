@@ -20,6 +20,9 @@ integrals and the inverse metric (Eq. 6) is a different program.
   schedule that attains it under the same assumptions. For a tiny exact search,
   explain why its search space is exhaustive and retain a witness that can be
   replayed independently to check dependencies, capacity, traffic, and output.
+- Use [GLOSSARY.md](GLOSSARY.md) for the meanings of indices, graph edges, and
+  I/O quantities. Describe each module's role and give runnable examples in
+  public docstrings where units, ordering, or memory assumptions affect use.
 - Follow COSMA/SOAP/Deinsum notation for I/O and the RI paper for chemistry.
   Identify the equation, figure, or section being used and explain any change
   of symbols or assumptions. Treat `papers/gpt/` and `papers/z-ai/` as research

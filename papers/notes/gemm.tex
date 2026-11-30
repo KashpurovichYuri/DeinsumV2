@@ -155,17 +155,32 @@ at $S=6$. We compare with our own finite bound there.
 
 \begin{center}\small
 \begin{tabular}{lrrrrr}
-Instance / schedule & $S$ & lower bound & reads & writes & peak\\ \hline
-$2^3$, tile $b=1$ & 3 & 12 & 16 & 4 & 3\\
-$2^3$, first/last-use witness & 6 & 12 & 8 & 4 & 6\\
-$2^3$, tile $b=2$ & 8 & 12 & 8 & 4 & 8\\
-$8^3$, tile $b=2$ & 8 & 368 & 512 & 64 & 8
+Square matrix size / schedule & $S$ & lower bound & reads & writes & peak\\ \hline
+$2\times2$, tile $b=1$ & 3 & 12 & 16 & 4 & 3\\
+$2\times2$, first/last-use witness & 6 & 12 & 8 & 4 & 6\\
+$2\times2$, tile $b=2$ & 8 & 12 & 8 & 4 & 8\\
+$8\times8$, tile $b=2$ & 8 & 368 & 512 & 64 & 8
 \end{tabular}
 \end{center}
-Here $r^3$ denotes $r$ values of each iteration index. Reads, writes and
-peaks are from replay; the bound column uses $X=3S$. For the last row,
-$w=\lfloor 8^{3/2}\rfloor=22$ and 24 phases are required, giving
-$23\cdot16=368$ versus the compulsory floor of 192.
+\textbf{Reading the last row.} Both input matrices are $8\times8$; the tile
+width is $b=2$ and fast memory holds $S=8$ words. Three counts answer
+different questions:
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item \emph{Compulsory floor, 192 words.} Each of the 64 entries of $A$ and
+64 of $B$ must be read. The 64 final entries of $C$ must be written;
+initializing them to zero needs no read. This gives $64+64+64=192$.
+\item \emph{Lower bound at this capacity, 368 words.} The work is
+$W=8^3=512$ updates. With $X=3S=24$, each phase covers at most
+$\lfloor(X/3)^{3/2}\rfloor=22$ updates. At least $\lceil512/22\rceil=24$
+phases are needed; the first 23 charge $X-S=16$ words each. Thus the
+bound is $\max(192,23\cdot16)=368$.
+\item \emph{Tiled schedule, 576 words.} There are $4\cdot4=16$ output tiles.
+Each takes eight reduction steps, reading two $A$ and two $B$ words at
+each step: $16\cdot8\cdot4=512$ reads, plus 64 final writes.
+\end{itemize}
+Consequently $368\le Q^\star(8)\le576$ for this product. The exact search
+in Section 2 minimizes capacity at compulsory traffic; it does not choose
+which words to evict and reload at a prescribed smaller capacity.
 
 \textbf{What the comparison tells us.} On the tiny product the finite bound
 returns 12 at every feasible capacity. At $S=3$, at most five updates fit the

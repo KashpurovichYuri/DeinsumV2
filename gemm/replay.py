@@ -1,4 +1,9 @@
-"""Execute an addressed trace. The verifier does not consult a scheduler."""
+"""Execute an addressed GEMM trace on concrete inputs in two-level memory.
+
+The slow and fast copies are tracked by word. Reduction progress is tracked
+separately so that using a stale or missing partial sum cannot pass just
+because the eventual numerical output happens to be correct.
+"""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -8,6 +13,8 @@ from .model import Gemm, Move, Update, Word
 
 @dataclass(frozen=True)
 class Replay:
+    """Final matrix, slow-memory reads and writes, and peak fast words."""
+
     output: list[list[int]]
     reads: int
     writes: int
@@ -21,7 +28,18 @@ def replay(
     capacity: int,
     trace: Iterable[Move | Update],
 ) -> Replay:
-    """First update allocates a zero accumulator; store leaves its copy resident."""
+    """Return the product and I/O observed for ``trace`` at the given capacity.
+
+    Capacity is in scalar words. Inputs start in slow memory; the first
+    update creates its zero accumulator for free. A store leaves a resident
+    copy. Raise ValueError on invalid shapes, moves, capacity, update order,
+    or missing final stores.
+
+    >>> from gemm.exact import compulsory_trace
+    >>> order = (Update(0, 0, 0), Update(0, 0, 1))
+    >>> replay(Gemm(1, 1, 2), [[2, -3]], [[4], [5]], 3, compulsory_trace(order))
+    Replay(output=[[-7]], reads=4, writes=1, peak=3)
+    """
     if capacity < 0:
         raise ValueError("negative capacity")
     slow: dict[Word, int] = {}

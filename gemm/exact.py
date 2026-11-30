@@ -1,4 +1,10 @@
-"""Minimize peak occupancy at compulsory traffic (tiny instances only)."""
+"""Find the least capacity at which every input is read and output stored once.
+
+At that traffic floor an input must remain resident between its first and
+last use. An inclusive lifetime count therefore gives the best peak for a
+fixed update order. This search varies the order; it does not optimize
+evictions or reloads for a prescribed capacity below the threshold.
+"""
 
 from collections import Counter
 from collections.abc import Iterator
@@ -8,7 +14,13 @@ from .model import Gemm, Move, Update, Word
 
 
 def legal_orders(program: Gemm) -> Iterator[tuple[Update, ...]]:
-    """At each node choose one unfinished output's unique next update."""
+    """Yield each legal update order once, keeping k ordered within each output.
+
+    Interleavings grow rapidly: even the 2-by-2 product has 2,520 orders.
+
+    >>> sum(1 for _ in legal_orders(Gemm(1, 2, 2)))
+    6
+    """
     progress = dict.fromkeys(program.outputs(), 0)
     prefix: list[Update] = []
     length = program.rows * program.cols * program.depth
@@ -29,7 +41,13 @@ def legal_orders(program: Gemm) -> Iterator[tuple[Update, ...]]:
 
 
 def live_counts(order: tuple[Update, ...]) -> tuple[int, ...]:
-    """At compulsory traffic, each word spans its first through last update."""
+    """Count words that must be resident *during* each update of a legal order.
+
+    Include both endpoints of each lifetime and the accumulator on first use.
+
+    >>> live_counts((Update(0, 0, 0), Update(0, 0, 1)))
+    (3, 3)
+    """
     first: dict[Word, int] = {}
     last: dict[Word, int] = {}
     for t, update in enumerate(order):
@@ -44,7 +62,11 @@ def live_counts(order: tuple[Update, ...]) -> tuple[int, ...]:
 
 
 def compulsory_trace(order: tuple[Update, ...]) -> Iterator[Move | Update]:
-    """Load on first use; store final outputs and release words on last use."""
+    """Yield an addressed trace for a complete legal order at compulsory traffic.
+
+    Inputs load on first use. Each update's new accumulator is implicit;
+    an output is stored and released immediately after its last update.
+    """
     remaining = Counter(word for update in order for word in update.words())
     resident = set()
     for update in order:
@@ -66,13 +88,19 @@ def compulsory_trace(order: tuple[Update, ...]) -> Iterator[Move | Update]:
 
 @dataclass(frozen=True)
 class Threshold:
+    """Minimum capacity in words, an attaining order, and order counts by peak."""
+
     capacity: int
     order: tuple[Update, ...]
     histogram: dict[int, int]  # peak words -> number of legal orders
 
 
 def search_threshold(program: Gemm) -> Threshold:
-    """Exhaustive: the number of interleavings grows factorially."""
+    """Minimize peak words over every legal order; intended for tiny domains.
+
+    >>> search_threshold(Gemm(2, 2, 2)).histogram
+    {6: 400, 7: 1544, 8: 504, 9: 72}
+    """
     histogram = Counter()
     best_order = None
     best_peak = None
