@@ -1,6 +1,8 @@
 # Indexed GEMM: one statement, two graph views
 
-**Status:** ready-for-agent (ticket breakdown pending review).
+**Tickets:** [Replay an indexed statement](issues/01-indexed-replay.md) ·
+[Recover the exact and tiled results](issues/02-indexed-schedules.md) ·
+[Generate both graph views](issues/03-graph-views.md).
 
 ## Problem statement
 

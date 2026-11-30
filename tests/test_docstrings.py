@@ -2,10 +2,10 @@
 
 import doctest
 
-from gemm import exact, model, replay, soap
+from gemm import exact, graphs, model, replay, soap
 
 
 def load_tests(loader, tests, pattern):
-    for module in (model, replay, exact, soap):
+    for module in (model, replay, exact, soap, graphs):
         tests.addTests(doctest.DocTestSuite(module))
     return tests

@@ -35,23 +35,31 @@ def replay(
     copy. Raise ValueError on invalid shapes, moves, capacity, update order,
     or missing final stores.
 
+    Supply each input in its declared axis order (e.g. n-by-d for ``jk``).
+    The returned matrix is indexed by the logical output pair (i,j).
+
     >>> from gemm.exact import compulsory_trace
     >>> order = (Update(0, 0, 0), Update(0, 0, 1))
     >>> replay(Gemm(1, 1, 2), [[2, -3]], [[4], [5]], 3, compulsory_trace(order))
     Replay(output=[[-7]], reads=4, writes=1, peak=3)
+
+    >>> from gemm.model import Access, GemmStatement
+    >>> from gemm.soap import tiled_trace
+    >>> p = Gemm(1, 3, 2, GemmStatement(right=Access("T", "jk")))
+    >>> replay(p, [[2, -1]], [[4, 1], [3, 6], [0, -2]], 3, tiled_trace(p, 1))
+    Replay(output=[[7, 0, 2]], reads=12, writes=3, peak=3)
     """
     if capacity < 0:
         raise ValueError("negative capacity")
     slow: dict[Word, int] = {}
-    for name, matrix, rows, cols in (
-        ("A", a, program.rows, program.depth),
-        ("B", b, program.depth, program.cols),
-    ):
+    left_tensor, right_tensor, _ = program.tensors
+    for tensor, matrix in ((left_tensor, a), (right_tensor, b)):
+        rows, cols = tensor.shape
         if len(matrix) != rows or any(len(row) != cols for row in matrix):
-            raise ValueError(f"wrong shape for {name}")
+            raise ValueError(f"wrong shape for {tensor.name}: expected {tensor.shape}")
         for i, row in enumerate(matrix):
             for j, value in enumerate(row):
-                slow[Word(name, i, j)] = value
+                slow[Word(tensor.name, i, j)] = value
 
     fast: dict[Word, int] = {}
     progress = dict.fromkeys(program.outputs(), 0)
@@ -60,7 +68,7 @@ def replay(
         if isinstance(op, Update):
             if not program.contains(op) or progress[op.i, op.j] != op.k:
                 raise ValueError(f"out-of-domain or out-of-order update: {op}")
-            left, right, dest = op.words()
+            left, right, dest = program.statement.words(op)
             if left not in fast or right not in fast:
                 raise ValueError(f"nonresident operand: {op}")
             if op.k == 0:
@@ -90,8 +98,10 @@ def replay(
         if peak > capacity:
             raise ValueError(f"capacity {capacity} exceeded at {op}")
 
+    output = [[] for _ in range(program.rows)]
     for (i, j), steps in progress.items():
-        if steps != program.depth or Word("C", i, j) not in slow:
-            raise ValueError(f"unfinished or unstored output C[{i},{j}]")
-    output = [[slow[Word("C", i, j)] for j in range(program.cols)] for i in range(program.rows)]
+        dest = program.statement.output.word(Update(i, j, 0))
+        if steps != program.depth or dest not in slow:
+            raise ValueError(f"unfinished or unstored output {dest}")
+        output[i].append(slow[dest])
     return Replay(output, reads, writes, peak)

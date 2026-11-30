@@ -22,6 +22,12 @@ The program specifies which values must be computed. A schedule specifies when t
 
 ## Graph views
 
+**Vertex**: A graph element representing a specified object. In the sharing cube every vertex is an update; in the **scalar computational DAG** vertices also represent input values.
+
+**Edge**: A connection between two **vertices**. In the cube an undirected edge labels their shared **logical address**; in the DAG an arrow $u\to v$ means that $v$ consumes a value supplied by $u$.
+
+**Hyperedge**: One relationship incident to a set of **vertices**, rather than necessarily a pair. For example, $A_{00}$ labels one group of eight consumers in the $8\times8$ product; it does not order those consumers or require eight copies of the input.
+
 **Scalar computational DAG**: A directed acyclic graph of scalar inputs and computations, with edges from the source of a **value version** to the update that consumes it. Two updates consuming the same input have a common predecessor; that alone imposes no order between them.
 
 **Address-sharing hyperedge**: The set of **iteration points** accessing one **logical address**. In the $2\times2$ GEMM cube each such set has two vertices and can be drawn as an ordinary edge; its meaning is shared storage, not a producer–consumer dependency.

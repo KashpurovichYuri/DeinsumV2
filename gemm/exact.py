@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .model import Gemm, Move, Update, Word
+from .model import STANDARD_GEMM, Gemm, GemmStatement, Move, Update, Word
 
 
 def legal_orders(program: Gemm) -> Iterator[tuple[Update, ...]]:
@@ -40,7 +40,7 @@ def legal_orders(program: Gemm) -> Iterator[tuple[Update, ...]]:
     yield from visit()
 
 
-def live_counts(order: tuple[Update, ...]) -> tuple[int, ...]:
+def live_counts(order: tuple[Update, ...], statement: GemmStatement = STANDARD_GEMM) -> tuple[int, ...]:
     """Count words that must be resident *during* each update of a legal order.
 
     Include both endpoints of each lifetime and the accumulator on first use.
@@ -51,7 +51,7 @@ def live_counts(order: tuple[Update, ...]) -> tuple[int, ...]:
     first: dict[Word, int] = {}
     last: dict[Word, int] = {}
     for t, update in enumerate(order):
-        for word in update.words():
+        for word in statement.words(update):
             first.setdefault(word, t)
             last[word] = t
     counts = [0] * len(order)
@@ -61,16 +61,19 @@ def live_counts(order: tuple[Update, ...]) -> tuple[int, ...]:
     return tuple(counts)
 
 
-def compulsory_trace(order: tuple[Update, ...]) -> Iterator[Move | Update]:
+def compulsory_trace(
+    order: tuple[Update, ...], statement: GemmStatement = STANDARD_GEMM
+) -> Iterator[Move | Update]:
     """Yield an addressed trace for a complete legal order at compulsory traffic.
 
-    Inputs load on first use. Each update's new accumulator is implicit;
+    Pass the order's statement for nonstandard operand maps. Inputs load on
+    first use. Each update's new accumulator is implicit;
     an output is stored and released immediately after its last update.
     """
-    remaining = Counter(word for update in order for word in update.words())
+    remaining = Counter(word for update in order for word in statement.words(update))
     resident = set()
     for update in order:
-        left, right, dest = update.words()
+        left, right, dest = statement.words(update)
         for word in (left, right):
             if word not in resident:
                 yield Move("load", word)
@@ -93,6 +96,11 @@ class Threshold:
     capacity: int
     order: tuple[Update, ...]
     histogram: dict[int, int]  # peak words -> number of legal orders
+    statement: GemmStatement = STANDARD_GEMM
+
+    def trace(self) -> Iterator[Move | Update]:
+        """Emit the witness with the operand names and maps used in the search."""
+        return compulsory_trace(self.order, self.statement)
 
 
 def search_threshold(program: Gemm) -> Threshold:
@@ -105,12 +113,12 @@ def search_threshold(program: Gemm) -> Threshold:
     best_order = None
     best_peak = None
     for order in legal_orders(program):
-        peak = max(live_counts(order))
+        peak = max(live_counts(order, program.statement))
         histogram[peak] += 1
         if best_peak is None or peak < best_peak:
             best_peak, best_order = peak, order
     assert best_peak is not None and best_order is not None
-    return Threshold(best_peak, best_order, dict(sorted(histogram.items())))
+    return Threshold(best_peak, best_order, dict(sorted(histogram.items())), program.statement)
 
 
 if __name__ == "__main__":
@@ -119,7 +127,7 @@ if __name__ == "__main__":
     gemm = Gemm(2, 2, 2)
     result = search_threshold(gemm)
     print("Peak words -> number of orders:", result.histogram)
-    trace = tuple(compulsory_trace(result.order))
+    trace = tuple(result.trace())
     for op in trace:
         print(op)
     print(replay(gemm, [[1, 2], [3, 4]], [[5, 6], [7, 8]], result.capacity, trace))

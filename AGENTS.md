@@ -31,6 +31,7 @@ integrals and the inverse metric (Eq. 6) is a different program.
 ## Working together
 
 Review one mathematical milestone at a time: discuss the spec, agree on tickets,
-then implement. Keep paper figures tied to a derivation or a replayable schedule.
+then implement. Use the `codebase-design` skill when changing code or writing
+about its interfaces. Keep paper figures tied to a derivation or a replayable schedule.
 Defer the general SOAP engine, RI-K, and distributed execution until the
 sequential examples they depend on are understood.

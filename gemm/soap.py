@@ -8,7 +8,7 @@ for the projection budget and the input traffic of clipped edge tiles.
 from collections.abc import Iterator
 from math import isqrt
 
-from .model import Gemm, Move, Update, Word
+from .model import Gemm, Move, Update
 
 
 def phase_bound(program: Gemm, capacity: int) -> int:
@@ -24,7 +24,7 @@ def phase_bound(program: Gemm, capacity: int) -> int:
     if capacity < 3:
         raise ValueError("a scalar update requires at least three words")
     work = program.rows * program.cols * program.depth
-    compulsory = program.rows * program.depth + program.depth * program.cols + program.rows * program.cols
+    compulsory = sum(tensor.size for tensor in program.tensors)
     # floor((X/3)**(3/2)) at X=3S, rounded exactly even for large integers.
     updates_per_phase = min(work, isqrt(capacity**3))
     full_phases = (work - 1) // updates_per_phase
@@ -47,12 +47,16 @@ def tiled_trace(program: Gemm, block: int) -> Iterator[Move | Update]:
     """
     if block < 1:
         raise ValueError("block width must be positive")
+    stmt = program.statement
     for i0 in range(0, program.rows, block):
         rows = range(i0, min(i0 + block, program.rows))
         for j0 in range(0, program.cols, block):
             cols = range(j0, min(j0 + block, program.cols))
             for k in range(program.depth):
-                panel = [Word("A", i, k) for i in rows] + [Word("B", k, j) for j in cols]
+                # Each input projection ignores one output axis; any coordinate
+                # on that axis gives the same segment.
+                panel = [stmt.left.word(Update(i, j0, k)) for i in rows]
+                panel.extend(stmt.right.word(Update(i0, j, k)) for j in cols)
                 for word in panel:
                     yield Move("load", word)
                 for i in rows:
@@ -62,6 +66,6 @@ def tiled_trace(program: Gemm, block: int) -> Iterator[Move | Update]:
                     yield Move("drop", word)
             for i in rows:
                 for j in cols:
-                    dest = Word("C", i, j)
+                    dest = stmt.output.word(Update(i, j, 0))
                     yield Move("store", dest)
                     yield Move("drop", dest)

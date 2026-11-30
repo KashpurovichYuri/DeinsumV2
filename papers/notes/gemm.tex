@@ -1,6 +1,8 @@
 \documentclass[11pt]{article}
 \usepackage[a4paper,margin=23mm]{geometry}
 \usepackage{amsmath}
+\usepackage{graphicx}
+\graphicspath{{papers/notes/}}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{5pt}
 \newcommand{\sect}[1]{\par\vspace{4pt}\noindent{\large\bfseries #1}\par}
@@ -24,38 +26,21 @@ reads and four $C$ writes are compulsory. \textbf{Twelve transfers are
 attainable if and only if $S\ge6$.}
 
 \sect{2. A cut in the update order}
-Each of the twelve logical words occurs at exactly two of the eight updates.
-Draw an edge between those updates. At exactly twelve transfers, an input
-stays resident from its first use through its second, and an output from its
-first update through its second. A word must be live at both endpoints of
-its lifetime. At each step the resident words therefore include all edges
-whose first vertex has been reached and whose last vertex has not yet passed.
+Each of the twelve words occurs at two of the eight updates. At compulsory
+traffic it must stay resident from the first update through the second,
+including both endpoints. Thus an edge in Figure~1a counts as a live word
+from the visit to its first vertex through the visit to its last.
 
-\begin{center}
-\begin{minipage}[c]{0.34\linewidth}
-\setlength{\unitlength}{0.9pt}
-\begin{picture}(153,92)
-\put(24,8){\line(1,0){64}}\put(24,54){\line(1,0){64}}
-\put(24,8){\line(0,1){46}}\put(88,8){\line(0,1){46}}
-\put(47,31){\line(1,0){64}}\put(47,77){\line(1,0){64}}
-\put(47,31){\line(0,1){46}}\put(111,31){\line(0,1){46}}
-\multiput(24,8)(64,0){2}{\line(1,1){23}}
-\multiput(24,54)(64,0){2}{\line(1,1){23}}
-\multiput(24,8)(64,0){2}{\circle*{4}}\multiput(24,54)(64,0){2}{\circle*{4}}
-\multiput(47,31)(64,0){2}{\circle*{4}}\multiput(47,77)(64,0){2}{\circle*{4}}
-\put(22,8){\makebox(0,0)[r]{\scriptsize 000}}
-\put(113,77){\makebox(0,0)[l]{\scriptsize 111}}
-\put(56,5){\makebox(0,0)[t]{\scriptsize $j$ ($A$)}}
-\put(22,36){\makebox(0,0)[r]{\scriptsize $i$ ($B$)}}
-\put(103,13){\makebox(0,0)[l]{\scriptsize $k$ ($C$)}}
-\end{picture}
-\end{minipage}
-\begin{minipage}[c]{0.59\linewidth}\small
-\textbf{Figure 1.} A vertex is an update $(i,j,k)$; an edge is a shared
-word. Moving in $j$ preserves $A_{ik}$, moving in $i$ preserves $B_{kj}$,
-and moving in $k$ preserves $C_{ij}$. Only the $k$ edges impose an order.
-\end{minipage}
-\end{center}
+{\centering\includegraphics[width=0.98\linewidth]{gemm-views.pdf}\par}
+{\small \textbf{Figure 1.} Both views come from one indexed statement.
+The label $ijk$ identifies an update. (a) Each line joins the two updates
+using the indicated address: changing $j$ preserves $A$, $i$ preserves $B$,
+and $k$ preserves $C$. For longer axes one address labels a whole group
+(a hyperedge). (b) Arrows carry values. $A_{00}$ feeds both 000 and 010;
+neither must precede the other. In contrast, 001 needs the first version
+of $C_{00}$ produced by 000. $0[C]$ denotes a free initial zero. The dashed
+successor lies outside the three selected updates; other uses of input
+vertices are omitted.}\par
 
 \textbf{Necessity.} Consider the first two visited vertices. If nonadjacent,
 all six incident edges cross to unvisited vertices, so six words are live.
@@ -70,11 +55,10 @@ immediately after last use. The successive live counts are
 $3,5,6,6,6,6,5,3$. Loading earlier or retaining words longer cannot reduce
 these counts for this order.
 
-\textbf{Independent finite check.} Choosing one unfinished output's next
-update enumerates $8!/(2!)^4=2{,}520$ orders once each. Of these, 400 peak
-at six words, 1,544 at seven, 504 at eight, and 72 at nine.
-Addressed replay verifies the first minimum witness: eight reads, four writes,
-six slots, and the numerical product.
+\textbf{Independent check.} Choosing any unfinished output's next update
+enumerates $8!/(2!)^4=2{,}520$ orders once each. Of these, 400 peak at six
+words, 1,544 at seven, 504 at eight, and 72 at nine. Replay verifies the
+six-word witness: eight reads, four writes, and the numerical product.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill GEMM}
@@ -133,6 +117,16 @@ $L=2S$, $\rho=\sqrt S/2$, and hence the leading traffic term $2W/\sqrt S$.
 Keeping the last-phase correction gives $Q\ge 2W/\sqrt S-2S$; the integer
 bound above is the one evaluated here. The relaxed cube at $X=3S$ describes
 work over a phase; its $3S$ projected words need not coexist in memory.
+
+\textbf{Check by relabeling an input.} Supply $T$ with $T_{jk}=B_{kj}$ and
+change the right access to $(i,j,k)\mapsto T_{jk}$. At extents
+$(m,n,d)=(2,3,5)$, point $(1,2,4)$ now reads $T_{2,4}$ in place of
+$B_{4,2}$. The projection sizes remain $(10,15,6)$: transposition is a
+bijection on the right input addresses. Each trace can be relabeled the
+same way without changing its live sets' sizes or its arithmetic. With
+tile width two, both traces replay with 35 reads, six writes and peak eight.
+This comparison starts with the designated input in slow memory; no
+transpose operation is part of either program.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill GEMM}
