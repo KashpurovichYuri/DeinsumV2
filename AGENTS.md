@@ -1,6 +1,9 @@
 # Sequential I/O for tensor contractions
 
-Start with classical GEMM, then use Deinsum's MTTKRP example to study fusion.
+Declare each supported dense, ordered contraction once; derive projections,
+dependencies and replay checks from that declaration. From classical GEMM,
+test fusion on the [two-statement example](.scratch/ordered-contractions/spec.md)
+before Deinsum's MTTKRP.
 The first chemistry target is **dense RI-TJ** (Eq. 9 of the paper in `papers/ri/`):
 one Coulomb build with the transformed three-center integrals supplied. Keep
 the auxiliary index and both atomic-orbital indices explicit. RI-J with raw
@@ -30,8 +33,9 @@ integrals and the inverse metric (Eq. 6) is a different program.
 
 ## Working together
 
-Review one mathematical milestone at a time: discuss the spec, agree on tickets,
-then implement. Use the `codebase-design` skill when changing code or writing
+Review one mathematical milestone at a time: use `to-spec` to formulate the
+problem and `to-tickets` to agree on tasks before implementation. Use the
+`codebase-design` skill when changing code or writing
 about its interfaces. Keep paper figures tied to a derivation or a replayable schedule.
 Defer the general SOAP engine, RI-K, and distributed execution until the
 sequential examples they depend on are understood.

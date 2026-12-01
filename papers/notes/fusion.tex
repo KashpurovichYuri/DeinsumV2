@@ -1,0 +1,116 @@
+\documentclass[11pt]{article}
+\pdfminorversion=7
+\usepackage[a4paper,margin=23mm]{geometry}
+\usepackage{amsmath,graphicx,booktabs}
+\graphicspath{{papers/notes/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\begin{document}
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 2}
+\begin{center}
+{\LARGE When does an intermediate need a store?}
+\end{center}
+\textbf{Tiny result.} At two values of each index, the compulsory 14 transfers
+are attainable if and only if $S\ge 6$ scalar words.
+
+\textbf{Fix the computation.} Supply $T_{ijk},v_k,w_j$ in slow memory.
+For positive extents $I,J,K$, compute
+\[
+  h_{ij}=\sum_{k=0}^{K-1}T_{ijk}v_k,\qquad
+  y_i=\sum_{j=0}^{J-1}h_{ij}w_j .
+\]
+Only $y$ must finish in slow memory. A scalar update is a multiply--accumulate
+with both operands and a distinct accumulator in initially empty fast memory
+of capacity $S$ words. The first accumulator version is zero without a read.
+Reductions advance in the indicated order; no reassociation or recomputation.
+
+\textbf{From statements to access sets.} Write $[I]=\{0,\ldots,I-1\}$.
+Statement $H$ has domain $[I]\times[J]\times[K]$ and maps $(i,j,k)$ to
+$T_{ijk},v_k,h_{ij}$. Statement $Y$ has domain $[I]\times[J]$ and maps
+$(i,j)$ to $h_{ij},w_j,y_i$. The work is $IJK+IJ$ updates. For a rectangular
+block of $a,b,c$ index values in $H$, the image sizes are $abc,c,ab$.
+They count distinct addresses, not simultaneous residence or transfers.
+In particular, fixing $(i,j)$ and varying $k$ creates $K$ successive values
+at just one $h$ address. $Y(i,j)$ consumes the version from $H(i,j,K-1)$
+and, for $j>0$, follows $Y(i,j-1)$. The rest of $h$ need not be complete.
+
+\begin{center}\includegraphics[width=.88\linewidth]{fusion-sdg.pdf}\end{center}
+{\small\textbf{Figure 1.} The array-level graph is generated from the two
+statements. Arrows label reads; self-edges denote accumulator versions. Cut
+between $h$ and $y$ to study the separate groups $\{\{h\},\{y\}\}$, or put
+them in one group $\{\{h,y\}\}$. Neither grouping specifies memory moves.}
+
+\textbf{A sequential lower bound.} Every input word is used at least once.
+Every final output word must be written at least once. Hence
+\[
+Q\ \ge\ Q_0=IJK+K+J+I .
+\]
+This excludes $h$: no initial or final copy of it is required. A schedule that
+stores and releases every $h_{ij}$ before starting $Y$ incurs at least $2IJ$
+additional transfers. Merely finishing the producer first does not imply this
+cost if some values remain resident.
+
+\newpage
+\textbf{Two hand schedules.} At $I=J=K=2$, stream each $T$ once.
+For the separate schedule, traverse $i,j,k$ for $H$, keeping $v$ between
+uses; store and release each completed $h$. Traverse $i,j$ for $Y$, loading
+each $h$ and retaining $w$ between uses. Peak: two $v$'s, one $T$, one $h$
+in the producer (at most four in the consumer).
+For the fused schedule, preload both vectors, finish one $h_{ij}$ at a time,
+use it immediately in $Y$, then drop it. Peak: four vector words and one
+each of $y,h,T$. Both schedules store each completed $y$ once.
+\begin{center}
+\begin{tabular}{lrrrr}\toprule
+Schedule & Reads & Writes & $Q$ & Peak words\\\midrule
+Store and reload all $h$ & 16 & 6 & 22 & 4\\
+Fuse, preload vectors & 12 & 2 & 14 & 7\\\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Which peak is necessary at $Q_0$?} An input can be loaded only once,
+a final output stored only once, and no intermediate spilled. In any fixed
+legal order, each touched address must therefore stay resident from its first
+touch through its last, including both endpoints. Conversely, loading inputs
+on first use, creating zeros on first update, storing final outputs on last
+use and immediately releasing dead words attains exactly those lifetimes.
+Hence minimizing their peak is sufficient as well as necessary.
+
+For a prefix with completed point set $D$, let $L(D)$ contain the addresses
+touched both in $D$ and outside it. A point $p$ is ready when it is outside
+$D$ and all its scalar predecessors are in $D$. Writing $A(p)$ for the three
+addresses at the update, the least possible peak from this cut onward is
+\[
+ F(D)=\min_{p\ {\rm ready}}\max\bigl\{|L(D)\cup A(p)|,\,
+ F(D\cup\{p\})\bigr\},\qquad F(D_{\rm all})=0 .
+\]
+Every legal continuation starts with one of these points; every such choice
+respects the dependencies. Memoizing by $D$ preserves all choices because
+readiness and $L(D)$ depend only on the set. Evaluation gives $F(\emptyset)=6$.
+
+\textbf{Independent count.} For one $i$, each $j$ contributes a three-point
+chain $H(i,j,0),H(i,j,1),Y(i,j)$. Interleave the two chains, with
+$Y(i,1)$ last because $Y$ is ordered in $j$: there are $\binom{5}{3}=10$
+choices. Interleave two independent rows, giving $\binom{12}{6}10^2=92{,}400$
+orders. Counting inclusive lifetimes directly for each produces 3,516 orders
+with peak six, 65,124 with seven, and 23,760 with eight. None fits in five.
+
+\textbf{Replayable six-word witness.} Subscripts identify iteration points.
+Load on first use and release on last use as above:
+\[
+\begin{array}{c|rrrrrrrrrrrr}
+ &H_{000}&H_{001}&H_{010}&H_{011}&Y_{00}&Y_{01}&H_{100}&H_{101}&Y_{10}&H_{110}&H_{111}&Y_{11}\\
+\text{live} &3&4&5&5&6&6&6&6&6&6&5&3
+\end{array}
+\]
+For $T_{ijk}=1+4i+2j+k$, $v=(2,-1)$ and $w=(3,-2)$, replay returns
+$y=(-4,0)$ with 12 reads and two writes. Run
+\texttt{python3 -m contractions.examples} from the repository root to
+replay this fixed order as well as the hand schedules.
+
+\textbf{Sources.} SOAP (Kwasniewski et al., 2021), Fig.~2 and
+\S\S3--6: statement domains, access images, versions and the symbolic
+dependence graph. Deinsum (Ziogas et al., 2022), \S IV-E and Fig.~4:
+derive separate and fused groupings from the graph. Here the path is supplied
+and $Q$ counts sequential scalar reads plus writes; no parallel decomposition
+or recomputation is used.
+\end{document}

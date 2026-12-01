@@ -30,6 +30,10 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Scalar computational DAG**: A directed acyclic graph of scalar inputs and computations, with edges from the source of a **value version** to the update that consumes it. Two updates consuming the same input have a common predecessor; that alone imposes no order between them.
 
+**Symbolic dependence graph** (SDG, SOAP §6): A directed graph with tensors as vertices. An edge from one tensor to another identifies an access by which a statement reads the former to update the latter. An accumulator self-edge represents reading its previous version; individual versions form an acyclic chain in the scalar computational DAG.
+
+**Intermediate**: A tensor produced inside the program that is not a required final output. Its value may pass directly from producer to consumer in fast memory. After its last use it need not be stored.
+
 **Address-sharing hyperedge**: The set of **iteration points** accessing one **logical address**. In the $2\times2$ GEMM cube each such set has two vertices and can be drawn as an ordinary edge; its meaning is shared storage, not a producer–consumer dependency.
 
 ## Memory and schedules

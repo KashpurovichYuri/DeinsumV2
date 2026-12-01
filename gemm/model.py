@@ -11,8 +11,10 @@ True
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import product
-from math import prod
 from typing import Literal, NamedTuple
+
+from contractions.model import Access as Projection
+from contractions.model import Program, Statement, Tensor
 
 
 class Word(NamedTuple):
@@ -36,20 +38,7 @@ class Update(NamedTuple):
 
 
 @dataclass(frozen=True)
-class Tensor:
-    """A named dense tensor with an ordered shape, independent of its values."""
-
-    name: str
-    shape: tuple[int, ...]
-
-    @property
-    def size(self) -> int:
-        """Number of distinct words in the full tensor."""
-        return prod(self.shape)
-
-
-@dataclass(frozen=True)
-class Access:
+class Access(Projection):
     """Coordinate projection onto a named tensor, in declared axis order.
 
     Apply the same projection to an iteration point to find its address or
@@ -60,12 +49,9 @@ class Access:
     (2, 4)
     """
 
-    name: str
-    axes: str
-
-    def coordinates(self, ijk: tuple[int, int, int]) -> tuple[int, ...]:
+    def coordinates(self, ijk: tuple[int, ...], axes: str = "ijk") -> tuple[int, ...]:
         """Project coordinates (or extents) in i,j,k order onto the tensor axes."""
-        return tuple(ijk["ijk".index(axis)] for axis in self.axes)
+        return super().coordinates(ijk, axes)
 
     def word(self, point: Update) -> Word:
         """Apply a GEMM matrix access to a point and label the resulting word."""
@@ -131,11 +117,16 @@ class Gemm:
         return product(range(self.rows), range(self.cols))
 
     @property
+    def program(self) -> Program:
+        """Same ordered declaration consumed by multi-statement analysis and replay."""
+        s = self.statement
+        return Program(dict(i=self.rows, j=self.cols, k=self.depth),
+                       (Statement(s.left, s.right, s.output, "k"),), (s.output.name,))
+
+    @property
     def tensors(self) -> tuple[Tensor, ...]:
         """Full-domain projections in operand order, without enumerating points."""
-        extents = self.rows, self.cols, self.depth
-        accesses = self.statement.left, self.statement.right, self.statement.output
-        return tuple(Tensor(access.name, access.coordinates(extents)) for access in accesses)
+        return tuple(self.program.tensors.values())
 
     def points(self) -> Iterator[Update]:
         """Yield scalar updates in lexicographic (i,j,k) order for finite examples."""
