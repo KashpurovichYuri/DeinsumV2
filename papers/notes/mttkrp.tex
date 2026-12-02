@@ -1,0 +1,138 @@
+\documentclass[10pt]{article}
+\pdfminorversion=7
+\usepackage[a4paper,margin=21mm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs}
+\graphicspath{{papers/notes/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\begin{document}
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 3}
+\begin{center}{\LARGE MTTKRP: when should we keep the product?}\end{center}
+
+\textbf{The fixed path.} Use Deinsum (Ziogas et al., 2022), \S IV-E,
+Fig.~4, with inputs $v,w,t$ and only $u$ required in slow memory:
+\[
+ x_{jk\ell}=v_{j\ell}w_{k\ell},\qquad
+ u_{i\ell}=\sum_{j,k}t_{ijk}x_{jk\ell}.
+\]
+The first statement has domain $(j,k,\ell)$ and no reduction; the second has
+domain $(i,j,k,\ell)$ and reduces in increasing $(j,k)$, $k$ faster. This
+order is our choice. Both are updates of fresh zero accumulators, initially
+free of I/O. Both operands and the distinct result must coexist. Fast memory
+starts empty and holds $S$ scalar words. No reassociation or recomputation.
+With full extents $N_i,N_j,N_k,N_\ell$, write $P=N_jN_kN_\ell$ for the
+product updates and $W=N_iP$ for the consumer updates.
+
+{\centering\includegraphics[height=44mm,width=.98\linewidth,keepaspectratio]{mttkrp-graph.pdf}\par}
+{\small\textbf{Figure 1.} The array graph shows distinct-tensor edges derived from the accesses;
+the accumulator chain of $u$ is implicit. The scalar excerpt shows that a
+single $x$ feeds two rows at extents two. Consuming it once does not make it dead.}
+
+\textbf{A lower bound and three ways to schedule.} Every input must be read
+and every output stored, so $Q\ge Q_0=N_iN_jN_k+N_jN_\ell+N_kN_\ell+N_iN_\ell$.
+Storing and releasing the entire $x$ costs another $2P$ for its round trip.
+Alternatively keep $x$ resident, or produce one $x$ and immediately visit all its
+$i$ consumers. For the latter, partition $\ell$ into slabs of width $b$,
+release all words between slabs, and visit $j,k,\ell,i$ within each slab.
+Only $t$ is shared between slabs. First-use loads and last-use releases give
+\[
+ Q(b)=Q_0+(\lceil N_\ell/b\rceil-1)N_iN_jN_k .
+\]
+Replay determines the peak; the formula counts transfers, not live slots.
+
+\begin{center}\begin{tabular}{lrrrr}\toprule
+All four extents two & Reads & Writes & $Q$ & Peak words\\\midrule
+All $x$ first; store and release &24&12&36&10\\
+All $x$ first; retain until last use &16&4&20&11\\
+Immediate reuse, $b=1$ &24&4&28&6\\
+Immediate reuse, $b=2$ &16&4&20&12\\\bottomrule
+\end{tabular}\end{center}
+
+\textbf{Which parameter is optimal?} At $S=11$, exhaustive width selection
+returns $b=1$ and $Q=28$. The retained-$x$ schedule does better: $Q=20=Q_0$.
+At $S=12$, $b=2$ attains that floor too. All four traces return
+$u=\left(\begin{smallmatrix}58&39\\67&49\end{smallmatrix}\right)$ for the
+signed example in \texttt{python3 -m contractions.mttkrp}.
+
+\textbf{Tiny global result: $Q_0$ is attainable iff $S\ge11$.} At $Q_0$,
+each address stays live from first through last touch, both included: a
+reload or intermediate spill would exceed the floor. These lifetimes are
+attainable by loading just in time and releasing on last use. For each
+completed update set $D$, the live words crossing the cut are precisely
+those touched on both sides. Try every point $p$ whose predecessors are in
+$D$ and which is not yet in $D$. The immediate peak is the size of the
+union of the crossing words and $p$'s three words. Minimize its maximum
+with the optimal suffix peak at $D\cup\{p\}$ (empty suffix: zero).
+This exhausts the legal orders; caching by $D$ preserves both readiness and
+peak costs. The search counts $619{,}518{,}072{,}549{,}376$ orders and
+returns eleven. To replay a witness without searching, visit all $x$ in
+$j,k,\ell$ order, then all $u$ in $i,j,k,\ell$ order, as \emph{one} group.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill MTTKRP}
+\begin{center}{\Large What follows from Figure 4's projection budget?}\end{center}
+
+\textbf{Check the printed optimization.} Write $I,J,K,L$ for rectangular
+block lengths, distinct from full extents. A block has $IJKL$ consumer
+updates and touches $IJK$ words of $t$, $JL$ of $v$, $KL$ of $w$, and
+$IL$ of $u$ when its products are made locally. Fig.~4 prints
+\[
+ \max IJKL \qquad\text{s.t.}\qquad IJK+JL+KL\le X .
+\]
+Here $X$ is a projection budget, not the instantaneous capacity $S$.
+The reported parameters do not maximize this constraint as printed.
+Take $S=8$, $X=5S/2=20$ and full extents large enough to avoid clipping.
+The reported $(2,2,2,2)$ costs $8+4+4=16$ and gives work 16.
+The feasible $(2,2,2,3)$ costs $8+6+6=20$ and gives 24.
+This tests the displayed implication; it is not a counterexample schedule
+to the paper's parallel result.
+
+\textbf{A relaxation that does yield those parameters.} Charge the output
+projection $IL$ too. Write $a=IJK,\ b=JL,\ c=KL,\ d=IL$. The exact identity
+$IJKL=a^{2/3}(bcd)^{1/3}$ and weighted AM--GM under
+$a+b+c+d\le X$ give
+\[
+ IJKL\le f(X)=(2X/5)^{2/3}(X/5).
+\]
+Equality needs $a=2X/5$ and $b=c=d=X/5$, hence $I=J=K=(2X/5)^{1/3}$
+and $L=I^2/2$. For the continuous relaxation $f(X)/(X-S)$, the minimum
+over $X>S$ is at $X=5S/2$ (log derivative $5/(3X)-1/(X-S)$). This
+recovers $I=J=K=S^{1/3}$ and $L=S^{2/3}/2$. It does not show that an
+integer tile with those lengths fits in fast memory.
+
+\textbf{A bound for arbitrary sequential phases.} Using the phase-count idea
+of SOAP (Kwasniewski et al., 2021), \S\S2,4, count an augmented read at
+the first update of each $u$. This does not execute a transfer: augmented
+reads total at most $Q$, since each $u$ requires a final store. Split the
+trace every $X-S$ augmented reads for an integer $X>S$. Distinct words of
+$t,v,w,u$ used in a phase and any incoming $x$ used there were resident
+at entry, read, or (for $u$) charged on creation. Their total is at most $X$.
+A newly produced $x$ is internal and needs no such charge.
+
+Separate the consumer updates according to where their $x$ was produced:
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textit{Inside the phase.} For any set of these points the sizes of
+the $(ijk),(j\ell),(k\ell),(i\ell)$ projections bound its size by
+$a^{2/3}(bcd)^{1/3}\le f(X)$, even for a nonrectangular set.
+Indeed the projection weights $(2/3,1/3,1/3,1/3)$ cover each coordinate
+with total weight one. For a uniform random point, the entropy of each
+projection is at least the sum of its coordinates' conditional entropies
+given all earlier coordinates (chain rule). Weight and sum, then bound
+each projection entropy by the log of its size and exponentiate.
+\item \textit{Before the phase.} These updates read $t_{ijk},x_{jk\ell},u_{i\ell}$
+(or create the initial $u$ zero). Regard $(j,k)$ as a single coordinate
+for counting. The three pair projections cover each coordinate twice;
+the same argument with weights $1/2$ and AM--GM give at most
+$g(X)=(X/3)^{3/2}$ updates.
+\end{itemize}
+For $S\ge3$ let $w=\lfloor f(X)\rfloor+\lfloor g(X)\rfloor$.
+At least $\lceil W/w\rceil$ phases are needed, all but the last fully
+charged. Thus a valid, generally non-tight finite lower bound is
+\[
+ Q\ \ge\ \max\{Q_0,\ (X-S)(\lceil W/w\rceil-1)\}.
+\]
+For example, at all extents eight, $S=8,\ X=20$, we get $w=16+17=33$,
+$W=4096$, and $Q\ge1488$ versus $Q_0=704$. We have no matching schedule
+at those sizes. The distinction matters: the rectangular optimizer, the
+finite all-schedules bound, and the tiny replay answer different questions.
+\end{document}

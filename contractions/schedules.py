@@ -1,9 +1,13 @@
 """Turn a proposed finite order into explicit loads, stores and releases."""
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+from typing import TypeVar
 
 from .model import Move, Point, Program, Word
+from .replay import Replay, Values, replay
+
+Parameter = TypeVar("Parameter")
 
 
 def ordered_trace(
@@ -56,3 +60,33 @@ def ordered_trace(
                     yield Move("drop", w)
                     resident.remove(w)
                     dirty.discard(w)
+
+
+def choose_parameter(
+    program: Program, inputs: Mapping[str, Values], capacity: int,
+    candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]],
+) -> tuple[Parameter, Replay] | None:
+    """Choose the least-traffic feasible trace among the supplied finite candidates.
+
+    Capacity and traffic are in scalar words. Replay each entire trace: an
+    illegal trace raises ValueError even when it would exceed the requested
+    capacity. Prefer lower peak on a traffic tie, then the first candidate.
+    Return None if none fits. The parameter identifies the reproducible trace.
+
+    >>> from .examples import two_stage, materialized, fused
+    >>> p = two_stage(2, 2, 2)
+    >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
+    >>> choose_parameter(p, data, 4, [("materialized", materialized(p)), ("fused", fused(p))])
+    ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4))
+    """
+    if type(capacity) is not int or capacity < 0:
+        raise ValueError("capacity must be a nonnegative number of scalar words")
+    all_words = sum(tensor.size for tensor in program.tensors.values())
+    best = None
+    best_cost = None
+    for parameter, trace in candidates:
+        result = replay(program, inputs, all_words, trace)
+        cost = (result.reads + result.writes, result.peak)
+        if result.peak <= capacity and (best_cost is None or cost < best_cost):
+            best, best_cost = (parameter, result), cost
+    return best
