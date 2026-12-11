@@ -1,3 +1,8 @@
 /papers/io/**/*.pdf
 /papers/ri/**/*.pdf
+/papers/gpt/**/*.pdf
+/papers/z-ai/**/*.pdf
 __pycache__/
+.venv/
+*.egg-info/
+build/
