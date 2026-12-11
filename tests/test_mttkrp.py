@@ -4,14 +4,13 @@ from itertools import chain
 from math import ceil
 import unittest
 
-from contractions.exact import search_threshold
-from contractions.model import Move, Point, Word
-from contractions.mttkrp import mttkrp, producer_first, rank_slabs
-from contractions.replay import replay
-from contractions.schedules import choose_parameter, ordered_trace
+from deinsum import (Move, Point, Word, best_feasible_candidate_by_replay, emit_moves_for_grouped_updates,
+                     min_capacity_at_compulsory_traffic, mttkrp, one_extra_read_witness, replay, reuse_each_x_across_rows,
+                     schedule_in_statement_order)
 
 
 def example(I, J, K, L):
+    """Compute a signed MTTKRP reference directly from the three supplied factors."""
     t = [[[5*i - 3*j + k for k in range(K)] for j in range(J)] for i in range(I)]
     v = [[j - 2*l + 1 for l in range(L)] for j in range(J)]
     w = [[2*k + l - 3 for l in range(L)] for k in range(K)]
@@ -31,44 +30,54 @@ class MttkrpTest(unittest.TestCase):
             groups = p.address_groups(p.points("u"))
             self.assertEqual(groups[Word("x", at)], {Point("u", (i, *at)) for i in range(I)})
             capacity = sum(t.size for t in p.tensors.values())
-            separate = replay(p, data, capacity, producer_first(p, materialize=True))
+            separate = replay(p, data, capacity, schedule_in_statement_order(p, release_between_statements=True))
             self.assertEqual(separate.outputs, expected)
             self.assertEqual(separate.reads + separate.writes, p.compulsory + 2*J*K*L)
             for b in range(1, L+1):
-                run = replay(p, data, capacity, rank_slabs(p, b))
+                run = replay(p, data, capacity, reuse_each_x_across_rows(p, b))
                 self.assertEqual(run.outputs, expected)
                 self.assertEqual((run.reads, run.writes), (J*L + K*L + ceil(L/b)*I*J*K, I*L))
 
     def test_do_not_drop_product_after_only_one_consumer(self):
         p = mttkrp(2, 2, 2, 2)
         data, _ = example(2, 2, 2, 2)
-        trace = list(rank_slabs(p, 2))
+        trace = list(reuse_each_x_across_rows(p, 2))
         end = trace.index(Point("u", (0, 0, 0, 0))) + 1
         with self.assertRaisesRegex(ValueError, "unsaved live"):
             replay(p, data, 12, [*trace[:end], Move("drop", Word("x", (0, 0, 0)))])
 
-    def test_exact_threshold_and_fixed_witness(self):
+    def test_retaining_x_matches_the_eleven_word_threshold_without_materialization(self):
         p = mttkrp(2, 2, 2, 2)
         data, expected = example(2, 2, 2, 2)
-        result = search_threshold(p)
+        result = min_capacity_at_compulsory_traffic(p)
         self.assertEqual((result.capacity, result.legal_orders), (11, 619518072549376))
-        for trace in [ordered_trace(p, [result.order]), producer_first(p, materialize=False)]:
+        for trace in [emit_moves_for_grouped_updates(p, [result.order]), schedule_in_statement_order(p)]:
             run = replay(p, data, 11, trace)
             self.assertEqual((run.outputs, run.reads, run.writes, run.peak), (expected, 16, 4, 11))
-        run = replay(p, data, 10, producer_first(p, materialize=True))
+        run = replay(p, data, 10, schedule_in_statement_order(p, release_between_statements=True))
         self.assertEqual((run.reads, run.writes, run.peak), (24, 12, 10))
 
-    def test_family_optimum_and_feasibility(self):
+    def test_wider_rank_block_saves_traffic_only_when_it_fits(self):
         p = mttkrp(2, 2, 2, 2)
         data, _ = example(2, 2, 2, 2)
-        def widths():
-            return [(b, rank_slabs(p, b)) for b in (1, 2)]
 
-        self.assertIsNone(choose_parameter(p, data, 5, widths()))
+        def widths():
+            """Supply fresh iterators for the two legal rank widths."""
+            return [(b, reuse_each_x_across_rows(p, b)) for b in (1, 2)]
+
+        self.assertIsNone(best_feasible_candidate_by_replay(p, data, 5, widths()))
         for s, expected in [(6, (1, 28, 6)), (11, (1, 28, 6)), (12, (2, 20, 12))]:
-            b, run = choose_parameter(p, data, s, widths())
+            b, run = best_feasible_candidate_by_replay(p, data, s, widths())
             self.assertEqual((b, run.reads + run.writes, run.peak), expected)
         # A bad trace is not silently discarded as a memory-infeasible candidate.
-        bad = chain(rank_slabs(p, 2), [Move("load", Word("unknown", ()))])
-        with self.assertRaisesRegex(ValueError, "invalid load"):
-            choose_parameter(p, data, 5, [("bad", bad)])
+        bad = chain(reuse_each_x_across_rows(p, 2), [Move("load", Word("unknown", ()))])
+        with self.assertRaisesRegex(ValueError, "out-of-range word"):
+            best_feasible_candidate_by_replay(p, data, 5, [("bad", bad)])
+
+    def test_one_extra_read_at_ten_words_reaches_note_three_optimum(self):
+        program = mttkrp(2, 2, 2, 2)
+        data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]],
+                "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+        run = replay(program, data, 10, one_extra_read_witness(program))
+        self.assertEqual((run.reads, run.writes, run.peak), (17, 4, 10))
+        self.assertEqual(run.outputs, {"u": [[58, 39], [67, 49]]})

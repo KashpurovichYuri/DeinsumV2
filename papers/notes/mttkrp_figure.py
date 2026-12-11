@@ -3,11 +3,12 @@
 from pathlib import Path
 import subprocess
 
-from contractions.model import Word
-from contractions.mttkrp import mttkrp
+from deinsum.model import Word
+from deinsum.kernels.mttkrp import mttkrp
 
 
 def figure() -> str:
+    """Draw the tensor dependencies and consumers of one completed product."""
     p = mttkrp(2, 2, 2, 2)
     lines = [
         'digraph { rankdir=LR; graph [fontname="Helvetica"];',

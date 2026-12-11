@@ -1,12 +1,15 @@
-"""Run the worked contraction examples as part of unittest discovery."""
+"""Execute public examples as part of normal unittest discovery."""
 
 import doctest
+from importlib import import_module
+from pkgutil import walk_packages
 
-from gemm import exact, graphs, model, replay, soap
-from contractions import exact as dense_exact, examples, model as dense_model, mttkrp, replay as dense_replay, schedules
+import deinsum
 
 
 def load_tests(loader, tests, pattern):
-    for module in (model, replay, exact, soap, graphs, dense_model, examples, dense_replay, schedules, dense_exact, mttkrp):
-        tests.addTests(doctest.DocTestSuite(module))
+    """Discover doctests in the installed package, including the public entry point."""
+    tests.addTests(doctest.DocTestSuite(deinsum))
+    for module in walk_packages(deinsum.__path__, deinsum.__name__ + "."):
+        tests.addTests(doctest.DocTestSuite(import_module(module.name)))
     return tests

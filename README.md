@@ -1,0 +1,83 @@
+# Sequential I/O for ordered tensor contractions
+
+Declare a scalar program once. Compare what **every** legal schedule must transfer with what **one** concrete schedule actually transfers. Fast memory starts empty; inputs, final stores and capacity are measured in scalar words. See the [glossary](GLOSSARY.md) for the model.
+
+## Run the examples
+
+Use Python 3.10 or later. From the repository root, install once in your environment:
+
+```sh
+python -m pip install -e .
+python -m deinsum gemm
+python -m deinsum fusion
+python -m deinsum mttkrp
+python -m unittest discover -s tests -v
+```
+
+| Walkthrough | Compare |
+|---|---|
+| [GEMM](papers/notes/gemm.pdf) | The tiny peak histogram over 2,520 legal orders and a six-word, 12-transfer witness. At size eight and capacity eight: lower bound 368, tiled schedule 576. |
+| [Two-statement fusion](papers/notes/fusion.pdf) | Storing the intermediate versus consuming it immediately. With all extents two, 14 transfers are attainable at six words; an independent enumeration checks 3,516 attaining orders out of 92,400. |
+| [MTTKRP](papers/notes/mttkrp.pdf) | With all extents two: 20 transfers at eleven words and 21 at ten. At all extents eight and capacity eight: the joint projection argument gives lower bounds of 2,368 and 2,464 at budgets 20 and 24. |
+
+## Use your own declaration
+
+Order each access's axes as they occur in the tensor. Give each statement its reduction axes in the required order. Inputs are supplied in declared axis order; outputs are returned the same way. A scalar has shape `()` and is returned as a number.
+
+```python
+from deinsum import Access, Program, Statement, replay, schedule_in_statement_order
+
+dot = Statement(Access("left", "r"), Access("right", "r"), Access("answer", ""), "r")
+program = Program({"r": 2}, [dot], outputs=("answer",))
+schedule = schedule_in_statement_order(program)
+run = replay(program, {"left": [2, -3], "right": [4, 5]}, capacity=3, trace=schedule)
+assert run.outputs == {"answer": -7}
+assert (run.reads, run.writes, run.peak) == (4, 1, 3)
+```
+
+Use `gemm`, `fusion` or `mttkrp` to obtain the published declarations. Each returns the same `Program` as above.
+
+| Operation | Question answered | Scope |
+|---|---|---|
+| `three_projection_bound` | Do the two operands and the result of a chosen statement cover each index at least twice? | If so, and the tensors are distinct, their three projections give a phase bound for every schedule after accounting for free creations. This checks one proof; [the upstream SOAP milestone](.scratch/specs/06-upstream-soap.md) addresses selection of projections and statement groups. |
+| `schedule_in_statement_order`, `emit_moves_for_grouped_updates` | Which memory moves implement this order and release policy? | Constructs a witness to try. Pass it to `replay` to check dependencies, numerical outputs, capacity and traffic. |
+| `best_feasible_candidate_by_replay` | Which supplied feasible candidate moves the fewest words? | Finite family only. A hand-designed tile or rank width is not a SOAP-generated schedule. |
+| `min_capacity_at_compulsory_traffic` | What is the smallest capacity permitting just the required reads and final stores? | Exact for tiny instances: caches equivalent completed-update sets and returns a witness. |
+| `peak_histogram` | How many complete orders have each first-to-last-use peak? | Explicit tiny enumeration for comparison; impractical even for the MTTKRP example. |
+
+Inspect `program.points`, `program.words`, `program.sources` and `dependency_excerpt` to relate a schedule to its declaration. For a full custom declaration, candidate comparison and below-threshold witness, see the [MTTKRP walkthrough](.scratch/specs/04-mttkrp.md#reproduce-and-adapt).
+
+## Planned automatic I/O analysis
+
+**Planned interface — `analyze_io` is not in the installed package yet.** The same declaration will supply the access-annotated symbolic dependence graph, tensor extents, ordered reductions, and final outputs. For example, compute `h = A v`, then `score = h · w`:
+
+```python
+from deinsum import Access, Program, Statement, analyze_io, replay
+
+program = Program(
+    {"i": 2, "k": 3},
+    [
+        Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), reduction="k"),
+        Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), reduction="i"),
+    ],
+    outputs=("score",),
+)
+
+capacity = 5
+report = analyze_io(program, capacity=capacity)
+for group in report.groups:
+    print(group.statements, group.projections, group.explanation, group.tile)
+
+data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}
+run = replay(program, data, capacity=capacity, trace=report.candidate_trace())
+assert run.outputs == {"score": 15}
+assert run.peak <= capacity
+assert 12 <= report.lower_bound <= run.traffic  # 11 input reads and one final store are compulsory
+```
+
+The caller supplies neither a proof nor a tiler. The report explains its bound for every order; its candidate is generated on request and measured by replay. When only compulsory traffic is justified or only a spill schedule is available, the report says so.
+
+| Milestone | Work in order |
+|---|---|
+| [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Start with [GEMM](.scratch/tickets/06-upstream-soap/01-gemm.md); use the pinned environment to compare groups for [fusion](.scratch/tickets/06-upstream-soap/02-fusion.md) and [MTTKRP](.scratch/tickets/06-upstream-soap/03-mttkrp.md). |
+| [07 — Implement `analyze_io`](.scratch/specs/07-analyze-io.md) | After those reproductions: [report and fallback](.scratch/tickets/07-analyze-io/01-report-and-fallback.md) → [derive a bound and tile](.scratch/tickets/07-analyze-io/02-projections-and-tile.md) → [statement groups](.scratch/tickets/07-analyze-io/03-statement-groups.md) → [shared products](.scratch/tickets/07-analyze-io/04-shared-products.md). |

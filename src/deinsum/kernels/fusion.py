@@ -1,0 +1,61 @@
+"""The fixed two-statement example and the two hand schedules in research note 2."""
+
+from collections.abc import Iterator
+
+from ..model import Access, Move, Point, Program, Statement, Word
+from ..schedules import emit_moves_for_grouped_updates
+
+
+def fusion(i: int, j: int, k: int) -> Program:
+    """Declare h[i,j] reduced in k, then y[i] reduced in j using completed h.
+
+    >>> p = fusion(2, 3, 5)
+    >>> p.inputs, p.outputs, p.axes["h"], p.axes["y"]
+    (('T', 'v', 'w'), ('y',), 'ijk', 'ij')
+    """
+    return Program(dict(i=i, j=j, k=k), (
+        Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k"),
+        Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
+    ), outputs=("y",))
+
+
+def consume_each_h(program: Program) -> Iterator[Move | Point]:
+    """Preload both vectors; finish and immediately consume each h in i,j order.
+
+    >>> from deinsum import replay
+    >>> p = fusion(1, 1, 1)
+    >>> replay(p, {"T": [[[2]]], "v": [3], "w": [5]}, 4, consume_each_h(p)).outputs
+    {'y': [30]}
+    """
+    order = []
+    for i in range(program.extents["i"]):
+        for j in range(program.extents["j"]):
+            order.extend(program.point("h", i=i, j=j, k=k) for k in range(program.extents["k"]))
+            order.append(program.point("y", i=i, j=j))
+    vectors = (Word(name, (n,)) for name in ("v", "w") for n in range(program.tensors[name].size))
+    return emit_moves_for_grouped_updates(program, [order], preload=vectors)
+
+
+# The order printed in research note 2. It can be replayed without the search.
+TINY_WITNESS = (
+    Point("h", (0, 0, 0)), Point("h", (0, 0, 1)),
+    Point("h", (0, 1, 0)), Point("h", (0, 1, 1)),
+    Point("y", (0, 0)), Point("y", (0, 1)),
+    Point("h", (1, 0, 0)), Point("h", (1, 0, 1)), Point("y", (1, 0)),
+    Point("h", (1, 1, 0)), Point("h", (1, 1, 1)), Point("y", (1, 1)),
+)
+
+
+def demonstrate() -> None:
+    """Print the two hand schedules and replay the retained threshold witness."""
+    from ..exact import min_capacity_at_compulsory_traffic
+    from ..replay import replay
+    from ..schedules import schedule_in_statement_order
+
+    p = fusion(2, 2, 2)
+    inputs = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
+    print("Materialized:", replay(p, inputs, 4, schedule_in_statement_order(p, release_between_statements=True)))
+    print("Preloaded vectors:", replay(p, inputs, 7, consume_each_h(p)))
+    result = min_capacity_at_compulsory_traffic(p)
+    print(f"{result.legal_orders} legal orders; threshold {result.capacity} words")
+    print("Retained witness:", replay(p, inputs, 6, emit_moves_for_grouped_updates(p, [TINY_WITNESS])))

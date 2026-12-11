@@ -1,0 +1,25 @@
+"""Declare ordered dense programs and measure sequential I/O in scalar words.
+
+>>> p = gemm(1, 1, 2)
+>>> run = replay(p, {"A": [[2, -3]], "B": [[4], [5]]}, 3, schedule_in_statement_order(p))
+>>> run.outputs, run.reads, run.writes, run.peak
+({'C': [[-7]]}, 4, 1, 3)
+"""
+
+from .bounds import three_projection_bound
+from .exact import Threshold, min_capacity_at_compulsory_traffic, peak_histogram
+from .graphs import dependency_excerpt
+from .kernels.fusion import consume_each_h, fusion
+from .kernels.gemm import gemm, tile_gemm_output
+from .kernels.mttkrp import mttkrp, one_extra_read_witness, reuse_each_x_across_rows
+from .model import Access, Move, Point, Program, Statement, Word
+from .replay import Replay, replay
+from .schedules import best_feasible_candidate_by_replay, emit_moves_for_grouped_updates, schedule_in_statement_order
+
+__all__ = [
+    "Access", "Move", "Point", "Program", "Replay", "Statement", "Threshold", "Word",
+    "best_feasible_candidate_by_replay", "consume_each_h", "dependency_excerpt",
+    "emit_moves_for_grouped_updates", "fusion", "gemm", "min_capacity_at_compulsory_traffic",
+    "mttkrp", "one_extra_read_witness", "peak_histogram", "replay", "reuse_each_x_across_rows",
+    "schedule_in_statement_order", "three_projection_bound", "tile_gemm_output",
+]

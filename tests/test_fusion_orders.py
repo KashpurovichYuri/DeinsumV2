@@ -4,8 +4,7 @@ from collections import Counter
 from itertools import combinations, product
 import unittest
 
-from contractions.examples import two_stage
-from contractions.exact import search_threshold
+from deinsum import fusion, min_capacity_at_compulsory_traffic
 
 
 def row_orders(i):
@@ -40,6 +39,7 @@ def peak(order):
 
 
 def histogram():
+    """Count inclusive peaks by interleaving both rows without using program dependencies."""
     counts = Counter()
     for slots in combinations(range(12), 6):
         for row0, row1 in product(row_orders(0), row_orders(1)):
@@ -53,5 +53,5 @@ class FusionOrdersTest(unittest.TestCase):
     def test_all_complete_orders_against_prefix_search(self):
         counts = histogram()
         self.assertEqual(counts, {6: 3516, 7: 65124, 8: 23760})
-        result = search_threshold(two_stage(2, 2, 2))
+        result = min_capacity_at_compulsory_traffic(fusion(2, 2, 2))
         self.assertEqual((min(counts), sum(counts.values())), (result.capacity, result.legal_orders))

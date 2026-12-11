@@ -186,7 +186,7 @@ segments whole, so it needs eight slots; a different order attains the same
 traffic with six. The exact traffic for $3\le S<6$ is not computed here.
 
 \textbf{Reproduce.} From the repository root, run
-\texttt{python3 -m gemm.exact} for the peak histogram and addressed witness,
+\texttt{python -m deinsum gemm} for the peak histogram and witness replay,
 and \texttt{python3 -m unittest discover -s tests -v} for the replay,
 projection and comparison examples. No external Python packages are required.
 

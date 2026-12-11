@@ -1,0 +1,134 @@
+"""Minimize fast words at compulsory traffic for tiny ordered programs.
+
+An order touches each address from first operand use or accumulator creation
+through last use, inclusive. With no spare transfers, these lifetimes cannot
+be interrupted. For a prefix, an address crosses the cut iff it was touched
+and has a remaining touch. The completed point *set* thus determines all
+crossing words and all ready successors, irrespective of prefix order.
+"""
+
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import cache
+from itertools import accumulate
+
+from .model import Point, Program, Word
+
+
+@dataclass(frozen=True)
+class Threshold:
+    """Report the minimum capacity, an attaining order and the number of legal orders."""
+    capacity: int
+    order: tuple[Point, ...]
+    legal_orders: int
+
+
+def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
+    """Find a minimum-peak order and count all legal orders by prefix-set recursion.
+
+    Enumerates reachable sets, exponential in the scalar work; tiny domains only.
+    The witness uses a single group with no preloads in ``emit_moves_for_grouped_updates``.
+
+    >>> from deinsum import fusion
+    >>> result = min_capacity_at_compulsory_traffic(fusion(1, 1, 1))
+    >>> result.capacity, result.legal_orders, result.order
+    (3, 1, (Point(statement='h', indices=(0, 0, 0)), Point(statement='y', indices=(0, 0))))
+    """
+    points = [point for name in program.statements for point in program.points(name)]
+    bits = {point: 1 << i for i, point in enumerate(points)}
+    parents = []
+    touches = {}
+    words = []
+    for point in points:
+        predecessors = {p for p in program.sources(point) if isinstance(p, Point)}
+        parents.append(sum(bits[p] for p in predecessors))
+        addresses = set(program.words(point))
+        words.append(addresses)
+        for w in addresses:
+            touches[w] = touches.get(w, 0) | bits[point]
+
+    full = (1 << len(points)) - 1
+
+    @cache
+    def visit(done: int) -> tuple[int, int, int]:
+        """Return the least remaining peak, suffix count and first witness point."""
+        if done == full:
+            return 0, 1, -1
+        live = {w for w, mask in touches.items() if mask & done and mask & ~done}
+        best = len(touches) + 1
+        count = 0
+        choice = -1
+        for i, point in enumerate(points):
+            bit = bits[point]
+            if bit & done or parents[i] & ~done:
+                continue
+            later_peak, later_count, _ = visit(done | bit)
+            peak = max(len(live | words[i]), later_peak)
+            count += later_count
+            if peak < best:
+                best, choice = peak, i
+        return best, count, choice
+
+    capacity, legal_orders, _ = visit(0)
+    done = 0
+    order = []
+    while done != full:
+        point = points[visit(done)[2]]
+        order.append(point)
+        done |= bits[point]
+    return Threshold(capacity, tuple(order), legal_orders)
+
+
+def legal_orders(program: Program) -> Iterator[tuple[Point, ...]]:
+    """Enumerate all topological orders explicitly; use only for tiny reference cases.
+
+    >>> from deinsum import gemm
+    >>> sum(1 for _ in legal_orders(gemm(1, 2, 2)))
+    6
+    """
+    points = [p for name in program.statements for p in program.points(name)]
+    parents = {p: {q for q in program.sources(p) if isinstance(q, Point)} for p in points}
+    done = set()
+    prefix = []
+
+    def visit():
+        """Extend each prefix by every ready update."""
+        if len(prefix) == len(points):
+            yield tuple(prefix)
+            return
+        for p in points:
+            if p not in done and parents[p] <= done:
+                done.add(p)
+                prefix.append(p)
+                yield from visit()
+                prefix.pop()
+                done.remove(p)
+
+    yield from visit()
+
+
+def live_counts(program: Program, order: tuple[Point, ...]) -> tuple[int, ...]:
+    """Count inclusive first-to-last address lifetimes in a supplied legal order."""
+    first: dict[Word, int] = {}
+    last: dict[Word, int] = {}
+    for t, point in enumerate(order):
+        for word in program.words(point):
+            first.setdefault(word, t)
+            last[word] = t
+    changes = [0] * (len(order) + 1)
+    for word, start in first.items():
+        changes[start] += 1
+        changes[last[word] + 1] -= 1
+    return tuple(accumulate(changes[:-1]))
+
+
+def peak_histogram(program: Program) -> dict[int, int]:
+    """Count complete orders by peak at compulsory traffic; enumeration is exponential or worse.
+
+    >>> from deinsum import gemm
+    >>> peak_histogram(gemm(2, 2, 2))
+    {6: 400, 7: 1544, 8: 504, 9: 72}
+    """
+    counts = Counter(max(live_counts(program, order)) for order in legal_orders(program))
+    return dict(sorted(counts.items()))

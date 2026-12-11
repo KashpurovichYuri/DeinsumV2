@@ -40,6 +40,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Capacity** ($S$): The maximum number of scalar words simultaneously resident in fast memory, including operands and the accumulator during an update.
 
+**Work**: A count of scalar updates in the specified **iteration domains**. For MTTKRP, $P$ counts product updates and $W$ consumer updates; the full program does $P+W$ updates regardless of **schedule**.
+
 **Traffic** ($Q$): The total number of scalar words loaded from or stored to slow memory by a **schedule**. A second use of a resident word costs no transfer.
 
 **Compulsory traffic** ($Q_0$): The floor imposed by required input reads and final output writes. For dense $C=AB$ with empty fast memory and a fresh zero output, $Q_0=md+dn+mn$; there is no initial read of $C$.
@@ -48,11 +50,15 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Schedule**: A legal ordering of updates and memory moves, including the choice of which words to keep resident. A witness for a traffic or capacity claim is a concrete schedule that attains it.
 
-**Compulsory-traffic threshold**: The least **capacity** at which a schedule attains **compulsory traffic**. Finding this threshold and minimizing **traffic** at a prescribed smaller capacity are different optimization problems.
+**Minimum traffic** ($Q_{\min}(S)$): The least **traffic** among all legal **schedules** at feasible **capacity** $S$. A lower bound applies to every such schedule; a replayed schedule gives an upper bound on this minimum.
 
-**Phase**: A contiguous segment of a **schedule** used to bound the work possible for a given transfer budget. In the GEMM note the counting argument charges an *augmented read* for each newly created output zero; this is an analytical charge, not a physical load.
+**Compulsory-traffic threshold** ($S_0$): The least **capacity** attaining **compulsory traffic**. At a smaller feasible capacity the unavoidable additional traffic is $\Delta(S)=Q_{\min}(S)-Q_0>0$; knowing $S_0$ alone does not determine it.
 
-**Projection budget** ($X$): In the GEMM phase argument, an upper bound on the sum of the three **projection** sizes over one **phase**. With at most $L$ augmented reads in the phase, $X=S+L$; its distinct addresses need not all fit in memory simultaneously.
+**Phase**: A contiguous segment of a **schedule** chosen for a counting proof; a schedule tile or slab is instead chosen to execute the work. The proof specifies its charges, which may include free creations as well as real loads, and relates total charges back to physical **traffic**.
+
+**Augmented reads**: Real loads plus the specific creation charges in a **phase** argument. In the GEMM note, the first update of each output address counts as one augmented read without a load; its mandatory final store covers that charge when bounding total **traffic**.
+
+**Projection budget** ($X$): An upper bound on the sum of the specified **projection** sizes. In a **phase** proof, $S$ words at entry plus at most $X-S$ new charges cover those addresses if each was resident, loaded, or charged on creation; they need not all fit simultaneously.
 
 **Computational intensity**: Work per word moved, with work measured here in scalar multiply–accumulate updates. The GEMM **phase** argument bounds updates per *charged* word in a full phase; the last phase can be shorter.
 

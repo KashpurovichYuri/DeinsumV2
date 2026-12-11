@@ -17,7 +17,7 @@ Fig.~4, with inputs $v,w,t$ and only $u$ required in slow memory:
 \]
 The first statement has domain $(j,k,\ell)$ and no reduction; the second has
 domain $(i,j,k,\ell)$ and reduces in increasing $(j,k)$, $k$ faster. This
-order is our choice. Both are updates of fresh zero accumulators, initially
+order is our choice. Each result address starts as a fresh zero, initially
 free of I/O. Both operands and the distinct result must coexist. Fast memory
 starts empty and holds $S$ scalar words. No reassociation or recomputation.
 With full extents $N_i,N_j,N_k,N_\ell$, write $P=N_jN_kN_\ell$ for the
@@ -28,33 +28,75 @@ product updates and $W=N_iP$ for the consumer updates.
 the accumulator chain of $u$ is implicit. The scalar excerpt shows that a
 single $x$ feeds two rows at extents two. Consuming it once does not make it dead.}
 
-\textbf{A lower bound and three ways to schedule.} Every input must be read
-and every output stored, so $Q\ge Q_0=N_iN_jN_k+N_jN_\ell+N_kN_\ell+N_iN_\ell$.
-Storing and releasing the entire $x$ costs another $2P$ for its round trip.
-Alternatively keep $x$ resident, or produce one $x$ and immediately visit all its
-$i$ consumers. For the latter, partition $\ell$ into slabs of width $b$,
-release all words between slabs, and visit $j,k,\ell,i$ within each slab.
-Only $t$ is shared between slabs. First-use loads and last-use releases give
+\textbf{Work and traffic.} The work is fixed: $P+W$ scalar updates. Traffic $Q$
+counts actual reads plus writes in scalar words. Every external input must be
+read and every final output stored, so
+\[
+ Q\ge Q_0=N_iN_jN_k+N_jN_\ell+N_kN_\ell+N_iN_\ell .
+\]
+There is no store of $x$ in this floor. A bound inferred from the work is
+another lower bound on \emph{total} traffic; take its maximum with $Q_0$.
+Adding the two could count the same transfers twice.
+
+\textbf{Two statement groupings, different schedules.} Deinsum \S IV-E
+compares $\{\{x\},\{u\}\}$ with $\{\{x,u\}\}$. In our sequential model,
+finishing all $x$ first does not itself require a store. With first-use loads
+and last-use releases, retaining the products costs $Q_0$ if the trace fits;
+storing and reloading each product once instead adds $2P$.
+Alternatively, make each $x$ and immediately visit every row $i$ that needs it.
+For this candidate family, choose a slab of $b$ consecutive rank columns
+$\ell$, visit $j,k,\ell,i$ within it and release all words between slabs.
+Why $\ell$? Different slabs use disjoint $v,w,x,u$, so each output sum
+finishes in one slab. Only $t$ crosses slabs: it must be reread, but one
+load can serve several columns within a slab. Thus this particular schedule costs
 \[
  Q(b)=Q_0+(\lceil N_\ell/b\rceil-1)N_iN_jN_k .
 \]
-Replay determines the peak; the formula counts transfers, not live slots.
+Replay determines the peak. The axis and the release policy are schedule choices,
+not consequences of a projection optimizer.
 
 \begin{center}\begin{tabular}{lrrrr}\toprule
 All four extents two & Reads & Writes & $Q$ & Peak words\\\midrule
 All $x$ first; store and release &24&12&36&10\\
 All $x$ first; retain until last use &16&4&20&11\\
 Immediate reuse, $b=1$ &24&4&28&6\\
-Immediate reuse, $b=2$ &16&4&20&12\\\bottomrule
+Immediate reuse, $b=2$ &16&4&20&12\\
+Two products per $(j,k)$; reload one input (p.~2) &17&4&21&10\\\bottomrule
 \end{tabular}\end{center}
 
 \textbf{Which parameter is optimal?} At $S=11$, exhaustive width selection
 returns $b=1$ and $Q=28$. The retained-$x$ schedule does better: $Q=20=Q_0$.
-At $S=12$, $b=2$ attains that floor too. All four traces return
+At $S=12$, $b=2$ attains that floor too. All five traces return
 $u=\left(\begin{smallmatrix}58&39\\67&49\end{smallmatrix}\right)$ for the
-signed example in \texttt{python3 -m contractions.mttkrp}.
+signed example. The command \texttt{python -m deinsum mttkrp} demonstrates
+all five; the MTTKRP spec gives a runnable walkthrough.
 
-\textbf{Tiny global result: $Q_0$ is attainable iff $S\ge11$.} At $Q_0$,
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill MTTKRP}
+\begin{center}{\Large When does capacity force additional transfers?}\end{center}
+
+Write $Q_{\min}(S)$ for the minimum over all legal schedules and $S_0$ for the
+least capacity attaining $Q_0$. These are two different objectives. At
+$S\ge S_0$, $Q_{\min}(S)=Q_0$. At feasible $S<S_0$, the unavoidable excess
+$\Delta(S)=Q_{\min}(S)-Q_0$ is at least one word. An exact value requires
+a lower bound and an attaining schedule. At $S<3$, no update fits.
+
+\textbf{A sufficient capacity without search.} Visit all products in
+$j,k,\ell$ order, then all consumers in $i,j,k,\ell$ order; retain each
+word from first through last use. During production keep at most one row
+of $v$ ($N_\ell$ words). For each pair $(k,\ell)$, count its retained
+products together with its one $w_{k\ell}$. Between updates this is at most
+$N_j$: once the last product for the pair exists, $w_{k\ell}$ can go.
+Allow one extra slot during the update itself, since $w$ and its last product
+must coexist. Summing over pairs gives at most $P+N_\ell+1$ slots in all.
+During consumption retain at most $P$ products, one row of $u$ and one $t$.
+Every input is read once and only final outputs are stored. Hence
+\[
+ S_0\le P+N_\ell+1 .
+\]
+This proves sufficiency for positive extents; necessity need not follow.
+
+\textbf{Exact threshold at all extents two.} At $Q_0$,
 each address stays live from first through last touch, both included: a
 reload or intermediate spill would exceed the floor. These lifetimes are
 attainable by loading just in time and releasing on last use. For each
@@ -67,6 +109,36 @@ This exhausts the legal orders; caching by $D$ preserves both readiness and
 peak costs. The search counts $619{,}518{,}072{,}549{,}376$ orders and
 returns eleven. To replay a witness without searching, visit all $x$ in
 $j,k,\ell$ order, then all $u$ in $i,j,k,\ell$ order, as \emph{one} group.
+More generally, for $N_j=N_k=N_\ell=2$ the threshold is eleven for every
+$N_i\ge2$: the preceding construction still fits, and deleting all but two
+rows of consumers (and their private $t,u$) from a compulsory-traffic order
+cannot increase its first-to-last-use peak.
+
+\textbf{One word below threshold.} At all extents two and $S=10$, the threshold
+proof rules out $Q=20$. For each $(j,k)$ in reduction order, produce its two
+$x$ words, then visit $i,\ell$ to update both columns of each row. Keep words
+from first to last use with one exception: drop $w_{1,0}$ after producing
+$x_{0,1,0}$ and reload it for $x_{1,1,0}$ (zero-based indices). Replay gives
+17 reads, four writes and peak ten, hence $Q_{\min}(10)=21$ and $\Delta(10)=1$.
+For $3\le S<10$ the threshold still excludes 20 but does not give the exact
+minimum. With spills allowed, a completed update set no longer determines
+which words are resident or which current values have valid slow copies.
+
+\textbf{How this relates to the papers.} Limited memory is an input to
+COSMA and SOAP; they need not find $S_0$ first. COSMA (Kwasniewski et al.,
+2019), \S\S5.2.7--5.3, separates a lower bound for classical GEMM from
+a feasible tile whose operands and outputs fit. SOAP (2021), Fig.~2,
+\S\S4.5,6, compares symbolic subcomputations and bounds their work per
+transfer. Deinsum \S IV-C/E applies this to statement groupings and derives
+a parallel decomposition. Here the projection calculations on pp.~3--4 are
+analytic; the slab loops on p.~1 are hand-specified and their widths compared
+by replay. Only the tiny threshold calculation ranges over scalar orders.
+These methods answer different questions even when their numbers agree.
+
+\textbf{Replay.} From the repository root, run
+\texttt{python -m deinsum mttkrp} after installation for the family comparison
+and tiny threshold. The two Python blocks in \texttt{.scratch/specs/04-mttkrp.md} replay
+the threshold witness and the one-extra-read order with the same signed inputs.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill MTTKRP}
@@ -81,37 +153,49 @@ $IL$ of $u$ when its products are made locally. Fig.~4 prints
 \]
 Here $X$ is a projection budget, not the instantaneous capacity $S$.
 The reported parameters do not maximize this constraint as printed.
-Take $S=8$, $X=5S/2=20$ and full extents large enough to avoid clipping.
-The reported $(2,2,2,2)$ costs $8+4+4=16$ and gives work 16.
-The feasible $(2,2,2,3)$ costs $8+6+6=20$ and gives 24.
-This tests the displayed implication; it is not a counterexample schedule
+Take $S=8$, $X=5S/2=20$ and full extents large enough to avoid clipping:
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+$(I,J,K,L)$ & $t:IJK$ & $v:JL$ & $w:KL$ & distinct inputs & updates to $u$\\\midrule
+$(2,2,2,2)$ & 8 & 4 & 4 & 16 & 16\\
+$(2,2,2,3)$ & 8 & 6 & 6 & 20 & 24\\\bottomrule
+\end{tabular}\end{center}
+The third column of $\ell$ adds no $t$ words. Both boxes fit the printed
+inequality; the second does more work. Its six $u$ addresses are absent
+from the printed sum. These counts describe neither a transfer trace nor a
+peak. This tests the displayed implication; it is not a counterexample schedule
 to the paper's parallel result.
 
 \textbf{A relaxation that does yield those parameters.} Charge the output
 projection $IL$ too. Write $a=IJK,\ b=JL,\ c=KL,\ d=IL$. The exact identity
-$IJKL=a^{2/3}(bcd)^{1/3}$ and weighted AM--GM under
-$a+b+c+d\le X$ give
+$(IJKL)^3=a^2bcd$ explains the weights: apply the arithmetic--geometric
+mean inequality to $a/2,a/2,b,c,d$. Their sum is at most $X$, so
+$(a/2)^2bcd\le (X/5)^5$. The resulting upper bound on consumer work is
 \[
  IJKL\le f(X)=(2X/5)^{2/3}(X/5).
 \]
 Equality needs $a=2X/5$ and $b=c=d=X/5$, hence $I=J=K=(2X/5)^{1/3}$
-and $L=I^2/2$. For the continuous relaxation $f(X)/(X-S)$, the minimum
-over $X>S$ is at $X=5S/2$ (log derivative $5/(3X)-1/(X-S)$). This
-recovers $I=J=K=S^{1/3}$ and $L=S^{2/3}/2$. It does not show that an
-integer tile with those lengths fits in fast memory.
+and $L=I^2/2$. Up to $S$ words can already be resident at phase entry;
+only $X-S$ new charges are needed to allow a budget $X$. Thus
+$f(X)/(X-S)$ bounds updates per charged word in a full phase making all its
+products locally. Its continuous minimum is at $X=5S/2$ (derivation on
+p.~4), recovering $I=J=K=S^{1/3}$ and $L=S^{2/3}/2$. Tile feasibility at
+capacity $S$ requires a separate schedule.
 
-\textbf{A bound for arbitrary sequential phases.} Using the phase-count idea
-of SOAP (Kwasniewski et al., 2021), \S\S2,4, count an augmented read at
-the first update of each $u$. This does not execute a transfer: augmented
-reads total at most $Q$, since each $u$ requires a final store. Split the
-trace every $X-S$ augmented reads for an integer $X>S$. Distinct words of
+\textbf{First all-schedules proof: where was each product made?} A slab
+is chosen by a schedule author; a phase is a contiguous interval marked by
+the proof in \emph{any} schedule. Following SOAP (Kwasniewski et al., 2021),
+\S\S2,4, use this sequential accounting: mark every load and the first
+update of each $u$ address. Total marks are at most $Q$, since each free
+initialization is covered by a final store. For integer $X>S$, start a new
+phase just before each $(X-S+1)$st mark since phase entry. Distinct words of
 $t,v,w,u$ used in a phase and any incoming $x$ used there were resident
 at entry, read, or (for $u$) charged on creation. Their total is at most $X$.
 A newly produced $x$ is internal and needs no such charge.
 
-Separate the consumer updates according to where their $x$ was produced:
+Every consumer counted below runs \emph{in this phase}. Classify its operand:
 \begin{itemize}\setlength\itemsep{1pt}
-\item \textit{Inside the phase.} For any set of these points the sizes of
+\item \textit{Made here:} for any set of these points the sizes of
 the $(ijk),(j\ell),(k\ell),(i\ell)$ projections bound its size by
 $a^{2/3}(bcd)^{1/3}\le f(X)$, even for a nonrectangular set.
 Indeed the projection weights $(2/3,1/3,1/3,1/3)$ cover each coordinate
@@ -119,7 +203,7 @@ with total weight one. For a uniform random point, the entropy of each
 projection is at least the sum of its coordinates' conditional entropies
 given all earlier coordinates (chain rule). Weight and sum, then bound
 each projection entropy by the log of its size and exponentiate.
-\item \textit{Before the phase.} These updates read $t_{ijk},x_{jk\ell},u_{i\ell}$
+\item \textit{Made earlier:} these updates use $t_{ijk},x_{jk\ell},u_{i\ell}$
 (or create the initial $u$ zero). Regard $(j,k)$ as a single coordinate
 for counting. The three pair projections cover each coordinate twice;
 the same argument with weights $1/2$ and AM--GM give at most
@@ -131,8 +215,77 @@ charged. Thus a valid, generally non-tight finite lower bound is
 \[
  Q\ \ge\ \max\{Q_0,\ (X-S)(\lceil W/w\rceil-1)\}.
 \]
-For example, at all extents eight, $S=8,\ X=20$, we get $w=16+17=33$,
-$W=4096$, and $Q\ge1488$ versus $Q_0=704$. We have no matching schedule
-at those sizes. The distinction matters: the rectangular optimizer, the
-finite all-schedules bound, and the tiny replay answer different questions.
+For example, make $x_{000}$, consume it for row 0, cross a phase mark and
+consume it for row 1. Its two consumers fall in different classes; the product
+was made only once. The $g$ term covers incoming products in our proof; it
+is not an extra I/O cost from Deinsum. Allowing each class the entire budget
+can overestimate work and weaken the traffic bound.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill MTTKRP}
+\begin{center}{\Large One budget for all consumers, including immediate reuse}\end{center}
+
+\textbf{Second all-schedules proof: mark each product once.} In addition to
+the preceding marks, mark the creation of each $x$ address. No recomputation
+means exactly $P$ such marks, even if an $x$ serves every row without ever
+entering slow memory. Total marks are at most $Q+P$. Cut any legal trace
+by the same rule, now using this new set of marks. Each $t,x,u$ address used
+by a consumer was resident at entry or first appears by a load or creation.
+Consequently their \emph{joint} projection size is at most $S+(X-S)=X$.
+Reuse of $v,w$ is unrestricted; this argument needs no estimate of its cost.
+
+\textbf{Derive the exponent from the declared accesses.} Give weights $a,b,c$
+to $(ijk),(jk\ell),(i\ell)$, respectively. Covering each coordinate requires
+\[
+ i:\ a+c\ge1,\qquad j,k:\ a+b\ge1,\qquad \ell:\ b+c\ge1.
+\]
+Minimizing $a+b+c$ over nonnegative weights gives $3/2$: sum the three
+inequalities, then take $a=b=c=1/2$. By the projection inequality on p.~3,
+a consumer set touching $n_t,n_x,n_u$ addresses has size at most
+$\sqrt{n_t n_x n_u}\le (X/3)^{3/2}=g(X)$. These are the pair projections
+of GEMM if we call $(j,k)$ one coordinate. This is a fact about addresses;
+it assumes neither a GEMM schedule nor a materialized $x$.
+
+\textbf{Choose the budget, then count whole phases.} For any work estimate
+$\chi(X)=C X^\alpha$ with $C>0,\ \alpha>1$, minimize $\chi(X)/(X-S)$ for
+$X>S$ (SOAP \S4.5). Its log derivative $\alpha/X-1/(X-S)$ changes from
+negative to positive at $X=\alpha S/(\alpha-1)$. Thus $g$ gives $X=3S$;
+$f$ alone gives $5S/2$. Neither is a universal tile size or necessarily the
+best finite integer budget. Here $3S$ allows $2S$ new marks in addition to
+$S$ resident words, never $3S$ simultaneous slots. At least
+$\lceil W/\lfloor g(X)\rfloor\rceil$ phases are needed, all but the last
+fully charged. Removing the $P$ artificial product marks yields
+\[
+ Q_{\min}(S)\ \ge\ \max\!\left\{Q_0,\
+ (X-S)\left(\left\lceil W/\lfloor g(X)\rfloor\right\rceil-1\right)-P\right\}.
+\]
+The cover and continuous budget can be derived symbolically. The separate
+proof that these addresses fit the \emph{accounting} budget is essential.
+
+\textbf{Same program, two valid lower bounds.} All extents eight:
+$S=8,\ Q_0=704,\ P=512,\ W=4096$. Compare the first two rows at the same $X$:
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+Proof & $X$ & max.\ updates allowed/phase & phases needed at least & lower bound on $Q$\\\midrule
+Made here/earlier &20&$16+17=33$&125&$124\cdot12=1488$\\
+Mark each $x$ &20&17&241&$240\cdot12-512=2368$\\
+Mark each $x$ &24&22&187&$186\cdot16-512=2464$\\\bottomrule
+\end{tabular}\end{center}
+The joint budget is stronger here even before changing $X$. It proves at
+least $2464-704=1760$ extra transfers at $X=24$; no finite attaining schedule
+is known here. Lower bounds combine by maximum, feasible costs by minimum.
+
+\textbf{Scaling check, not an exact finite minimum.} For all extents $n$ and
+$S\ge3$, the joint proof at $X=3S$, dropping integer rounding, gives
+$Q\ge 2n^4/\sqrt S-2S-n^3$. For $S\le n^2/4$ this is
+$\Omega(n^4/\sqrt S)$; above that range the compulsory $n^3$ reads of $t$
+suffice for the same order bound. For an upper bound, make and store all
+$n^3$ products in at most three transfers each (load two factors, store the
+product). Tile the $n\times n$ output with
+$b=\min(n,\lfloor\sqrt{S+1}-1\rfloor)$; for each tile stream $(j,k)$
+in order, loading two segments of at most $b$ words per step. Since
+$b^2+2b\le S$, the tile fits (COSMA \S5.2.7; GEMM note \S4, clipped tiles).
+The consumer costs at most $2n^3\lceil n/b\rceil+n^2$ transfers. Together,
+$Q_{\min}(S)=\Theta(n^3+n^4/\sqrt S)$ for this fixed sequential path.
+Materializing $x$ attains the scaling, though it loses on the tiny example.
 \end{document}

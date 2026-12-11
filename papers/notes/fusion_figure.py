@@ -6,11 +6,12 @@ Run ``python3 -m papers.notes.fusion_figure`` from the repository root (Graphviz
 from pathlib import Path
 import subprocess
 
-from contractions.examples import two_stage
+from deinsum.kernels.fusion import fusion
 
 
 def figure() -> str:
-    program = two_stage(2, 2, 2)
+    """Draw the fused statement group with edges from the declared accesses."""
+    program = fusion(2, 2, 2)
     lines = [
         'digraph { rankdir=LR; bgcolor="transparent";',
         'node [shape=ellipse, style=filled, fontname="Helvetica", fillcolor="#e6f3fa"];',

@@ -2,12 +2,34 @@
 
 Declare each supported dense, ordered contraction once; derive projections,
 dependencies and replay checks from that declaration. From classical GEMM,
-test fusion on the [two-statement example](.scratch/ordered-contractions/spec.md)
+test fusion on the [two-statement example](.scratch/specs/03-ordered-contractions.md)
 before Deinsum's MTTKRP.
 The first chemistry target is **dense RI-TJ** (Eq. 9 of the paper in `papers/ri/`):
 one Coulomb build with the transformed three-center integrals supplied. Keep
 the auxiliary index and both atomic-orbital indices explicit. RI-J with raw
 integrals and the inverse metric (Eq. 6) is a different program.
+
+## Project structure and entry points
+
+- [`src/deinsum/`](src/deinsum/) is the single installed package. Start with
+  its public imports and the [runnable example](README.md#use-your-own-declaration).
+  `model.py` owns domains, accesses and value sources; `graphs.py` queries them.
+  `schedules.py` constructs traces or compares supplied candidates; `replay.py`
+  checks the trace independently. `bounds.py` implements justified phase
+  bounds; `exact.py` searches tiny scalar orders.
+- [`kernels/`](src/deinsum/kernels/) holds the three declarations, specialized
+  loop orders and retained witnesses. They use the shared `Program`, `Point`,
+  `Word`, `Move` and replay result. Put a rule in the shared package when its
+  assumptions can be stated and checked without recognizing a kernel by name.
+- [`tests/`](tests/) exercises public behavior, independent numerical references,
+  tiny enumerations, executable docstrings and the installed module command. Keep
+  it flat: name files for the module or kernel whose guarantee is under test.
+  Install with `python -m pip install -e .`; run `python -m deinsum gemm`
+  (or `fusion`, `mttkrp`) and `python -m unittest discover -s tests -v`.
+- [`papers/notes/`](papers/notes/) pairs derivations and figures with replayable
+  programs. [Specs](.scratch/specs/) are numbered by milestone; keep one
+  [ticket directory](.scratch/tickets/) per matching milestone and number
+  tickets in dependency order. Link specs, blockers and verification evidence.
 
 ## Model and evidence
 
@@ -23,9 +45,23 @@ integrals and the inverse metric (Eq. 6) is a different program.
   schedule that attains it under the same assumptions. For a tiny exact search,
   explain why its search space is exhaustive and retain a witness that can be
   replayed independently to check dependencies, capacity, traffic, and output.
+- Compare four distinct results: a SOAP-style bound for every order; an
+  executable schedule as in COSMA; the lowest replayed traffic over a supplied
+  family; and the tiny global threshold at compulsory traffic. Compare bounds
+  against replay at the **same capacity** and keep independent tiny counts.
+  Deinsum's statement-grouping analysis does not enumerate scalar orders.
 - Use [GLOSSARY.md](GLOSSARY.md) for the meanings of indices, graph edges, and
-  I/O quantities. Describe each module's role and give runnable examples in
-  public docstrings where units, ordering, or memory assumptions affect use.
+  I/O quantities. Start function docstrings with an imperative verb and its
+  object (e.g. “Count consumer updates”). Give small helpers a purpose line;
+  document each module's role and give user-facing classes and operations a
+  characteristic runnable example where units, ordering or memory affect use.
+- Test public interfaces and their interactions. Exercise the smallest public
+  operation that exposes the guarantee; if a search promises a feasible order,
+  replay its witness. Name the test for the claim and show the inputs and expected
+  result. Add a case for a distinct guarantee, failure mode or independent
+  correctness check. Extend an existing case when only the data changes.
+  Remove repeated checks with the same reasoning; keep independent evidence
+  such as the tiny order counts. Private helpers do not need tests of their own.
 - Follow COSMA/SOAP/Deinsum notation for I/O and the RI paper for chemistry.
   Identify the equation, figure, or section being used and explain any change
   of symbols or assumptions. Treat `papers/gpt/` and `papers/z-ai/` as research
@@ -34,8 +70,11 @@ integrals and the inverse metric (Eq. 6) is a different program.
 ## Working together
 
 Review one mathematical milestone at a time: use `to-spec` to formulate the
-problem and `to-tickets` to agree on tasks before implementation. Use the
+problem and `to-tickets` to agree on tasks before implementation. For a
+milestone review, pin the commit range and use `code-review` to distinguish
+standards findings from spec findings. Use the
 `codebase-design` skill when changing code or writing
 about its interfaces. Keep paper figures tied to a derivation or a replayable schedule.
-Defer the general SOAP engine, RI-K, and distributed execution until the
-sequential examples they depend on are understood.
+Before implementing a general SOAP optimizer, [reproduce the pinned upstream
+analysis](.scratch/specs/06-upstream-soap.md) for the three sequential examples.
+Defer RI-K and distributed execution.
