@@ -2,6 +2,8 @@
 
 **What to build:** Fix Fig. 4's two statements and run materialized, fused, and tiny exact schedules through the existing contraction interface.
 
+**Spec:** [04 — MTTKRP](../../specs/04-mttkrp.md)
+
 **Blocked by:** None.
 
 **Status:** complete. [Declaration and orders](../../../src/deinsum/kernels/mttkrp.py) · [independent checks](../../../tests/test_mttkrp.py)

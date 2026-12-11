@@ -2,6 +2,8 @@
 
 **What to build:** A rerunnable GEMM calculation at the pinned revision in [spec 06](../../specs/06-upstream-soap.md), establishing the environment and how to capture upstream analysis for the other two examples.
 
+**Spec:** [06 — Upstream SOAP](../../specs/06-upstream-soap.md)
+
 **Blocked by:** None.
 
 **Status:** ready-for-agent

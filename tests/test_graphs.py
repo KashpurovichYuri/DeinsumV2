@@ -2,8 +2,7 @@
 
 import unittest
 
-from deinsum import Access, Point, Word, dependency_excerpt, gemm, mttkrp
-from deinsum.graphs import Dependency
+from deinsum import Access, Dependency, Point, Word, dependency_excerpt, gemm, mttkrp
 
 
 def output(i, j, k):

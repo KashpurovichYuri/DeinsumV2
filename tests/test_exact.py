@@ -2,8 +2,9 @@
 
 import unittest
 
-from deinsum import Access, Replay, emit_moves_for_grouped_updates, gemm, min_capacity_at_compulsory_traffic, replay
-from deinsum.exact import live_counts
+from deinsum import (
+    Access, Replay, emit_moves_for_grouped_updates, gemm, live_counts, min_capacity_at_compulsory_traffic, replay,
+)
 
 
 class ExactThresholdTest(unittest.TestCase):

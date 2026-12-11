@@ -1,12 +1,13 @@
 """Check GEMM schedules against explicit transfer counts and independent matrix products."""
 
 from collections import Counter
+from math import factorial
 import unittest
 
 from deinsum import (
-    Access, Move, Replay, Word, emit_moves_for_grouped_updates, gemm, peak_histogram, replay, tile_gemm_output,
+    Access, Move, Replay, Word, emit_moves_for_grouped_updates, gemm, legal_orders, peak_histogram, replay,
+    tile_gemm_output,
 )
-from deinsum.exact import legal_orders
 
 
 def transpose_right_moves(trace):
@@ -64,7 +65,8 @@ class GemmTests(unittest.TestCase):
             inputs = {"A": [[1, 2], [3, 4]], right.name: values}
             observed = Counter()
             orders = list(legal_orders(p))
-            self.assertEqual(len(set(orders)), 2520)
+            # Four independent two-step chains have 8!/2**4 interleavings; distinct legal orders can be no more.
+            self.assertEqual(len(set(orders)), factorial(8) // 2**4)
             for order in orders:
                 for ij in ((0, 0), (0, 1), (1, 0), (1, 1)):
                     self.assertEqual([point.indices[2] for point in order if point.indices[:2] == ij], [0, 1])

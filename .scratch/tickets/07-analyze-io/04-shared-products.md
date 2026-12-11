@@ -2,6 +2,8 @@
 
 **What to build:** Extend [statement-group analysis](../../specs/07-analyze-io.md) to shared products using the [upstream MTTKRP comparison](../06-upstream-soap/03-mttkrp.md). A consumer may execute in a different phase from its producer or another consumer.
 
+**Spec:** [07 — Analyze I/O](../../specs/07-analyze-io.md)
+
 **Blocked by:** [03 — Compare statement groups](03-statement-groups.md).
 
 **Status:** blocked

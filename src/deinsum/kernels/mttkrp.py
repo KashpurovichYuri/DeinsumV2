@@ -12,7 +12,7 @@ from ..schedules import emit_moves_for_grouped_updates, schedule_in_statement_or
 
 
 def mttkrp(i: int, j: int, k: int, l: int) -> Program:
-    """Produce x[j,k,l] once; reduce t[i,j,k]*x[j,k,l] into u[i,l] in (j,k) order.
+    """Declare x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced in (j,k) order by t[i,j,k] x[j,k,l].
 
     The rank axis l is shared by the factors. An empty reduction means a
     single update of a fresh zero, with the distinct result slot resident.
@@ -29,8 +29,16 @@ def mttkrp(i: int, j: int, k: int, l: int) -> Program:
     ), outputs=("u",))
 
 
+def _check_mttkrp(program: Program) -> None:
+    """Check that the program is the fixed MTTKRP path this schedule was written for."""
+    if not set("ijkl") <= program.extents.keys() or not program.same_as(mttkrp(*(program.extents[a] for a in "ijkl"))):
+        raise ValueError("expected the fixed path: x[j,k,l] = v[j,l] w[k,l], then u[i,l] = sum_{j,k} t[i,j,k] x[j,k,l]")
+
+
 def reuse_each_x_across_rows(program: Program, rank_block_width: int) -> Iterator[Move | Point]:
-    """Produce each x within a rank block and immediately use it for every row.
+    """Emit a rank-block order that makes each x and immediately uses it for every row.
+
+    The program must be the declaration that ``mttkrp`` builds.
 
     Clip the last slab. A split releases t, which must be read again in the
     next slab; v, w and u have disjoint addresses in distinct slabs. Widths
@@ -41,6 +49,7 @@ def reuse_each_x_across_rows(program: Program, rank_block_width: int) -> Iterato
     >>> sum(isinstance(op, Point) for op in trace) == p.work
     True
     """
+    _check_mttkrp(program)
     rank = program.extents["l"]
     width = rank_block_width
     if type(width) is not int or not 1 <= width <= rank:
@@ -59,14 +68,15 @@ def reuse_each_x_across_rows(program: Program, rank_block_width: int) -> Iterato
 
 
 def one_extra_read_witness(program: Program) -> Iterator[Move | Point]:
-    """Replay the note's tiny order with one extra load of w[1,0] at capacity ten.
+    """Emit the note's tiny order with one extra load of w[1,0]; it fits ten words.
 
     >>> p = mttkrp(2, 2, 2, 2)
     >>> trace = one_extra_read_witness(p)
     >>> sum(op == Move("load", Word("w", (1, 0))) for op in trace)
     2
     """
-    if program.extents != dict(i=2, j=2, k=2, l=2):
+    _check_mttkrp(program)
+    if any(program.extents[a] != 2 for a in "ijkl"):
         raise ValueError("the retained witness requires all extents two")
     order = []
     for j, k in product(range(2), repeat=2):

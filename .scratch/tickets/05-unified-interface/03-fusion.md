@@ -2,7 +2,9 @@
 
 **What to build:** Run the two-statement example, contrast the traces and replay the retained optimum.
 
-**Blocked by:** 01: Run an ordered declaration through replay.
+**Spec:** [05 — Unified interface](../../specs/05-unified-interface.md)
+
+**Blocked by:** [01: Run an ordered declaration through replay](01-common-interface.md).
 
 **Status:** complete. [Independent order count](../../../tests/test_fusion_orders.py) · [numerical and replay checks](../../../tests/test_fusion.py)
 

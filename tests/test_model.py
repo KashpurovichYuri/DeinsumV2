@@ -35,20 +35,49 @@ class DeclarationTests(unittest.TestCase):
         for statements in (
             (y, h),  # forward read
             (h, h, y),  # two writers
-            (h, replace(y, left=Access("h", "ji"))),  # incompatible extents
+            (h, replace(y, left=Access("h", "ji"))),  # transposed read of a non-square tensor
             (h, replace(y, reduction="i")),  # free and reduced axis coincide
+            (h, replace(h, left=Access("T", None))),  # axes are a string of labels
+            (h, replace(h, left=Access("T", 7))),
         ):
             with self.subTest(statements=statements), self.assertRaises(ValueError):
                 Program(basic.extents, statements, ("y",))
+
+    def test_every_access_of_a_tensor_names_the_same_axes(self):
+        basic = fusion(2, 3, 5)
+        h, y = basic.statements.values()
+        z = Statement(Access("T", "ijl"), Access("v", "l"), Access("z", "ij"), "l")
+        with self.assertRaisesRegex(ValueError, "inconsistent axes for T: earlier accesses use ijk"):
+            Program(dict(basic.extents, l=4), [h, y, z], ("y", "z"))
+
+    def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
+        basic = fusion(3, 3, 2)
+        h, y = basic.statements.values()
+        p = Program(basic.extents, [h, replace(y, left=Access("h", "ji"))], ("y",))
+        self.assertEqual(p.tensors["h"].shape, (3, 3))
+        tensor = [[[1 + (i * 3 + j) * 2 + k for k in range(2)] for j in range(3)] for i in range(3)]
+        v, w = [2, -1], [3, -2, 4]
+        hh = [[sum(x * z for x, z in zip(row, v)) for row in plane] for plane in tensor]
+        intended = [sum(hh[i][j] * w[j] for j in range(3)) for i in range(3)]
+        transposed = [sum(hh[j][i] * w[j] for j in range(3)) for i in range(3)]
+        self.assertNotEqual(intended, transposed)
+        run = replay(p, {"T": tensor, "v": v, "w": w}, 40, schedule_in_statement_order(p))
+        self.assertEqual(run.outputs, {"y": transposed})
 
     def test_reduction_order_independent_of_domain_order(self):
         s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
         p = Program(dict(i=2, j=3), [s], ("s",))
         order = [Point("s", (i, j)) for j, i in product(range(3), range(2))]
         self.assertEqual(p.sources(order[2])[-1], order[1])
+        self.assertEqual(p.loop_order("s"), "ji")
+        self.assertEqual(list(p.points("s")), order)
+        # A point's tuple follows the declared extent order, so compare the updates by axis name.
+        permuted = Program(dict(reversed(p.extents.items())), [s], ("s",))
+        self.assertEqual([dict(zip("ji", q.indices)) for q in permuted.points("s")],
+                         [{"j": j, "i": i} for j, i in product(range(3), range(2))])
         inputs = {"a": [[1, 2, 3], [4, 5, 6]], "b": [[1, 0], [0, 2], [3, 0]]}
         run = replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [order]))
         self.assertEqual(run.outputs, {"s": 20})
         self.assertEqual(replay(p, inputs, 3, schedule_in_statement_order(p)), run)
         with self.assertRaisesRegex(ValueError, "out-of-order"):
-            replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [p.points("s")]))
+            replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [p.points("s", traversal="ij")]))

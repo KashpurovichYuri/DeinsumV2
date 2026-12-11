@@ -3,6 +3,8 @@
 **What to build:** Use the indexed statement in search, tiling and the GEMM
 projection bound. The schedule policies are independent of operand names.
 
+**Spec:** [02 — Indexed GEMM](../../specs/02-indexed-gemm.md)
+
 **Blocked by:** [01: Indexed replay](01-indexed-replay.md).
 
 **Status:** complete. [Search and witness](../../../tests/test_exact.py) · [schedule comparisons](../../../tests/test_gemm.py)

@@ -3,6 +3,8 @@
 **What to build:** Derive address-sharing groups and scalar dependencies
 from the statement and illustrate their different meanings side by side.
 
+**Spec:** [02 — Indexed GEMM](../../specs/02-indexed-gemm.md)
+
 **Blocked by:** [01: Indexed replay](01-indexed-replay.md).
 
 **Status:** complete. [Figure 1](../../../papers/notes/gemm.pdf) · [graph queries](../../../src/deinsum/graphs.py) · [relation tests](../../../tests/test_graphs.py)

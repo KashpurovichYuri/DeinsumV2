@@ -2,6 +2,8 @@
 
 **What to build:** A rerunnable comparison of upstream's grouped MTTKRP optimization, Deinsum Fig. 4, and the sequential proofs in [spec 06](../../specs/06-upstream-soap.md).
 
+**Spec:** [06 — Upstream SOAP](../../specs/06-upstream-soap.md)
+
 **Blocked by:** [01 — Reproduce upstream GEMM](01-gemm.md) for the pinned environment and result capture.
 
 **Status:** blocked

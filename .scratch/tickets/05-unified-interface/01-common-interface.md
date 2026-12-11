@@ -2,6 +2,8 @@
 
 **What to build:** One installable Python interface for declaring a program, inspecting its accesses, emitting grouped moves and replaying them.
 
+**Spec:** [05 — Unified interface](../../specs/05-unified-interface.md)
+
 **Blocked by:** None.
 
 **Status:** complete. [Public walkthrough](../../../README.md#use-your-own-declaration) · [replay checks](../../../tests/test_replay.py)

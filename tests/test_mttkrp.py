@@ -1,12 +1,13 @@
 """Verify the fixed Fig. 4 path against a direct contraction, not its access maps."""
 
+from dataclasses import replace
 from itertools import chain
 from math import ceil
 import unittest
 
-from deinsum import (Move, Point, Word, best_feasible_candidate_by_replay, emit_moves_for_grouped_updates,
-                     min_capacity_at_compulsory_traffic, mttkrp, one_extra_read_witness, replay, reuse_each_x_across_rows,
-                     schedule_in_statement_order)
+from deinsum import (Access, Move, Point, Program, Word, best_feasible_candidate_by_replay,
+                     emit_moves_for_grouped_updates, min_capacity_at_compulsory_traffic, mttkrp, one_extra_read_witness,
+                     replay, reuse_each_x_across_rows, schedule_in_statement_order)
 
 
 def example(I, J, K, L):
@@ -20,6 +21,21 @@ def example(I, J, K, L):
 
 
 class MttkrpTest(unittest.TestCase):
+    def test_rank_slab_schedule_rejects_a_declaration_it_was_not_written_for(self):
+        x, u = mttkrp(2, 2, 2, 2).statements.values()
+        renamed = Program(
+            {"a": 2, "b": 2, "c": 2, "d": 2},
+            (replace(x, left=Access("v", "bd"), right=Access("w", "cd"), output=Access("x", "bcd")),
+             replace(u, left=Access("t", "abc"), right=Access("x", "bcd"), output=Access("u", "ad"), reduction="bc")),
+            outputs=("u",),
+        )
+        with self.assertRaisesRegex(ValueError, "expected the fixed path"):
+            list(reuse_each_x_across_rows(renamed, 1))
+        with self.assertRaisesRegex(ValueError, "expected the fixed path"):
+            list(one_extra_read_witness(renamed))
+        with self.assertRaisesRegex(ValueError, "all extents two"):
+            list(one_extra_read_witness(mttkrp(2, 2, 2, 3)))
+
     def test_rectangular_shapes_fanout_and_clipped_slabs(self):
         for I, J, K, L in [(2, 3, 4, 5), (1, 1, 1, 1)]:
             p = mttkrp(I, J, K, L)

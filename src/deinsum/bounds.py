@@ -31,6 +31,8 @@ def three_projection_bound(program: Program, statement: str, capacity: int, *, b
         budget = 3 * capacity
     if type(budget) is not int or budget <= capacity:
         raise ValueError("the projection budget must be an integer greater than capacity")
+    if statement not in program.statements:
+        raise ValueError(f"unknown statement {statement!r}; the program declares {tuple(program.statements)}")
     accesses = program.statements[statement].accesses
     arrays = {access.name for access in accesses}
     axes = program.axes[statement]

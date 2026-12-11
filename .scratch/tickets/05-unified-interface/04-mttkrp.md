@@ -2,7 +2,9 @@
 
 **What to build:** Run the statement-order and immediate-reuse schedules, compare supplied widths and reproduce the exact tiny witnesses.
 
-**Blocked by:** 01: Run an ordered declaration through replay.
+**Spec:** [05 — Unified interface](../../specs/05-unified-interface.md)
+
+**Blocked by:** [01: Run an ordered declaration through replay](01-common-interface.md).
 
 **Status:** complete. [Replay walkthrough](../../specs/04-mttkrp.md#reproduce-and-adapt) · [joint phase bound](../../../src/deinsum/bounds.py)
 

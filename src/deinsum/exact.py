@@ -18,7 +18,14 @@ from .model import Point, Program, Word
 
 @dataclass(frozen=True)
 class Threshold:
-    """Report the minimum capacity, an attaining order and the number of legal orders."""
+    """Report the least capacity in scalar words, an attaining order and the count of legal orders.
+
+    Replay ``order`` to verify it; ``legal_orders`` counts every legal schedule,
+    not only those attaining this capacity.
+
+    >>> Threshold(6, (Point("C", (0, 0, 0)),), 2520).capacity
+    6
+    """
     capacity: int
     order: tuple[Point, ...]
     legal_orders: int
@@ -109,7 +116,13 @@ def legal_orders(program: Program) -> Iterator[tuple[Point, ...]]:
 
 
 def live_counts(program: Program, order: tuple[Point, ...]) -> tuple[int, ...]:
-    """Count inclusive first-to-last address lifetimes in a supplied legal order."""
+    """Count inclusive first-to-last address lifetimes in a supplied legal order.
+
+    >>> from deinsum import gemm
+    >>> p = gemm(2, 2, 2)
+    >>> live_counts(p, tuple(p.points("C")))
+    (3, 5, 6, 6, 6, 6, 5, 3)
+    """
     first: dict[Word, int] = {}
     last: dict[Word, int] = {}
     for t, point in enumerate(order):

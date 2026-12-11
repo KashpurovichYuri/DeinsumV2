@@ -2,6 +2,8 @@
 
 **What to build:** Use the same [analysis and replay interface](../../specs/07-analyze-io.md#public-interface) to derive a phase proof and candidate from declared accesses. Use the [upstream GEMM comparison](../06-upstream-soap/01-gemm.md) to identify reusable logic.
 
+**Spec:** [07 — Analyze I/O](../../specs/07-analyze-io.md)
+
 **Blocked by:** [01 — Report and fallback](01-report-and-fallback.md).
 
 **Status:** blocked

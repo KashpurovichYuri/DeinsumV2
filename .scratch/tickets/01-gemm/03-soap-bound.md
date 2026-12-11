@@ -3,6 +3,8 @@
 **What to build:** Derive the GEMM work optimization and I/O bound from the
 three access projections, with a citation for the partition argument.
 
+**Spec:** [01 — GEMM](../../specs/01-gemm.md)
+
 **Blocked by:** None.
 
 **Status:** complete. [Derivation, §3](../../../papers/notes/gemm.pdf) · [Projection counts](../../../tests/test_graphs.py) · [Phase bounds](../../../tests/test_bounds.py)

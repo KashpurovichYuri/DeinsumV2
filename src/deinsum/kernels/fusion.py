@@ -19,14 +19,24 @@ def fusion(i: int, j: int, k: int) -> Program:
     ), outputs=("y",))
 
 
+def _check_fusion(program: Program) -> None:
+    """Check that the program is the two-statement example this schedule was written for."""
+    if not set("ijk") <= program.extents.keys() or not program.same_as(fusion(*(program.extents[a] for a in "ijk"))):
+        raise ValueError("expected the two-statement example: h = sum_k T[i,j,k] v[k], then y = sum_j h[i,j] w[j]")
+
+
 def consume_each_h(program: Program) -> Iterator[Move | Point]:
     """Preload both vectors; finish and immediately consume each h in i,j order.
+
+    The program must be the declaration that ``fusion`` builds: the order below
+    names its axes, so a look-alike on other letters is rejected.
 
     >>> from deinsum import replay
     >>> p = fusion(1, 1, 1)
     >>> replay(p, {"T": [[[2]]], "v": [3], "w": [5]}, 4, consume_each_h(p)).outputs
     {'y': [30]}
     """
+    _check_fusion(program)
     order = []
     for i in range(program.extents["i"]):
         for j in range(program.extents["j"]):

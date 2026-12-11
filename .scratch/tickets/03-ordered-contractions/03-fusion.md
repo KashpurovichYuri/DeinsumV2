@@ -2,7 +2,9 @@
 
 **What to build:** Derive the graph and check both hand schedules from a single declaration.
 
-**Blocked by:** 01: Derive the two-statement example; 02: Recover GEMM through the common declaration.
+**Spec:** [03 — Ordered contractions](../../specs/03-ordered-contractions.md)
+
+**Blocked by:** [01: Derive the two-statement example](01-derivation.md) · [02: Recover GEMM through the common declaration](02-gemm.md).
 
 **Status:** complete. [Hand schedules](../../../src/deinsum/kernels/fusion.py) · [Replay](../../../src/deinsum/replay.py) · [Generated figure](../../../papers/notes/fusion_figure.py)
 

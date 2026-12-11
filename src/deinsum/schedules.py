@@ -66,8 +66,8 @@ def emit_moves_for_grouped_updates(
 def schedule_in_statement_order(program: Program, *, release_between_statements: bool = False) -> Iterator[Move | Point]:
     """Finish each statement in order, retaining live words unless release is requested.
 
-    Preserve the domain's loop order where compatible with the ordered reduction.
-    A release stores dirty words still needed later. Replay checks the resulting peak.
+    Each statement runs in its default legal loop order. A release stores dirty
+    words still needed later. Replay checks the resulting peak.
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
@@ -76,11 +76,7 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
     ...  for r in (False, True)]
     [4, 6]
     """
-    groups = []
-    for name, statement in program.statements.items():
-        reduction = iter(statement.reduction)
-        traversal = "".join(next(reduction) if a in statement.reduction else a for a in program.axes[name])
-        groups.append(program.points(name, traversal=traversal))
+    groups = [program.points(name) for name in program.statements]
     if release_between_statements:
         return emit_moves_for_grouped_updates(program, groups)
     return emit_moves_for_grouped_updates(program, [chain.from_iterable(groups)])

@@ -2,6 +2,8 @@
 
 **What to build:** A comparison of separate and grouped statements for the fixed two-statement program in [spec 06](../../specs/06-upstream-soap.md).
 
+**Spec:** [06 — Upstream SOAP](../../specs/06-upstream-soap.md)
+
 **Blocked by:** [01 — Reproduce upstream GEMM](01-gemm.md) for the pinned environment and result capture.
 
 **Status:** blocked

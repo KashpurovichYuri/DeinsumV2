@@ -7,8 +7,8 @@
 """
 
 from .bounds import three_projection_bound
-from .exact import Threshold, min_capacity_at_compulsory_traffic, peak_histogram
-from .graphs import dependency_excerpt
+from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
+from .graphs import DagExcerpt, Dependency, dependency_excerpt
 from .kernels.fusion import consume_each_h, fusion
 from .kernels.gemm import gemm, tile_gemm_output
 from .kernels.mttkrp import mttkrp, one_extra_read_witness, reuse_each_x_across_rows
@@ -17,9 +17,9 @@ from .replay import Replay, replay
 from .schedules import best_feasible_candidate_by_replay, emit_moves_for_grouped_updates, schedule_in_statement_order
 
 __all__ = [
-    "Access", "Move", "Point", "Program", "Replay", "Statement", "Threshold", "Word",
+    "Access", "DagExcerpt", "Dependency", "Move", "Point", "Program", "Replay", "Statement", "Threshold", "Word",
     "best_feasible_candidate_by_replay", "consume_each_h", "dependency_excerpt",
-    "emit_moves_for_grouped_updates", "fusion", "gemm", "min_capacity_at_compulsory_traffic",
-    "mttkrp", "one_extra_read_witness", "peak_histogram", "replay", "reuse_each_x_across_rows",
-    "schedule_in_statement_order", "three_projection_bound", "tile_gemm_output",
+    "emit_moves_for_grouped_updates", "fusion", "gemm", "legal_orders", "live_counts",
+    "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "peak_histogram", "replay",
+    "reuse_each_x_across_rows", "schedule_in_statement_order", "three_projection_bound", "tile_gemm_output",
 ]

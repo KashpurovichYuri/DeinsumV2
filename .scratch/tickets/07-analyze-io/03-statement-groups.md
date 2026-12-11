@@ -2,6 +2,8 @@
 
 **What to build:** Follow the [upstream group comparison](../06-upstream-soap/02-fusion.md) through the [public interface](../../specs/07-analyze-io.md#public-interface): derive candidate groups from the declared SDG, explain the selection, and construct an order that respects producer completion and later uses.
 
+**Spec:** [07 — Analyze I/O](../../specs/07-analyze-io.md)
+
 **Blocked by:** [02 — Derive a phase bound and tile](02-projections-and-tile.md).
 
 **Status:** blocked

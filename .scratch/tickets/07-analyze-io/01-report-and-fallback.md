@@ -2,6 +2,8 @@
 
 **What to build:** The smallest complete [spec 07](../../specs/07-analyze-io.md) interaction: give `analyze_io` an ordered `Program` and capacity, inspect the compulsory floor, request a trace, and replay it.
 
+**Spec:** [07 — Analyze I/O](../../specs/07-analyze-io.md)
+
 **Blocked by:** The [upstream fusion](../06-upstream-soap/02-fusion.md) and [MTTKRP](../06-upstream-soap/03-mttkrp.md) comparisons, both of which depend on [GEMM](../06-upstream-soap/01-gemm.md).
 
 **Status:** blocked

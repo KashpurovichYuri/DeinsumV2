@@ -1,9 +1,10 @@
 """Compare fusion orders by numerical result, intermediate transfers and peak storage."""
 
+from dataclasses import replace
 import unittest
 
 from deinsum import (
-    consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic,
+    Access, Program, consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic,
     replay, schedule_in_statement_order,
 )
 from deinsum.kernels.fusion import TINY_WITNESS
@@ -19,6 +20,19 @@ def fusion_reference(I, J, K):
 
 
 class FusionTests(unittest.TestCase):
+    def test_consume_each_h_rejects_a_declaration_it_was_not_written_for(self):
+        h, y = fusion(2, 2, 2).statements.values()
+        renamed = Program(
+            {"a": 2, "b": 2, "c": 2},
+            (replace(h, left=Access("T", "abc"), right=Access("v", "c"), output=Access("h", "ab"), reduction="c"),
+             replace(y, left=Access("h", "ab"), right=Access("w", "b"), output=Access("y", "a"), reduction="b")),
+            outputs=("y",),
+        )
+        self.assertFalse(renamed.same_as(fusion(2, 2, 2)))
+        self.assertTrue(fusion(2, 2, 2).same_as(fusion(2, 2, 2)))
+        with self.assertRaisesRegex(ValueError, "expected the two-statement example"):
+            list(consume_each_h(renamed))
+
     def test_materializing_h_adds_one_store_and_one_load_per_element(self):
         for I, J, K in [(2, 2, 2), (2, 3, 5), (1, 1, 1)]:
             p = fusion(I, J, K)

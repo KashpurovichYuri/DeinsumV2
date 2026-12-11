@@ -46,3 +46,7 @@ class ProjectionBudgetTests(unittest.TestCase):
         program = Program({"r": 3}, [Statement(Access("a", "r"), Access("b", ""), Access("s", ""), "r")], ["s"])
         with self.assertRaisesRegex(ValueError, "projections"):
             three_projection_bound(program, "s", 3)
+
+    def test_unknown_statement_is_named_before_any_bound_is_formed(self):
+        with self.assertRaisesRegex(ValueError, "unknown statement 'c'; the program declares \\('C',\\)"):
+            three_projection_bound(gemm(2, 2, 2), "c", 8)

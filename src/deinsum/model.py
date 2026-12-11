@@ -76,8 +76,15 @@ class Tensor:
 class Access:
     """Project a point (or extents) onto a tensor's ordered axes.
 
+    Axis names bind by label: every access of one tensor must name the same
+    axes. It may list them in another order only where the extents leave the
+    shape unchanged; that reads the transposed element. The first access fixes
+    the tensor's stored axis order.
+
     >>> Access("T", "jk").coordinates(indices=(1, 2, 4), axes="ijk")
     (2, 4)
+    >>> Access("T", "kj").coordinates(indices=(1, 2, 4), axes="ijk")
+    (4, 2)
     """
 
     name: str
@@ -131,6 +138,7 @@ class Program:
         if not self.outputs or not set(self.outputs) <= writers.keys() or len(set(self.outputs)) != len(self.outputs):
             raise ValueError("expected distinct produced tensors as final outputs")
         tensors = {}
+        tensor_axes = {}
         domains = {}
         reduction_lengths = {}
         uses = Counter()
@@ -146,11 +154,16 @@ class Program:
                 if a.name in writers and a.name not in tensors:
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
             for a in s.accesses:
-                if not a.name or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes)):
+                if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
+                        or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
                     raise ValueError(f"invalid access {a} in {name}")
-                tensor = Tensor(a.name, tuple(self.extents[axis] for axis in a.axes))
-                if tensors.setdefault(a.name, tensor) != tensor:
-                    raise ValueError(f"inconsistent shape for {a.name}")
+                earlier = tensor_axes.setdefault(a.name, a.axes)
+                shape = tuple(self.extents[axis] for axis in a.axes)
+                if set(earlier) != set(a.axes):
+                    raise ValueError(f"inconsistent axes for {a.name}: earlier accesses use {earlier}")
+                if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
+                    raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
+                                     f"but {a.name} has shape {tensors[a.name].shape}")
             for a in (s.left, s.right):
                 uses[a.name] += volume // tensors[a.name].size
         self.axes = MappingProxyType(domains)
@@ -161,7 +174,7 @@ class Program:
 
     @property
     def compulsory(self) -> int:
-        """Required external reads plus final writes in scalar words."""
+        """Return required external reads plus final writes in scalar words."""
         return sum(self.tensors[name].size for name in self.inputs + self.outputs)
 
     @property
@@ -169,17 +182,64 @@ class Program:
         """Count all prescribed scalar updates."""
         return sum(prod(self.extents[a] for a in axes) for axes in self.axes.values())
 
+    def same_as(self, other: "Program") -> bool:
+        """Compare two declarations by extents, statement order and outputs, ignoring extent insertion order.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
+        >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 2}, [dot], ("s",)))
+        True
+        >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 3}, [dot], ("s",)))
+        False
+        """
+        return (dict(self.extents) == dict(other.extents)
+                and list(self.statements.values()) == list(other.statements.values())
+                and self.outputs == other.outputs)
+
     def point(self, name: str, **coordinates: int) -> Point:
-        """Address an update by named indices, independent of domain axis order."""
+        """Address an update by named indices, independent of domain axis order.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
+        >>> p = Program({"k": 3}, [dot], ("s",))
+        >>> p.point("s", k=1)
+        Point(statement='s', indices=(1,))
+        >>> p.point("s", j=1)
+        Traceback (most recent call last):
+        ...
+        ValueError: expected coordinates k for s
+        """
         axes = self.axes[name]
         if coordinates.keys() != set(axes):
             raise ValueError(f"expected coordinates {axes} for {name}")
         return Point(name, tuple(coordinates[a] for a in axes))
 
+    def loop_order(self, name: str) -> str:
+        """Return a loop order over the domain axes that keeps each reduction in its declared order.
+
+        Free axes keep their domain positions; only the reduction axes are rearranged.
+
+        >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
+        >>> Program({"i": 2, "j": 3}, [s], ("s",)).loop_order("s")
+        'ji'
+        """
+        statement = self.statements[name]
+        reduction = iter(statement.reduction)
+        return "".join(next(reduction) if a in statement.reduction else a for a in self.axes[name])
+
     def points(self, name: str, *, traversal: str | None = None) -> Iterator[Point]:
-        """Visit a statement in the given loop order; store points in domain axis order."""
+        """Visit a statement's updates in a loop order, addressing each in domain axis order.
+
+        The default is ``loop_order(name)``. An explicit ``traversal`` may break the
+        declared reduction order; replay rejects the resulting trace.
+
+        >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
+        >>> p = Program({"i": 2, "j": 3}, [s], ("s",))
+        >>> [p.reduction_step(q) for q in p.points("s")]
+        [0, 1, 2, 3, 4, 5]
+        >>> [q.indices for q in p.points("s", traversal="ij")]
+        [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+        """
         axes = self.axes[name]
-        order = axes if traversal is None else traversal
+        order = self.loop_order(name) if traversal is None else traversal
         if sorted(order) != sorted(axes):
             raise ValueError(f"expected a permutation of {axes}")
         positions = [order.index(a) for a in axes]
@@ -196,7 +256,21 @@ class Program:
                      for a in self.statements[point.statement].accesses)
 
     def producer(self, word: Word, step: int = -1) -> Point:
-        """Identify the producer at a zero-based reduction step (-1 means completed)."""
+        """Identify the producer of a word's value at a zero-based reduction step.
+
+        ``step=-1`` names the completed value that later statements may read.
+
+        >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
+        >>> p = Program({"i": 2, "j": 3, "k": 5}, [h], ("h",))
+        >>> p.producer(Word("h", (1, 2)))
+        Point(statement='h', indices=(1, 2, 4))
+        >>> p.producer(Word("h", (1, 2)), step=0)
+        Point(statement='h', indices=(1, 2, 0))
+        >>> p.producer(Word("v", (2,)))
+        Traceback (most recent call last):
+        ...
+        ValueError: no producer for Word(array='v', indices=(2,))
+        """
         if word.array not in self.statements:
             raise ValueError(f"no producer for {word}")
         self.validate_word(word)
@@ -212,7 +286,12 @@ class Program:
         return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
 
     def reduction_step(self, point: Point) -> int:
-        """Return the zero-based lexicographic reduction step of an in-domain point."""
+        """Return the zero-based position of an update in its accumulator's ordered chain.
+
+        >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
+        >>> Program({"i": 2, "j": 3}, [s], ("s",)).reduction_step(Point("s", (0, 2)))
+        4
+        """
         step = 0
         for a in self.statements[point.statement].reduction:
             step = step * self.extents[a] + point.indices[self.axes[point.statement].index(a)]

@@ -3,6 +3,8 @@
 **What to build:** Describe the accesses once and replay the same arithmetic
 with either a standard or a supplied transposed right operand.
 
+**Spec:** [02 — Indexed GEMM](../../specs/02-indexed-gemm.md)
+
 **Blocked by:** None.
 
 **Status:** complete. [Declared maps](../../../src/deinsum/kernels/gemm.py) · [replay checks](../../../tests/test_gemm.py)
