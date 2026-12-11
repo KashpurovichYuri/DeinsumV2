@@ -31,6 +31,9 @@ integrals and the inverse metric (Eq. 6) is a different program.
   it flat: name files for the module or kernel whose guarantee is under test.
   Install with `python -m pip install -e .`; run `python -m deinsum gemm`
   (or `fusion`, `mttkrp`) and `python -m unittest discover -s tests -v`.
+- [`repro/upstream-soap/`](repro/upstream-soap/) reproduces the pinned upstream
+  analysis on a remote server. It stays outside the installed package and needs its
+  own environment; its solver is a seam with an open default.
 - [`papers/notes/`](papers/notes/) pairs derivations and figures with replayable
   programs. [Specs](.scratch/specs/) are numbered by milestone; keep one
   [ticket directory](.scratch/tickets/) per matching milestone and number

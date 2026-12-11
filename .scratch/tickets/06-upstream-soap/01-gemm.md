@@ -6,7 +6,7 @@
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent
+**Status:** in progress. The script, the environment file and the open solver are under [`repro/upstream-soap/`](../../../repro/upstream-soap/README.md) with their tests; the run on the remote server is outstanding.
 
 - [ ] Keep the script, environment file and observed records under `repro/upstream-soap/`, runnable from a clean clone on a remote server.
 - [ ] Record revision, dependencies, invocation and input. Record the observed statement group, required-data and work expressions, direct-return branch or solver exchange naming the solver that answered, intensity, I/O bound and any tile.

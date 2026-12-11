@@ -81,5 +81,5 @@ The caller supplies neither a proof nor a tiler. The report explains its bound f
 
 | Milestone | Work in order |
 |---|---|
-| [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Start with [GEMM](.scratch/tickets/06-upstream-soap/01-gemm.md); use the pinned environment to compare groups for [fusion](.scratch/tickets/06-upstream-soap/02-fusion.md) and [MTTKRP](.scratch/tickets/06-upstream-soap/03-mttkrp.md). |
+| [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Start with [GEMM](.scratch/tickets/06-upstream-soap/01-gemm.md) using the [reproduction directory](repro/upstream-soap/README.md); use its pinned environment to compare groups for [fusion](.scratch/tickets/06-upstream-soap/02-fusion.md) and [MTTKRP](.scratch/tickets/06-upstream-soap/03-mttkrp.md). |
 | [07 — Implement `analyze_io`](.scratch/specs/07-analyze-io.md) | After those reproductions: [report and fallback](.scratch/tickets/07-analyze-io/01-report-and-fallback.md) → [derive a bound and tile](.scratch/tickets/07-analyze-io/02-projections-and-tile.md) → [statement groups](.scratch/tickets/07-analyze-io/03-statement-groups.md) → [shared products](.scratch/tickets/07-analyze-io/04-shared-products.md). |

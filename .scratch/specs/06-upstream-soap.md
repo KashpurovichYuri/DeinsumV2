@@ -1,6 +1,6 @@
 # Reproduce upstream SOAP before generalizing the sequential bound
 
-**Status:** planned; upstream source inspected, runs outstanding. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md).
+**Status:** in progress; upstream source inspected, reproduction scaffold in [`repro/upstream-soap/`](../../repro/upstream-soap/README.md), runs on a remote server outstanding. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md).
 
 ## Problem statement
 
@@ -33,7 +33,7 @@ The program alone supplies the access maps, **not** the sum budget. In MTTKRP, c
 3. **MTTKRP:** compare the solver input actually obtained with Deinsum §IV-E, Fig. 4, including whether the output projection is present. State how an intermediate shared across rows is charged across a phase cut. Compare the sequential bounds at the *same* $X$: at all extents eight, $S=8$, $X=20$, the two reference proofs give 1,488 and 2,368. Only the latter gives 2,464 when evaluated at $X=24$.
 4. For each, identify what can be reused as-is and what needs a different proof under ordered reductions, no recomputation, empty initial memory and mandatory final stores. If a candidate tile is presented as a schedule, replay it under those assumptions at the stated capacity. A replay costing less than a claimed lower bound refutes it; passing these comparisons alone cannot prove it.
 
-Link the reproduction command and observed results from each ticket. If upstream chooses a different contraction path, establish the requested path before comparing costs. If a run cannot be reproduced, record the failing step and keep it open; a hand derivation is a reference, not an observed solver result. A response from the open solver counts as such a reference.
+Link the reproduction command and observed results from each ticket. If upstream chooses a different contraction path, establish the requested path before comparing costs. If a run cannot be reproduced, record the failing step and keep it open; a hand derivation is a reference, not an observed solver result. A response from the open solver counts as such a reference. The reproduction lives in [`repro/upstream-soap/`](../../repro/upstream-soap/README.md) and runs from a clean clone on a remote server.
 
 ## Out of scope
 

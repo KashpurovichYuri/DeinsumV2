@@ -1,0 +1,127 @@
+"""Check that the recorder files a statement's facts under the right solve call, using a stand-in."""
+
+import unittest
+
+from recorder import Recorder, branch, describe
+
+
+class AccessParams:
+    """Hold what upstream's access parameters hold."""
+
+    def __init__(self, ssa_dim=(), offsets=()):
+        self.ssa_dim, self.offsets = list(ssa_dim), set(offsets)
+
+
+class OutputArrayParams:
+    """Hold what upstream's output access parameters hold."""
+
+    def __init__(self, base_access, wcr, ssa_dim=()):
+        self.baseAccess, self.wcr, self.ssa_dim = base_access, wcr, list(ssa_dim)
+
+
+class Statement:
+    """Offer the methods and attributes of upstream's ``SoapStatement`` that the recorder reads."""
+
+    def __init__(self, name, dom="i*j + i*k + j*k", work="i*j*k"):
+        self.name, self.subgraph, self.dom, self.work = name, {name}, dom, work
+        self.phis = {"inp0_0": {"i*k": AccessParams(offsets=[(0, 0)])}}
+        self.output_accesses = {"out0_1": OutputArrayParams("i*j", True, [["k", "k", 1]])}
+
+    def calculate_dominator_size(self):
+        self.Dom_size = self.dom
+
+    def calculate_H_size(self):
+        self.H_size = self.work
+
+    def count_V(self):
+        self.V = self.work
+
+    def solve(self, solver):
+        self.calculate_dominator_size()
+        self.calculate_H_size()
+        self.count_V()
+        if solver is not None:
+            self.parse_solution(solver.send_command(f"{self.Dom_size};{self.H_size}"))
+            self.H_size = "i*j*k"
+        self.Q = "i*j*k/2"
+
+    def parse_solution(self, reply):
+        self.rhoOpts = "sqrt(S)/2"
+        self.replies_seen = reply
+
+
+class Solver:
+    """Answer like upstream's solver, or fail on request."""
+
+    def __init__(self, error=None):
+        self.error, self.requests = error, []
+
+    def send_command(self, request):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        return '{"rhoOpts": ["sqrt(S)/2"]}'
+
+
+class RecorderTests(unittest.TestCase):
+    def test_solver_path_records_expressions_exchange_and_result(self):
+        recorder, solver = Recorder(), Solver()
+        recorder.attach(Statement)
+        Statement("c_1").solve(recorder.watch(solver))
+        record, = recorder.solves
+        self.assertEqual((record["name"], record["branch"], record["phase"]), ("c_1", "solver", None))
+        self.assertEqual((record["Dom_size"], record["H_size"], record["V"]), ("i*j + i*k + j*k", "i*j*k", "i*j*k"))
+        self.assertEqual(record["H_size_after_solve"], "i*j*k")
+        self.assertEqual(record["exchanges"], [{"request": "i*j + i*k + j*k;i*j*k", "response": '{"rhoOpts": ["sqrt(S)/2"]}'}])
+        self.assertEqual(record["replies"], ['{"rhoOpts": ["sqrt(S)/2"]}'])
+        self.assertEqual((record["Q"], record["rhoOpts"]), ("i*j*k/2", "sqrt(S)/2"))
+        self.assertEqual(record["phis"]["inp0_0"]["i*k"]["offsets"], [[0, 0]])
+        self.assertEqual(record["output_accesses"]["out0_1"],
+                         {"baseAccess": "i*j", "wcr": True, "ssa_dim": ["['k', 'k', 1]"]})
+        self.assertEqual(solver.requests, ["i*j + i*k + j*k;i*j*k"])
+
+    def test_each_direct_return_branch_is_named(self):
+        recorder = Recorder()
+        recorder.attach(Statement)
+        Statement("a_1", "i*j*k + i*j").solve(None)
+        Statement("b_1", "i*j", "i*j*k").solve(None)
+        Statement("c_1", "5", "i*j*k").solve(None)
+        self.assertEqual([record["branch"] for record in recorder.solves],
+                         ["constant_intensity", "free_parameter", "no_free_symbols"])
+
+    def test_an_error_inside_solve_is_recorded_and_reraised(self):
+        recorder = Recorder()
+        recorder.attach(Statement)
+        with self.assertRaises(RuntimeError):
+            Statement("c_1").solve(recorder.watch(Solver(RuntimeError("solver gone"))))
+        record, = recorder.solves
+        self.assertEqual(record["error"], "RuntimeError: solver gone")
+        self.assertIn("Traceback", record["traceback"])
+        self.assertEqual(record["exchanges"][0]["error"], "RuntimeError: solver gone")
+        self.assertEqual(record["branch"], "solver")
+        self.assertEqual(Recorder()._stack, [])  # nothing is left on the recorder's stack
+
+    def test_phase_names_the_stage_that_asked(self):
+        recorder = Recorder()
+        recorder.attach(Statement)
+        recorder.phase = "build_statement_graph"
+        Statement("c_1").solve(None)
+        recorder.phase = "compare_statement_groups"
+        Statement("c_1;c_2").solve(None)
+        self.assertEqual([record["phase"] for record in recorder.solves], ["build_statement_graph", "compare_statement_groups"])
+        self.assertEqual(recorder.solves[1]["subgraph"], ["c_1;c_2"])
+
+    def test_describe_keeps_upstream_absent_results_absent(self):
+        described = describe(Statement("c_1"))
+        self.assertNotIn("Q", described)
+        self.assertNotIn("stream_dim", described)
+        self.assertEqual(described["variables"], [])
+
+    def test_doctests(self):
+        import doctest
+        import recorder
+        self.assertEqual(doctest.testmod(recorder).failed, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

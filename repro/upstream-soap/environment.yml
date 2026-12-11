@@ -1,0 +1,19 @@
+# Environment for reproducing the pinned upstream SOAP analysis; see README.md.
+name: deinsum-upstream-soap
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10 # the pinned DaCe declares >=3.6,<3.11
+  - numpy=1.23
+  - sympy=1.9 # the pinned code imports sympy.core.compatibility, which later releases remove
+  - networkx=2.8
+  - pyyaml
+  - scipy # numerical check of the open solver's closed forms
+  - pip
+  - pip:
+      - astunparse==1.6.3
+      - opt_einsum>=3.3.0
+      - dill
+      - aenum
+      - ply
+      - six
