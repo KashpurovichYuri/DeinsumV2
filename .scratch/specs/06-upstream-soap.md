@@ -12,6 +12,8 @@ Use the [pinned DaCe SOAP implementation](https://github.com/spcl/dace/tree/7688
 
 For each example record the exact input and reproduction command, the candidate and selected statement groups, the required-data expression (`Dom_size`), work expression (`H_size`), intensity, I/O bound and any proposed tile. [Upstream SDG analysis](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/sdg.py#L1297-L1336) compares statement subgraphs. [`SoapStatement.solve`](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/soap.py#L132-L199) has direct-return cases; on the solver path it sets `H_size` from the free symbols of `Dom_size` and sends both expressions. Record the branch actually taken and the actual solver request and response where applicable. Keep observed upstream results separate from paper equations and our derived bounds.
 
+The solver is replaceable at upstream's `Solver` seam: `SoapStatement.solve` only calls `send_command` with one request string. The default is an open solver whose closed-form answers are checked numerically; select upstream's own solver when MATLAB or a cached response is available. Record which solver produced each response, and do not label an open-solver response as an upstream observation.
+
 ## Why three, and how to generalize?
 
 For GEMM, an update set $E$ has coordinate projections $A_{ik}, B_{kj}, C_{ij}$. Each axis occurs twice, so half weight on each projection covers each axis once. Even when $E$ is not a box,
@@ -31,7 +33,7 @@ The program alone supplies the access maps, **not** the sum budget. In MTTKRP, c
 3. **MTTKRP:** compare the solver input actually obtained with Deinsum §IV-E, Fig. 4, including whether the output projection is present. State how an intermediate shared across rows is charged across a phase cut. Compare the sequential bounds at the *same* $X$: at all extents eight, $S=8$, $X=20$, the two reference proofs give 1,488 and 2,368. Only the latter gives 2,464 when evaluated at $X=24$.
 4. For each, identify what can be reused as-is and what needs a different proof under ordered reductions, no recomputation, empty initial memory and mandatory final stores. If a candidate tile is presented as a schedule, replay it under those assumptions at the stated capacity. A replay costing less than a claimed lower bound refutes it; passing these comparisons alone cannot prove it.
 
-Link the reproduction command and observed results from each ticket. If upstream chooses a different contraction path, establish the requested path before comparing costs. If a run cannot be reproduced, record the failing step and keep it open; a hand derivation is a reference, not an observed solver result.
+Link the reproduction command and observed results from each ticket. If upstream chooses a different contraction path, establish the requested path before comparing costs. If a run cannot be reproduced, record the failing step and keep it open; a hand derivation is a reference, not an observed solver result. A response from the open solver counts as such a reference.
 
 ## Out of scope
 

@@ -1,5 +1,7 @@
 # Sequential I/O for ordered tensor contractions
 
+Deinsum's method with a fresh API: automatic I/O analysis for tensor contractions, where every claim comes as a lower bound, an executable schedule and an independent replay.
+
 Declare a scalar program once. Compare what **every** legal schedule must transfer with what **one** concrete schedule actually transfers. Fast memory starts empty; inputs, final stores and capacity are measured in scalar words. See the [glossary](GLOSSARY.md) for the model.
 
 ## Run the examples
@@ -22,7 +24,7 @@ python -m unittest discover -s tests -v
 
 ## Use your own declaration
 
-Order each access's axes as they occur in the tensor. Give each statement its reduction axes in the required order. Inputs are supplied in declared axis order; outputs are returned the same way. A scalar has shape `()` and is returned as a number.
+Order each access's axes as they occur in the tensor. Give each statement its reduction axes in the required order. Inputs are supplied in declared axis order; outputs are returned the same way. Axis names bind by label: a later access may list a tensor's axes in another order where that leaves the shape unchanged, which reads the transposed element. A scalar has shape `()` and is returned as a number.
 
 ```python
 from deinsum import Access, Program, Statement, replay, schedule_in_statement_order

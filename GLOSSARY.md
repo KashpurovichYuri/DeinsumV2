@@ -50,6 +50,12 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Schedule**: A legal ordering of updates and memory moves, including the choice of which words to keep resident. A witness for a traffic or capacity claim is a concrete schedule that attains it.
 
+**Replay**: The independent check of one explicit **schedule**. It executes the moves and updates in order, recomputes the outputs, counts reads and writes, tracks the peak occupancy, and raises an error at the first illegality. It never searches: given one trace, it answers whether it is valid and what it costs.
+
+**Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. A result of the search is a **witness**, confirmed by **replay**.
+
+**Spill**: Store a **live value** to slow memory in order to free fast memory, then load it again when it is needed. Dropping a clean input and reading it again costs one read; writing back a value that exists only in fast memory costs a write and a read.
+
 **Minimum traffic** ($Q_{\min}(S)$): The least **traffic** among all legal **schedules** at feasible **capacity** $S$. A lower bound applies to every such schedule; a replayed schedule gives an upper bound on this minimum.
 
 **Compulsory-traffic threshold** ($S_0$): The least **capacity** attaining **compulsory traffic**. At a smaller feasible capacity the unavoidable additional traffic is $\Delta(S)=Q_{\min}(S)-Q_0>0$; knowing $S_0$ alone does not determine it.

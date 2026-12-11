@@ -1,5 +1,10 @@
 # Sequential I/O for tensor contractions
 
+**Goal:** Deinsum's method with a fresh API. Give tensor contractions an
+automatic, checkable I/O analysis behind a clear, convenient, maintainable and
+extendable interface: every claim comes as a lower bound, an executable
+schedule and an independent replay.
+
 Declare each supported dense, ordered contraction once; derive projections,
 dependencies and replay checks from that declaration. From classical GEMM,
 test fusion on the [two-statement example](.scratch/specs/03-ordered-contractions.md)
@@ -37,10 +42,13 @@ integrals and the inverse metric (Eq. 6) is a different program.
   empty fast memory of capacity \(S\). Specify the inputs and final outputs of
   each contraction. For \(C=AB\), inputs start in slow memory, accumulators start
   at zero without a read, and the completed output must be stored in slow memory.
-- Optimize over all legal interleavings of the prescribed updates. Keep each
-  reduction in its stated order; allow neither reassociation nor recomputation.
-  Both operands and a distinct, in-place accumulator must fit simultaneously,
-  including on its first update.
+- The verified model optimizes over all legal interleavings of the prescribed
+  updates. Each reduction keeps its stated order, with neither reassociation
+  nor recomputation. Both operands and a distinct, in-place accumulator must
+  fit simultaneously, including on its first update. These are the assumptions
+  of the current mode, not permanent restrictions. A relaxed mode, such as
+  choosing a contraction path with opt_einsum, may be added as an option once
+  its own accounting and replay rules are stated.
 - Prototype in Python. For a claimed optimum, give both a lower bound and a
   schedule that attains it under the same assumptions. For a tiny exact search,
   explain why its search space is exhaustive and retain a witness that can be
@@ -64,8 +72,8 @@ integrals and the inverse metric (Eq. 6) is a different program.
   such as the tiny order counts. Private helpers do not need tests of their own.
 - Follow COSMA/SOAP/Deinsum notation for I/O and the RI paper for chemistry.
   Identify the equation, figure, or section being used and explain any change
-  of symbols or assumptions. Treat `papers/gpt/` and `papers/z-ai/` as research
-  notes whose claims need verification.
+  of symbols or assumptions. Treat `papers/gpt/` and `papers/z-ai/` (third-party
+  notes kept out of the repository) as research notes whose claims need verification.
 
 ## Working together
 
