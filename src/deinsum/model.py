@@ -76,10 +76,9 @@ class Tensor:
 class Access:
     """Project a point (or extents) onto a tensor's ordered axes.
 
-    Axis names bind by label: every access of one tensor must name the same
-    axes. It may list them in another order only where the extents leave the
-    shape unchanged; that reads the transposed element. The first access fixes
-    the tensor's stored axis order.
+    Labels select iteration coordinates for successive tensor dimensions.
+    Different accesses to one tensor may use different labels, but must
+    agree on its ordered shape (e.g. A[i,k] and A[k,j] in a matrix square).
 
     >>> Access("T", "jk").coordinates(indices=(1, 2, 4), axes="ijk")
     (2, 4)
@@ -138,7 +137,6 @@ class Program:
         if not self.outputs or not set(self.outputs) <= writers.keys() or len(set(self.outputs)) != len(self.outputs):
             raise ValueError("expected distinct produced tensors as final outputs")
         tensors = {}
-        tensor_axes = {}
         domains = {}
         reduction_lengths = {}
         uses = Counter()
@@ -157,10 +155,7 @@ class Program:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
                         or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
                     raise ValueError(f"invalid access {a} in {name}")
-                earlier = tensor_axes.setdefault(a.name, a.axes)
                 shape = tuple(self.extents[axis] for axis in a.axes)
-                if set(earlier) != set(a.axes):
-                    raise ValueError(f"inconsistent axes for {a.name}: earlier accesses use {earlier}")
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
                     raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")

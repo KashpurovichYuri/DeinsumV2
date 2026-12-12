@@ -37,18 +37,26 @@ class DeclarationTests(unittest.TestCase):
             (h, h, y),  # two writers
             (h, replace(y, left=Access("h", "ji"))),  # transposed read of a non-square tensor
             (h, replace(y, reduction="i")),  # free and reduced axis coincide
-            (h, replace(h, left=Access("T", None))),  # axes are a string of labels
-            (h, replace(h, left=Access("T", 7))),
         ):
             with self.subTest(statements=statements), self.assertRaises(ValueError):
                 Program(basic.extents, statements, ("y",))
+        for axes in (None, 7):
+            with self.subTest(axes=axes), self.assertRaisesRegex(ValueError, "invalid access"):
+                Program(basic.extents, [h, replace(y, left=Access("h", axes))], ("y",))
 
-    def test_every_access_of_a_tensor_names_the_same_axes(self):
+    def test_every_access_of_a_tensor_requires_the_same_ordered_shape(self):
         basic = fusion(2, 3, 5)
         h, y = basic.statements.values()
         z = Statement(Access("T", "ijl"), Access("v", "l"), Access("z", "ij"), "l")
-        with self.assertRaisesRegex(ValueError, "inconsistent axes for T: earlier accesses use ijk"):
+        with self.assertRaisesRegex(ValueError, "but T has shape"):
             Program(dict(basic.extents, l=4), [h, y, z], ("y", "z"))
+
+    def test_matrix_square_uses_two_access_maps_into_one_stored_input(self):
+        square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
+        p = Program(dict(i=2, j=2, k=2), [square], ("C",))
+        run = replay(p, {"A": [[1, -2], [3, 4]]}, 8, schedule_in_statement_order(p))
+        self.assertEqual(run.outputs, {"C": [[-5, -10], [15, 10]]})
+        self.assertEqual((run.reads, run.writes), (4, 4))
 
     def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
         basic = fusion(3, 3, 2)

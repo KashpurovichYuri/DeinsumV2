@@ -24,7 +24,7 @@ python -m unittest discover -s tests -v
 
 ## Use your own declaration
 
-Order each access's axes as they occur in the tensor. Give each statement its reduction axes in the required order. Inputs are supplied in declared axis order; outputs are returned the same way. Axis names bind by label: a later access may list a tensor's axes in another order where that leaves the shape unchanged, which reads the transposed element. A scalar has shape `()` and is returned as a number.
+Order each access's labels by tensor dimension. Each label selects a statement iteration coordinate; accesses to the same tensor must agree on its ordered shape. For example, `A[i,k]` and `A[k,j]` can read one square matrix. Give each statement its reduction axes in the required order. Inputs and outputs use the tensor's declared dimension order. A scalar has shape `()` and is returned as a number.
 
 ```python
 from deinsum import Access, Program, Statement, replay, schedule_in_statement_order

@@ -20,11 +20,16 @@ from .model import Point, Program, Word
 class Threshold:
     """Report the least capacity in scalar words, an attaining order and the count of legal orders.
 
-    Replay ``order`` to verify it; ``legal_orders`` counts every legal schedule,
-    not only those attaining this capacity.
+    ``legal_orders`` counts scalar update orders, not memory moves. Emit moves
+    for the attaining order and replay them at the reported capacity:
 
-    >>> Threshold(6, (Point("C", (0, 0, 0)),), 2520).capacity
-    6
+    >>> from deinsum import emit_moves_for_grouped_updates, gemm, replay
+    >>> p = gemm(1, 1, 2)
+    >>> result = min_capacity_at_compulsory_traffic(p)
+    >>> trace = emit_moves_for_grouped_updates(p, [result.order])
+    >>> run = replay(p, {"A": [[2, -3]], "B": [[4], [5]]}, result.capacity, trace)
+    >>> result.legal_orders, run.peak, run.traffic, run.outputs
+    (1, 3, 5, {'C': [[-7]]})
     """
     capacity: int
     order: tuple[Point, ...]
