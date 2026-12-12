@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import capture
 
@@ -25,7 +26,12 @@ class Config:
 
     @staticmethod
     def get(*key):
-        return Config.values.get(".".join(key), 0)
+        import os
+        return os.environ.get("DACE_" + "_".join(key), Config.values.get(".".join(key), 0))
+
+    @staticmethod
+    def set(*key, value):
+        Config.values[".".join(key)] = value
 ''',
     "dace/config.py": '''
 import contextlib
@@ -206,16 +212,23 @@ class SDG:
     "dace/transformation/estimator/soap/solver.py": '''
 class Solver:
     def start_solver(self):
-        self.status = "connected"
+        import json
+        from pathlib import Path
+        from dace import Config
+        assert Config.get("soap", "solver", "only_db")
+        assert Config.get("soap", "solver", "caching_solver_solutions")
+        self.cache = Path(Config.get("soap", "solver", "db_path"))
+        self.replies = json.loads(self.cache.read_text())
 
     def set_timeout(self, timeout):
         pass
 
     def end_solver(self):
-        self.status = "disconnected"
+        import json
+        self.cache.write_text(json.dumps(self.replies))
 
     def send_command(self, command):
-        raise RuntimeError("the stand-in has no solver; use --solver open")
+        return self.replies[command]
 ''',
 }
 
@@ -286,6 +299,18 @@ capture.HERE.mkdir()
 capture.DACE = root / "dace"
 records = {name: capture.capture(name, "open", root / "out") for name in capture.EXAMPLES}
 capture.write_summary(root / "out")
+from dataclasses import replace
+capture.EXAMPLES["fusion"] = replace(capture.EXAMPLES["fusion"], sample_extents=({"i": 8, "j": 8, "k": 8},))
+mismatch = capture.capture("fusion", "open", root / "mismatch")
+assert not mismatch["ok"] and not mismatch["stages"]["input"]["path_matches_requested"]
+assert mismatch["stages"]["input"]["attempts"] and "analysis" not in mismatch["stages"]
+exchange, = records["gemm"]["solves"][0]["exchanges"]
+cache = root / "cached.json"
+content = json.dumps({exchange["request"]: exchange["response"]}, indent=2)
+cache.write_text(content)
+cached = capture.capture("gemm", "cache=" + str(cache), root / "cached")
+assert cached["ok"] and cached["solves"][0]["exchanges"] == [exchange], cached
+assert cache.read_text() == content
 print(json.dumps({name: record["ok"] for name, record in records.items()}))
 '''
 
@@ -313,6 +338,23 @@ class HelperTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
+    def test_timed_out_single_example_replaces_stale_success_and_summarizes_only_this_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "gemm.json").write_text(json.dumps({"ok": True, "solver": "stale", "stages": {}}))
+            (out / "fusion.json").write_text("unrelated prior run")
+            with patch("capture.subprocess.run", side_effect=subprocess.TimeoutExpired("worker", 1800)) as run:
+                status = capture.main(["--example", "gemm", "--out", tmp, "--solver", "cache=example.json"])
+            self.assertNotEqual(status, 0)
+            self.assertEqual(run.call_args.kwargs["timeout"], capture.TIME_LIMIT)
+            self.assertIn("cache=" + str(Path("example.json").resolve()), run.call_args.args[0])
+            self.assertFalse(json.loads((out / "gemm.json").read_text())["ok"])
+            summary = (out / "summary.md").read_text()
+            self.assertIn("timeout", summary)
+            self.assertNotIn("stale", summary)
+            self.assertNotIn("## fusion", summary)
+            self.assertEqual((out / "fusion.json").read_text(), "unrelated prior run")
+
     def test_summary_lists_every_group_tile_and_failure(self):
         record = {"solver": "open", "ok": False, "stages": {
             "input": {"ok": True, "path": ["ik,kj->ij"], "path_matches_requested": True},

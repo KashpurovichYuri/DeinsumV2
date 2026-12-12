@@ -6,8 +6,12 @@
 
 **Blocked by:** None.
 
-**Status:** in progress. The script, the environment file and the open solver are under [`repro/upstream-soap/`](../../../repro/upstream-soap/README.md) with their tests; the run on the remote server is outstanding.
+**Status:** local pinned DaCe capture passed with the open solver; the clean-clone remote run and a genuine upstream solver reply remain outstanding.
+
+**Local evidence:** [record](../../../repro/upstream-soap/observed/local-gemm-open/gemm.json) · [summary](../../../repro/upstream-soap/observed/local-gemm-open/summary.md) · [log](../../../repro/upstream-soap/observed/local-gemm-open/gemm.log). This preflight used Python 3.10 and the [source archive at the pin](https://codeload.github.com/spcl/dace/tar.gz/7688e07e522aaeeae91d216bd856d3fcfa2b9a97) with `python capture.py --example gemm --solver open --out <output-directory>`. The [remote instructions](../../../repro/upstream-soap/README.md#run-it-on-a-remote-server) fetch the same revision with Git.
+
+DaCe selected the single group `out0_1`. Its request was `i*j + i*k + j*k;i*j*k`; the `i*j` term is the accumulator projection (the graph records a write-conflict reduction edge). Half weight on each projection covers each iteration index exactly once. The open solver returned `rho = sqrt(S)/2` at continuous budget `X = 3*S`; DaCe used the reply to report `Q = 2*S0*S1*S2/sqrt(Ss)`, with `(S0,S1,S2) = (i,k,j)` extents. Reuse the projection argument. To bound finite sequential traffic one must also account for phase boundaries, free accumulator initialization and final stores. At size eight and `S=8`, the independent sequential bound is 368 words and the tiled replay costs 576; the symbolic tile does not establish an attaining schedule.
 
 - [ ] Keep the script, environment file and observed records under `repro/upstream-soap/`, runnable from a clean clone on a remote server.
-- [ ] Record revision, dependencies, invocation and input. Record the observed statement group, required-data and work expressions, direct-return branch or solver exchange naming the solver that answered, intensity, I/O bound and any tile.
-- [ ] Map the symbols, accumulator treatment and capacity assumptions to sequential GEMM. Distinguish upstream results from the local eight-by-eight reference at `S=8`: bound 368, tiled replay 576. Identify what can be reused.
+- [x] Record revision, dependencies, invocation and input. Record the observed statement group, required-data and work expressions, direct-return branch or solver exchange naming the solver that answered, intensity, I/O bound and any tile.
+- [x] Map the symbols, accumulator treatment and capacity assumptions to sequential GEMM. Distinguish upstream results from the local eight-by-eight reference at `S=8`: bound 368, tiled replay 576. Identify what can be reused.

@@ -1,0 +1,9 @@
+/tmp/opencode/deinsum-preflight.L6sH7kS0/harness/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+  warn('SDG could not be drawn. Please install the pydot module')
+((1, 0), frozenset({'k'}), 'kj,ik->ij', ('ij',), 'GEMM')
+((0, 1), frozenset({'k'}), 'ik,kj->ij', ('ij',), 'GEMM')
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2 - sqrt(3)*X**(3/2)*p/9
+
+Using all 1 processors.
+

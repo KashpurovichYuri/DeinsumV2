@@ -23,23 +23,27 @@ The submodules are not fetched: they are not needed to import DaCe or to analyze
 
 ## Run it on a remote server
 
-From a clean clone, in a shell where `conda` is initialized:
+From the repository root on a POSIX server where `conda` is initialized, start with GEMM:
 
 ```sh
-./bootstrap.sh     # once: create the environment and fetch the pinned source under build/
-./run.sh           # all three examples, one process each; records land in observed/
-```
-
-`run.sh` passes its arguments on, for example `./run.sh --example gemm`.
-
-To check the parts that need no DaCe, run the unit tests inside the environment:
-
-```sh
+cd repro/upstream-soap
+./bootstrap.sh
 conda run -n deinsum-upstream-soap python -m unittest discover -s . -t . -p 'test_*.py'
+./run.sh --example gemm --solver open --out observed/gemm-open
 ```
 
-Then commit `observed/` (the JSON records, the logs and `summary.md`) or send that directory back.
-`build/` holds the fetched source and upstream's scratch files; it is ignored by git.
+Inspect `gemm.json`, `gemm.log` and `summary.md` there. Check `ok`, the path match, selected groups,
+recorded requests, solver identity and replies. With a genuine MATLAB reply cache, repeat into a
+different directory (the supplied cache is read-only):
+
+```sh
+./run.sh --example gemm --solver cache=/path/to/matlab-replies.json --out observed/gemm-cache
+```
+
+Then run `fusion` and `mttkrp` with their own `--out` directories, or omit `--example` to run all
+three in one invocation. Return the JSON, logs and summary with the invocation. `build/` holds
+the fetched source; each worker gets a private temporary directory for upstream's scratch files.
+A retry replaces only the requested records and summarizes only that invocation, including timeouts.
 
 ## The solver is a seam
 
@@ -50,9 +54,11 @@ Upstream's `SoapStatement.solve` hands one request, `"<Dom_size>;<H_size>"`, to 
 |---|---|---|
 | `open` (default) | [`open_solver.py`](open_solver.py): a closed form derived here and checked against a numerical solve of the same optimization | an open-solver response, not an upstream observation |
 | `cache=PATH` | upstream's own `Solver`, reading replies from a cache of MATLAB answers | upstream's solver, from cache |
-| `upstream` | upstream's own `Solver` as DaCe's configuration or `DACE_SOAP_*` environment variables say | upstream's solver |
+| `upstream` | upstream's own `Solver` using DaCe's configuration | upstream's solver |
 
-A request the open solver cannot close exactly is rejected, never guessed, and the record names it.
+A request the open solver cannot close exactly, or whose numerical check fails or cannot be run,
+is rejected before any reply is sent. Cache paths are resolved relative to the invoking shell;
+upstream reads a private copy because its shutdown normally rewrites the cache file.
 Upstream's own solver needs care: with reply caching on, which is DaCe's default, it measures the
 cache file before anything else, so `--solver upstream` is refused until `soap.solver.db_path` names
 an existing cache. Outside cache-only mode it waits for a MATLAB server, so each example is stopped
@@ -80,7 +86,8 @@ every attempt:
 | MTTKRP | `ijk,jl,kl->il` | `v` with `w`, then `t` with `x` | always: `v` with `w` sums no index, so it is not doubled |
 
 The first fusion attempt keeps equal extents on purpose: it records the different program upstream
-builds there. The path is compared as contractions, not as strings, because opt_einsum lists the
+builds there. If all attempts miss the requested path, capture records the attempts and stops before
+analyzing a different program. The path is compared as contractions, not as strings, because opt_einsum lists the
 operand at the higher position first and upstream then swaps the operands of its matrix-product-like
 contractions.
 
@@ -90,7 +97,8 @@ For each example, `observed/<example>.json` holds the environment, the path atte
 statement graph before and after it compares groups, and one entry per `SoapStatement.solve` call in
 call order: the group, its accesses, `Dom_size`, `H_size`, `V`, the branch taken, the solver exchange,
 `rhoOpts`, `Q` and the tiles. Then come the integer local domain and process grid upstream derives at
-eight words, and the open solver's numerical checks. `observed/summary.md` summarizes the three.
+eight words, and the open solver's numerical checks. The summary in the chosen output directory
+covers the requested examples only.
 
 Branches are named as upstream's `solve` names them by its code: `no_free_symbols`,
 `constant_intensity`, `free_parameter`, or `solver`. `H_size` is kept as computed before the call:
@@ -100,9 +108,10 @@ upstream overwrites it on the solver path.
 
 - An open-solver response is a labelled reference. Spec 06 counts only upstream's own solver as an
   observation of that step.
-- Upstream's integer local domain floors its *outer* tile, the tile as if the whole budget were fast
-  memory. Its *inner* tile is the tile at the best budget. Both are recorded at eight words, where
-  they differ: for GEMM, 1 against 2.83.
+- The integer local domain is the work assigned to one process. In the
+  [local GEMM capture](observed/local-gemm-open/summary.md), with one process and eight fast
+  words, it spans the entire `8 × 8 × 8` domain. The reported inner tile is
+  `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
 - [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same

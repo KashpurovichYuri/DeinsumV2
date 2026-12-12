@@ -52,6 +52,21 @@ class ClosedFormTests(unittest.TestCase):
                 self.assertTrue(report["passed"], report)
                 self.assertTrue(all(abs(row["relative_gap"]) < 1e-6 for row in report["tile"]))
 
+    def test_doubling_work_doubles_intensity_and_numerical_work_at_the_same_tile(self):
+        request = GEMM.replace(";i*j*k", ";2*i*j*k")
+        solution = solve(request)
+        self.assertTrue(same(solution.intensity, sp.sqrt(S)))
+        check = numerical_check(request, solution, budgets=(12,))
+        self.assertAlmostEqual(check["tile"][0]["numeric"], 16)
+        self.assertTrue(check["passed"])
+
+    def test_failed_numerical_check_does_not_send_a_reply(self):
+        solver = OpenSolver()
+        with self.assertRaisesRegex(UnsupportedRequest, "numerical check"):
+            solver.send_command("1000*i*j + i*k + j*k;i*j*k")
+        self.assertFalse(solver.log[-1]["check"]["passed"])
+        self.assertNotIn("response", solver.log[-1])
+
     def test_reply_is_in_upstreams_format_and_survives_its_rewriting(self):
         reply = json.loads(solve(GEMM).response())
         self.assertEqual(list(reply), ["variables", "rhoOpts", "varsOpt", "Xopts", "inner_tile", "outer_tile"])

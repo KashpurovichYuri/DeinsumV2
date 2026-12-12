@@ -132,9 +132,9 @@ def solve(request: str) -> Solution:
             break
     else:
         raise UnsupportedRequest(f"no closed-form tile makes each monomial of {request!r} take its weighted share")
-    presented = [_present(logs, exponent) if logs else (sp.Integer(1), "1") for logs, exponent in tile]
+    presented = [_present(logs, exponent) for logs, exponent in tile]
     tiles = tuple(expression for expression, _ in presented)
-    work = sp.prod([tile**power for tile, power in zip(tiles, target) if power])
+    work = out.xreplace(dict(zip(variables, tiles)))
     degree = sum(power * exponent for power, (_, exponent) in zip(target, tile))
     if degree > 1:
         budget = _tidy(sp.Rational(degree) * S / (degree - 1))
@@ -179,9 +179,12 @@ class OpenSolver:
     def send_command(self, command):
         """Answer one request and log it together with its numerical check."""
         solution = solve(command)
-        entry = {"request": command, "response": solution.response()}
+        entry = {"request": command}
         entry["check"] = numerical_check(command, solution) if self.check else None
         self.log.append(entry)
+        if self.check and not entry["check"].get("passed"):
+            raise UnsupportedRequest(f"numerical check did not pass for {command!r}: {entry['check']}")
+        entry["response"] = solution.response()
         return entry["response"]
 
 
@@ -202,6 +205,7 @@ def numerical_check(request: str, solution: Solution, budgets=(64, 1000, 10**4))
     names = sorted(str(symbol) for symbol in dom.free_symbols | out.free_symbols)
     variables = [sp.Symbol(name, positive=True) for name in names]
     target = np.array(_degrees(out, variables, "work"), dtype=float)
+    work_at = sp.lambdify(variables, out, "numpy")
     terms = _terms(dom, variables)
     matrix = np.array([exponent for _, exponent in terms], dtype=float)
     log_coefficients = np.log([float(coefficient) for coefficient, _ in terms])
@@ -231,8 +235,7 @@ def numerical_check(request: str, solution: Solution, budgets=(64, 1000, 10**4))
         except (ValueError, TypeError):
             pass
         points = [point for point in (maximize(budget, start) for start in starts) if point is not None]
-        best = max((float(target @ point) for point in points), default=-math.inf)
-        numeric = math.exp(best) if points else 0.0
+        numeric = max((float(work_at(*np.exp(point))) for point in points), default=0.0)
         rows.append({"X": budget, "closed": closed, "numeric": numeric, "relative_gap": (numeric - closed) / closed})
     optimum = None
     if solution.budget.is_finite:
@@ -255,10 +258,11 @@ def _tidy(expression):
 
 
 def _degrees(monomial, variables, role):
-    powers = sp.Poly(monomial, *variables).monoms()
-    if len(powers) != 1:
-        raise UnsupportedRequest(f"the {role} expression {monomial} must be a single monomial")
-    return powers[0]
+    """Return powers of the positive monomial used in the optimization."""
+    poly = sp.Poly(monomial, *variables)
+    if len(poly.terms()) != 1 or poly.LC().is_positive is not True:
+        raise UnsupportedRequest(f"the {role} expression {monomial} must be a single positive monomial")
+    return poly.monoms()[0]
 
 
 def _terms(dom, variables):
@@ -450,6 +454,8 @@ def _present(logs, exponent):
     '(2*X/5)**(2/3)/2'
     """
     expression = _tidy(_gamma(logs) * X**sp.Rational(exponent))
+    if not exponent:
+        return expression, str(expression)
     parts = {}
     for prime, theta in logs.items():
         choice = None

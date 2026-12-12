@@ -18,13 +18,17 @@ uses it as DaCe's configuration says. Each record names the solver that answered
 """
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -139,14 +143,21 @@ def make_solver(spec):
     """Build the object that answers upstream's solver requests."""
     if spec == "open":
         return open_solver.OpenSolver()
-    if spec.startswith("cache="):
-        # DaCe reads its configuration through the environment as well as ~/.dace.conf.
-        os.environ["DACE_SOAP_SOLVER_DB_PATH"] = str(Path(spec[len("cache="):]).resolve())
-        os.environ["DACE_SOAP_SOLVER_ONLY_DB"] = "true"
-    elif spec != "upstream":
+    if not spec.startswith("cache=") and spec != "upstream":
         raise ValueError(f"unknown solver {spec!r}; use open, upstream or cache=PATH")
     from dace import Config
     from dace.transformation.estimator.soap.solver import Solver
+    if spec.startswith("cache="):
+        # Upstream rewrites db_path in end_solver, even in cache-only mode.
+        # Work on a private copy and leave the supplied MATLAB evidence intact.
+        cache = Path.cwd() / "solver-replies.json"
+        shutil.copyfile(spec.removeprefix("cache="), cache)
+        settings = {"db_path": str(cache), "only_db": True, "caching_solver_solutions": True}
+        for key, value in settings.items():
+            Config.set("soap", "solver", key, value=value)
+            actual = Config.get("soap", "solver", key)
+            if (switch(actual) if isinstance(value, bool) else actual) != value:
+                raise ValueError(f"the effective soap.solver.{key} setting overrides the requested cache configuration")
     check_upstream_solver(Config.get)
     return Solver()
 
@@ -274,11 +285,8 @@ def decomposition(statement, letters):
 
 
 def capture(name, spec, out_dir):
-    """Analyze one example and write ``<out_dir>/<name>.json``; return the record."""
+    """Analyze one example in the worker's scratch directory and write its record."""
     example = EXAMPLES[name]
-    run_dir = HERE / "build" / "run"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    os.chdir(run_dir)  # upstream saves tmp.sdfg and SDG.dot in the working directory
     if not (DACE / "dace" / "__init__.py").exists():
         raise SystemExit(f"the pinned DaCe source is not under {DACE}; run bootstrap.sh first")
     sys.path.insert(0, str(DACE))
@@ -295,8 +303,10 @@ def capture(name, spec, out_dir):
     record["soap_config"] = soap_config()
     record["dace_source"] = str(Path(__import__("dace").__file__).resolve().parent)
     built = stage(build_input, example)
+    if built["ok"] and not built["path_matches_requested"]:
+        built.update(ok=False, error="upstream chose a different contraction path on every attempt")
     record["stages"]["input"] = {key: value for key, value in built.items() if key != "sdfg"}
-    if built["ok"]:
+    if built["ok"] and solver is not None:
         analyzed = stage(analyze, built["sdfg"], solver, recorder)
         record["stages"]["analysis"] = {key: value for key, value in analyzed.items() if key != "statements"}
         if analyzed["ok"]:
@@ -305,17 +315,17 @@ def capture(name, spec, out_dir):
     record["solves"] = recorder.solves
     record["solver_log"] = getattr(solver, "log", None)
     record["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    steps = [step for value in record["stages"].values() for step in (value if isinstance(value, list) else [value])]
-    record["ok"] = bool(steps) and all(step.get("ok") for step in steps)
+    record["ok"] = not _failures(record)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{name}.json").write_text(json.dumps(record, indent=2, default=str) + "\n")
     return record
 
 
-def write_summary(out_dir):
-    """Write a short human-readable view of the records next to them."""
-    lines = ["# Upstream SOAP on the three sequential examples", ""]
-    for name, example in EXAMPLES.items():
+def write_summary(out_dir, names=EXAMPLES):
+    """Summarize only the requested records from this invocation."""
+    lines = ["# Upstream SOAP reproduction", ""]
+    for name in names:
+        example = EXAMPLES[name]
         path = out_dir / f"{name}.json"
         if not path.exists():
             lines += [f"## {name}", "", "No record was written; see the log.", ""]
@@ -326,7 +336,7 @@ def write_summary(out_dir):
                   f"- solver: `{record['solver']}`; complete: {record['ok']}",
                   f"- path upstream chose: `{' -> '.join(built.get('path', []))}`; "
                   f"matches ours: {built.get('path_matches_requested')}",
-                  f"- total Q upstream reports: `{record['stages'].get('analysis', {}).get('total_Q')}`", ""]
+                  f"- total Q with this solver: `{record['stages'].get('analysis', {}).get('total_Q')}`", ""]
         lines += ["| phase | group | `Dom_size` | `H_size` | `V` | branch | `rhoOpts` | `Q` |",
                   "|---|---|---|---|---|---|---|---|"]
         for entry in record.get("solves", []):
@@ -365,35 +375,77 @@ def _failures(record):
     return found
 
 
+def run_worker(name, solver, staging):
+    """Run one bounded child and retain a current failure record even if it writes no JSON."""
+    work = staging / name
+    work.mkdir()
+    command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", solver,
+               "--example", name, "--out", str(staging)]
+    path = staging / f"{name}.json"
+    with (staging / f"{name}.log").open("w") as log:
+        try:
+            completed = subprocess.run(command, cwd=work, stdout=log, stderr=subprocess.STDOUT, timeout=TIME_LIMIT)
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError) as exc:
+                error = f"worker exited {completed.returncode} without a readable record: {exc}"
+            else:
+                if completed.returncode == 0 and record.get("ok") is True:
+                    return True
+                if completed.returncode == 1 and record.get("ok") is False:
+                    return False
+                error = f"worker exit {completed.returncode} disagrees with record status {record.get('ok')}"
+        except subprocess.TimeoutExpired:
+            error = f"timeout after {TIME_LIMIT} seconds"
+        print(error, file=log)
+    record = {"example": name, "solver": solver, "pin": PIN, "ok": False,
+              "stages": {"worker": {"ok": False, "error": error}}}
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    return False
+
+
+@contextmanager
+def capture_directory(out_dir):
+    """Isolate worker files and prevent simultaneous runs publishing into the same directory."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(out_dir, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"a capture is already running under {out_dir}; choose another --out") from None
+        with tempfile.TemporaryDirectory(dir=out_dir, prefix=".capture-") as tmp:
+            yield Path(tmp)
+    finally:
+        os.close(fd)
+
+
 def main(argv=None):
     """Parse the command line and capture the requested examples."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--solver", default="open", help="open (default), upstream, or cache=PATH to upstream's own cached replies")
     parser.add_argument("--example", choices=[*EXAMPLES, "all"], default="all")
     parser.add_argument("--out", default="observed", help="directory for the records, relative to this file")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    out_dir = HERE / args.out
-    if args.example != "all":
+    out_dir = (HERE / args.out).resolve()
+    if args.worker:
         record = capture(args.example, args.solver, out_dir)
-        print(json.dumps({"example": args.example, "ok": record["ok"], "record": str(out_dir / f'{args.example}.json')}))
         return 0 if record["ok"] else 1
-    # One process per example: upstream's error path calls quit(), and each graph starts fresh.
-    outcomes = {}
-    for name in EXAMPLES:
-        command = [sys.executable, str(HERE / "capture.py"), "--solver", args.solver, "--example", name, "--out", args.out]
-        try:
-            completed = subprocess.run(command, cwd=HERE, capture_output=True, text=True, timeout=TIME_LIMIT)
-            log, outcomes[name] = completed.stdout + completed.stderr, completed.returncode
-        except subprocess.TimeoutExpired as expired:
-            captured = expired.stdout or ""
-            captured = captured.decode(errors="replace") if isinstance(captured, bytes) else captured
-            log, outcomes[name] = f"stopped after {TIME_LIMIT} seconds\n{captured}", "timeout"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / f"{name}.log").write_text(log)
-        print(f"{name}: exit {outcomes[name]} ({out_dir / f'{name}.json'})")
-    write_summary(out_dir)
-    print(f"records and summary are under {out_dir}")
-    return 0 if all(code == 0 for code in outcomes.values()) else 1
+    solver = args.solver
+    if solver.startswith("cache="):
+        solver = "cache=" + str(Path(solver.removeprefix("cache=")).resolve())
+    names = list(EXAMPLES) if args.example == "all" else [args.example]
+    with capture_directory(out_dir) as staging:
+        outcomes = [run_worker(name, solver, staging) for name in names]
+        write_summary(staging, names)
+        for name, ok in zip(names, outcomes):
+            for suffix in ("json", "log"):
+                artifact = f"{name}.{suffix}"
+                (staging / artifact).replace(out_dir / artifact)
+            print(f"{name}: {'complete' if ok else 'failed'} ({out_dir / f'{name}.json'})")
+        (staging / "summary.md").replace(out_dir / "summary.md")
+    return 0 if all(outcomes) else 1
 
 
 if __name__ == "__main__":
