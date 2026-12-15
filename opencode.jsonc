@@ -1,4 +1,10 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "skills": ["~/projects/skills/skills"]
+  // Agent skills come from a clone of github.com/mattpocock/skills. Its location
+  // differs per install, so each install lists the clone's `skills/` directory
+  // under `skills` in ~/.config/opencode/opencode.jsonc; those entries combine
+  // with project configuration, which names no path.
+  // Compact once the conversation reaches 400,000 tokens with a one-million-token
+  // window: the buffer is the share of the window kept free.
+  "compaction": { "buffer": "60%" }
 }

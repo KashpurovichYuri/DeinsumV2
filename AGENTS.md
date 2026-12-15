@@ -89,3 +89,10 @@ about its interfaces. Keep paper figures tied to a derivation or a replayable sc
 Before implementing a general SOAP optimizer, [reproduce the pinned upstream
 analysis](.scratch/specs/06-upstream-soap.md) for the three sequential examples.
 Defer RI-K and distributed execution.
+
+The skills come from a clone of [mattpocock/skills](https://github.com/mattpocock/skills).
+Its location differs per install: each install lists the clone's `skills/` directory
+under `skills` in `~/.config/opencode/opencode.jsonc`, and the project configuration
+[`opencode.jsonc`](opencode.jsonc) names no path. That file also sets when context is
+compacted: once the conversation reaches 400,000 tokens with a one-million-token
+window.
