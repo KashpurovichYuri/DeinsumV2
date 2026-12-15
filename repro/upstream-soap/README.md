@@ -22,6 +22,12 @@ needs a 2022 DaCe, which does not import on current Python.
 The commit is read from [`PIN`](PIN) and fetched by full SHA from `https://github.com/spcl/dace.git`.
 The submodules are not fetched: they are not needed to import DaCe or to analyze SDFGs.
 
+Git is in the environment only so that a capture on a host without it can still attest both
+checkouts. Should it ever be in the way, `conda remove -n deinsum-upstream-soap git` takes it
+out again, together with the nineteen packages only it needed and none of the pinned ones (as a
+dry run shows); then delete its line in [`environment.yml`](environment.yml). A capture then
+needs a Git on the host, or its records stay incomplete.
+
 ## Run it on a remote server
 
 From the repository root on a POSIX server where `conda` is initialized, start with GEMM:
@@ -48,13 +54,14 @@ upstream's scratch files. A retry replaces only the requested records and summar
 invocation, including timeouts.
 
 A record is `complete` only if the analysis finished **and** what it ran from is attested: the
-commit of this repository, with no modified or staged file and no untracked file outside the
-output directory, and `build/dace` at the commit in `PIN`, likewise unmodified. Commit the harness
-before capturing. Any difference is listed in the record and the summary, and the exit status is
-non-zero; a record from a tree that is not clean is not evidence. Capturing the examples separately
-into tracked directories therefore settles each capture's records before the next, by committing
-them or setting them aside with `git stash`: the next capture would otherwise see them as
-modifications. Captured that way, the three records below all attest harness commit `a88525b`.
+commit of this repository, with no modified or staged file and no untracked file Git does not
+ignore outside the output directory, and `build/dace` at the commit in `PIN`, likewise unmodified.
+Commit the harness before capturing. Any difference is listed in the record and the summary, and
+the exit status is non-zero; a record from a tree that is not clean is not evidence. Capturing the
+examples separately into tracked directories therefore settles each capture's records before the
+next, by committing them or setting them aside with `git stash`: the next capture would otherwise
+see them as modifications. Captured that way, the three records below all attest harness commit
+`a88525b`.
 
 ## The solver is a seam
 
@@ -119,9 +126,10 @@ what `build/dace` holds ([`provenance.py`](provenance.py)):
   the files Git does not track there, with paths relative to the repository root;
 - `provenance.upstream`: the same for `build/dace`, which is a checkout of its own, plus whether
   its commit is the pin;
-- `invocation`: the command line, the working directory and the interpreter, paths relative to
-  the repository where they lie inside it;
-- `environment`: the versions of Python and of every package the environment file names.
+- `invocation`: the command line, the working directory, the interpreter and the hash seed, paths
+  relative to the repository where they lie inside it;
+- `environment`: the versions of Python and of every package the environment file names but `pip`
+  itself; Git's version is under `provenance.git`.
 
 Branches are named as upstream's `solve` names them by its code: `no_free_symbols`,
 `constant_intensity`, `free_parameter`, or `solver`. `H_size` is kept as computed before the call:
@@ -143,8 +151,10 @@ return has no reply, no variables and empty tile fields.
   2026-12-15, each by `./run.sh --example NAME --solver open --out observed/NAME-open`.
   [`test_records.py`](test_records.py) holds them to the observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
   keeps, and fails when a record attests nothing or disagrees; recapturing restates the harness
-  commit there. Upstream prints some sets in hash order, which differs from process to process:
-  compare such entries as sets, as that test does, never as text.
+  commit there. Upstream iterates sets, and Python's per-process hash seed decides their order,
+  so `run.sh` fixes that seed: two captures of one commit then agree byte for byte, timestamps
+  aside. A capture started without `run.sh` names the seed it ran under, which may be none.
 - [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same
-  protocol, inside a throwaway Git repository so the attestation is exercised too. The stand-in is
-  not upstream; the pinned run is the evidence.
+  protocol, inside a throwaway Git repository so the attestation is exercised too, including the
+  records a modified file or a wrong pin keeps incomplete. The stand-in is not upstream; the
+  pinned run is the evidence.

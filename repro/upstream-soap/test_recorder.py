@@ -128,7 +128,7 @@ class RecorderTests(unittest.TestCase):
         recorder = Recorder()
         recorder.attach(Statement)
         with self.assertRaises(RuntimeError):
-            Statement("c_1").solve(recorder.watch(Solver(RuntimeError("solver gone"))))
+            Statement("c_1").solve(recorder.watch(Solver(RuntimeError("solver gone")), "test-solver"))
         record, = recorder.solves
         self.assertEqual(record["error"], "RuntimeError: solver gone")
         self.assertIn("Traceback", record["traceback"])

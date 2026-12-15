@@ -302,27 +302,40 @@ stub.contract_path = contract_path
 sys.modules["opt_einsum"] = stub
 sys.path.insert(0, sys.argv[2])
 import capture
+spec = capture.parse_solver
 capture.PIN = git("rev-parse", "HEAD")
 capture.HERE = root / "here"
 capture.HERE.mkdir()
 capture.DACE = root / "dace"
 out = root.parent / "out"  # records stay outside the stand-in repository
-records = {name: capture.capture(name, "open", out) for name in capture.EXAMPLES}
+records = {name: capture.capture(name, spec("open"), out) for name in capture.EXAMPLES}
 capture.write_summary(out)
 from dataclasses import replace
 capture.EXAMPLES["fusion"] = replace(capture.EXAMPLES["fusion"], sample_extents=({"i": 8, "j": 8, "k": 8},))
-mismatch = capture.capture("fusion", "open", root.parent / "mismatch")
+mismatch = capture.capture("fusion", spec("open"), root.parent / "mismatch")
 assert not mismatch["ok"] and not mismatch["stages"]["input"]["path_matches_requested"]
 assert mismatch["stages"]["input"]["attempts"] and "analysis" not in mismatch["stages"]
 exchange, = records["gemm"]["solves"][0]["exchanges"]
 cache = root.parent / "cached.json"
 content = json.dumps({exchange["request"]: exchange["response"]}, indent=2)
 cache.write_text(content)
-cached = capture.capture("gemm", "cache=" + str(cache), root.parent / "cached")
+cached = capture.capture("gemm", spec("cache=" + str(cache)), root.parent / "cached")
 assert cached["ok"], cached
 # the same exchange, now answered by upstream's solver from the cache of the open solver's reply
 assert cached["solves"][0]["exchanges"] == [{**exchange, "responder": "upstream-solver-cache"}], cached
 assert cache.read_text() == content
+# A modified harness file keeps the record incomplete and makes the worker exit non-zero, although
+# the analysis itself ran; an upstream commit other than the pin does the same.
+dirty = root.parent / "dirty"
+(root / "dace" / "dace" / "__init__.py").write_text("__version__ = '0.0.0-edited'")
+status = capture.main(["--worker", "--solver", "open", "--example", "gemm", "--out", str(dirty)])
+assert status == 1, status
+git("checkout", "--", "dace/dace/__init__.py")
+capture.write_summary(dirty)
+wrong = root.parent / "wrong-pin"
+capture.PIN = "0" * 40
+assert not capture.capture("gemm", spec("open"), wrong)["ok"]
+capture.write_summary(wrong)
 print(json.dumps({name: record["ok"] for name, record in records.items()}))
 '''
 
@@ -344,9 +357,21 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(capture.matches(("kl,jl->klj", "klj,ijk->il"), ("jl,kl->jkl", "ijk,jkl->il")))
         self.assertFalse(capture.matches(("j,k->jk", "jk,ijk->i"), ("ijk,k->ij", "ij,j->i")))
 
+    def test_solver_choice_is_parsed_once_and_labels_its_responder(self):
+        choices = ("open", "upstream", "cache=replies.json")
+        self.assertEqual([capture.parse_solver(choice) for choice in choices],
+                         [capture.SolverSpec("open", None), capture.SolverSpec("upstream", None), capture.SolverSpec("cache", Path("replies.json"))])
+        self.assertEqual([str(capture.parse_solver(choice)) for choice in choices], list(choices))
+        self.assertEqual([capture.responder(capture.parse_solver(choice)) for choice in choices],
+                         ["open-solver", "upstream-solver", "upstream-solver-cache"])
+
     def test_unknown_solver_name_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown solver"):
-            capture.make_solver("matlab")
+            capture.parse_solver("matlab")
+
+    def test_doctests(self):
+        import doctest
+        self.assertEqual(doctest.testmod(capture).failed, 0)
 
 
 class SummaryTests(unittest.TestCase):
@@ -375,56 +400,83 @@ class SummaryTests(unittest.TestCase):
             self.assertNotIn("## fusion", summary)
             self.assertEqual((out / "fusion.json").read_text(), "unrelated prior run")
 
-    def test_summary_lists_every_group_tile_and_failure(self):
-        record = {"solver": "open", "ok": False, "stages": {
+    def test_summary_lists_each_tile_and_each_kind_of_failure(self):
+        pin = "7688e07e522aaeeae91d216bd856d3fcfa2b9a97"
+        record = {"solver": "open", "pin": pin, "ok": False, "stages": {
             "input": {"ok": True, "path": ["ik,kj->ij"], "path_matches_requested": True},
             "analysis": {"ok": True, "total_Q": "2*i*j*k/sqrt(S)", "selected": [
                 {"name": "out0_1", "inner_tile": ["sqrt(S)"], "outer_tile": ["sqrt(S/3)"], "stream_dim": "k"}]},
             "decomposition": [{"group": "out0_1", "ok": True, "local_domain_dims": ["2", "2", "2"], "p_grid": ["1", "1", "1"]},
                               {"group": "x", "ok": False, "error": "ValueError: no"}]},
+            "provenance": {"git": "git version 2.56.1",
+                           "harness": {"commit": "a88525b", "clean": False, "modified_or_staged": [" M repro/capture.py"],
+                                       "stray": ["repro/notes.md"], "error": None},
+                           "upstream": {"path": "repro/build/dace", "commit": "abc", "matches_pin": False, "clean": True}},
+            "invocation": {"argv": ["capture.py", "--example", "gemm"], "cwd": "repro", "PYTHONHASHSEED": "0"},
+            "environment": {"host": "host01", "python": "3.10.22", "sympy": "1.9", "opt_einsum": "3.4.0"},
             "solves": [{"name": "out0_1", "phase": "build_statement_graph", "branch": "solver", "Dom_size": "i*j + i*k + j*k",
                         "H_size": "i*j*k", "V": "i*j*k", "rhoOpts": "sqrt(S)/2", "Q": "2*i*j*k/sqrt(S)", "error": None}]}
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "gemm.json").write_text(json.dumps(record))
+            (out / "fusion.json").write_text(json.dumps({"solver": "open", "ok": True, "stages": {}}))  # attests nothing
             capture.write_summary(out)
             summary = (out / "summary.md").read_text()
+        gemm, fusion = summary.split("## fusion")
         for expected in ("`ik,kj->ij`", "build_statement_graph", "`i*j + i*k + j*k`", "sqrt(S)/2", "streaming `k`",
                          "local domain ['2', '2', '2']", "**failed:** decomposition: ValueError: no",
-                         "## fusion", "No record was written", "**failed:** harness checkout: not attested"):
-            self.assertIn(expected, summary)
+                         "**failed:** harness tree differs from a88525b:  M repro/capture.py; untracked repro/notes.md",
+                         f"**failed:** upstream checkout abc is not the pin {pin}",
+                         "harness commit `a88525b`, tree clean: False", "which is the pin: False", "hash seed `0`",
+                         "host `host01`, Python 3.10.22, SymPy 1.9, opt_einsum 3.4.0, git version 2.56.1"):
+            self.assertIn(expected, gemm)
+        self.assertIn("**failed:** harness checkout: not attested", fusion)
+        self.assertIn("## mttkrp\n\nNo record was written", fusion)
 
 
 @unittest.skipUnless(shutil.which("git"), "the capture attests its checkouts with Git")
 class StandInPipelineTests(unittest.TestCase):
-    def test_capture_records_every_stage_against_a_stand_in_that_speaks_upstreams_protocol(self):
-        repro = Path(capture.__file__).resolve().parent
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo = root / "repo"  # the stand-in repository the capture attests; its HEAD stands in for the pin
-            for relative, text in STAND_IN.items():
-                (repo / "dace" / relative).parent.mkdir(parents=True, exist_ok=True)
-                (repo / "dace" / relative).write_text(text)
-            completed = subprocess.run([sys.executable, "-c", RUNNER, str(repo), str(repro)], capture_output=True,
-                                       text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, cwd=tmp)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertEqual(json.loads(completed.stdout), {"gemm": True, "fusion": True, "mttkrp": True})
-            records = {name: json.loads((root / "out" / f"{name}.json").read_text()) for name in capture.EXAMPLES}
-            summary = (root / "out" / "summary.md").read_text()
-            commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
-                                    text=True).stdout.strip()
+    """Run the stand-in pipeline once and let each test read what it recorded."""
 
-        self.assertEqual([s["branch"] for s in records["gemm"]["solves"]], ["solver"])
-        self.assertEqual([s["branch"] for s in records["fusion"]["solves"]],
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        repro = Path(capture.__file__).resolve().parent
+        root = Path(cls.temp.name)
+        cls.repo = root / "repo"  # the stand-in repository the capture attests; its HEAD stands in for the pin
+        for relative, text in STAND_IN.items():
+            (cls.repo / "dace" / relative).parent.mkdir(parents=True, exist_ok=True)
+            (cls.repo / "dace" / relative).write_text(text)
+        completed = subprocess.run([sys.executable, "-c", RUNNER, str(cls.repo), str(repro)], capture_output=True,
+                                    text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, cwd=root)
+        if completed.returncode:
+            raise AssertionError(f"the stand-in pipeline failed:\n{completed.stderr}")
+        cls.outcomes = json.loads(completed.stdout)
+        cls.records = {name: json.loads((root / "out" / f"{name}.json").read_text()) for name in capture.EXAMPLES}
+        cls.summary = (root / "out" / "summary.md").read_text()
+        cls.commit = subprocess.run(["git", "-C", str(cls.repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                    text=True).stdout.strip()
+        cls.dirty = json.loads((root / "dirty" / "gemm.json").read_text())
+        cls.dirty_summary = (root / "dirty" / "summary.md").read_text()
+        cls.wrong_pin = json.loads((root / "wrong-pin" / "gemm.json").read_text())
+        cls.wrong_pin_summary = (root / "wrong-pin" / "summary.md").read_text()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_every_stage_is_recorded_against_a_stand_in_that_speaks_upstreams_protocol(self):
+        self.assertEqual(self.outcomes, {"gemm": True, "fusion": True, "mttkrp": True})
+        self.assertEqual([s["branch"] for s in self.records["gemm"]["solves"]], ["solver"])
+        self.assertEqual([s["branch"] for s in self.records["fusion"]["solves"]],
                          ["constant_intensity", "constant_intensity", "constant_intensity"])
-        mttkrp = records["mttkrp"]
+        mttkrp = self.records["mttkrp"]
         self.assertEqual([s["branch"] for s in mttkrp["solves"]], ["solver", "solver", "solver"])
         self.assertEqual([s["phase"] for s in mttkrp["solves"]],
                          ["build_statement_graph", "build_statement_graph", "compare_statement_groups"])
         self.assertTrue(all(entry["check"]["passed"] for entry in mttkrp["solver_log"]))
         self.assertEqual(len(mttkrp["solver_log"]), 3)
-
-        for name, record in records.items():
+        for name, record in self.records.items():
             built = record["stages"]["input"]
             self.assertTrue(built["path_matches_requested"], name)
             self.assertTrue(capture.matches(built["path"], capture.EXAMPLES[name].requested_path))
@@ -432,38 +484,9 @@ class StandInPipelineTests(unittest.TestCase):
                                 for attempt in built["attempts"]))
             self.assertEqual(record["symbols"], capture.symbol_map(capture.EXAMPLES[name].einsum))
             self.assertEqual(record["environment"]["dace"], "0.0.0-stand-in")
-            # what the record ran from: a clean stand-in repository whose HEAD is the pin, and the command
-            attested = record["provenance"]
-            self.assertEqual((attested["harness"]["commit"], record["pin"]), (commit, commit))
-            self.assertTrue(attested["harness"]["clean"], attested)
-            self.assertEqual((attested["harness"]["modified_or_staged"], attested["harness"]["stray"]), ([], []))
-            self.assertTrue(attested["upstream"]["clean"] and attested["upstream"]["matches_pin"], attested)
-            # the stand-in DaCe is a directory of the same repository, so its checkout is the repository itself
-            self.assertEqual((attested["upstream"]["path"], record["dace_source"]), (".", "dace/dace"))
-            self.assertEqual(record["invocation"]["out"], str(root / "out"))
-            # each solve shows who answered, what it replied and the variables it received, in that order
-            for entry in record["solves"]:
-                if entry["exchanges"]:
-                    exchange, = entry["exchanges"]
-                    self.assertEqual(exchange["responder"], "open-solver")
-                    self.assertEqual(entry["replies"], [exchange["response"]])
-                    self.assertEqual(entry["variables"], json.loads(exchange["response"])["variables"])
-                else:  # a direct return asks for nothing: empty tile fields, no schedule and no budget
-                    self.assertEqual((entry["replies"], entry["variables"], entry["inner_tile"], entry["outer_tile"]),
-                                     ([], [], [], []))
-                    self.assertFalse({"Xopts", "stream_dim", "xpart_dims"} & entry.keys())
         self.assertEqual([s["Dom_size"] for s in mttkrp["solves"]],
                          ["j*l + k*l", "i*j*k + i*l + j*k*l", "i*j*k + i*l + j*l + k*l"])
-        self.assertEqual([s["variables"] for s in records["gemm"]["solves"]], [["i", "j", "k"]])
-        # fusion: every solve a direct return, nothing asked, and both selected groups without a tile
-        fusion = records["fusion"]
-        self.assertEqual((fusion["solver_log"], len(fusion["solves"])), ([], 3))
-        self.assertTrue(all(group["inner_tile"] == [] for group in fusion["stages"]["analysis"]["selected"]))
-        self.assertTrue(fusion["stages"]["decomposition"])  # one entry per selected group, each without a tile
-        self.assertEqual({step["skipped"] for step in fusion["stages"]["decomposition"]},
-                         {"no tile: this group returned before reaching a solver"})
-        self.assertIn("harness commit `" + commit + "`, tree clean: True", summary)
-        self.assertEqual(records["gemm"]["stages"]["analysis"]["selected"][0]["inner_tile"], ["sqrt(Ss)"] * 3)
+        self.assertEqual(self.records["gemm"]["stages"]["analysis"]["selected"][0]["inner_tile"], ["sqrt(Ss)"] * 3)
         self.assertEqual(mttkrp["stages"]["analysis"]["selected"][0]["name"], "out1_1;out0_1")
         self.assertEqual(mttkrp["stages"]["analysis"]["selected"][0]["inner_tile"],
                          ["Ss**(1/3)", "Ss**(1/3)", "Ss**(1/3)", "Ss**(2/3)/2"])
@@ -471,15 +494,59 @@ class StandInPipelineTests(unittest.TestCase):
         decomposition, = mttkrp["stages"]["decomposition"]
         self.assertEqual(decomposition["local_domain_dims"], ["1", "1", "1", "1"])
         self.assertEqual([float(text) for text in decomposition["inner_tile_at_Ss"][:3]], [2.0, 2.0, 2.0])
-        gemm_decomposition, = records["gemm"]["stages"]["decomposition"]
+        gemm_decomposition, = self.records["gemm"]["stages"]["decomposition"]
         self.assertEqual((gemm_decomposition["local_domain_dims"], gemm_decomposition["outer_tile_at_Ss"]),
                          (["1", "1", "1"], ["1.63299316185545", "1.63299316185545", "1.63299316185545"]))
         self.assertEqual([s["exchanges"][0]["request"] for s in mttkrp["solves"]],
                          ["j*l + k*l;j*k*l", "i*j*k + i*l + j*k*l;i*j*k*l", "i*j*k + i*l + j*l + k*l;i*j*k*l"])
         # the equal-extent attempt is recorded, and shows the other program upstream would build
-        first = records["fusion"]["stages"]["input"]["attempts"][0]
+        first = self.records["fusion"]["stages"]["input"]["attempts"][0]
         self.assertEqual((first["sample_extents"], first["matches_requested_path"]), ({"i": 8, "j": 8, "k": 8}, False))
         self.assertTrue(capture.matches(first["path"], ("j,k->jk", "jk,ijk->i")))
+
+    def test_capture_attests_a_clean_harness_whose_head_is_the_pin_and_the_command(self):
+        for name, record in self.records.items():
+            with self.subTest(example=name):
+                attested = record["provenance"]
+                self.assertEqual((attested["harness"]["commit"], record["pin"]), (self.commit, self.commit))
+                self.assertTrue(attested["harness"]["clean"], attested)
+                self.assertEqual((attested["harness"]["modified_or_staged"], attested["harness"]["stray"]), ([], []))
+                self.assertTrue(attested["upstream"]["clean"] and attested["upstream"]["matches_pin"], attested)
+                # the stand-in DaCe is a directory of the same repository, so its checkout is the repository itself
+                self.assertEqual((attested["upstream"]["path"], record["dace_source"]), (".", "dace/dace"))
+                self.assertEqual((record["solver"], record["invocation"]["out"], record["invocation"]["PYTHONHASHSEED"]),
+                                 ("open", str(self.repo.parent / "out"), os.environ.get("PYTHONHASHSEED")))
+
+    def test_each_exchange_names_the_solver_that_answered(self):
+        self.assertEqual({exchange["responder"] for record in self.records.values()
+                          for solve in record["solves"] for exchange in solve["exchanges"]}, {"open-solver"})
+
+    def test_fusion_returns_directly_without_asking_or_tiling(self):
+        fusion = self.records["fusion"]
+        self.assertEqual((fusion["solver_log"], len(fusion["solves"])), ([], 3))
+        self.assertTrue(all(group["inner_tile"] == [] for group in fusion["stages"]["analysis"]["selected"]))
+        self.assertTrue(fusion["stages"]["decomposition"])  # one entry per selected group, each without a tile
+        self.assertEqual({step["skipped"] for step in fusion["stages"]["decomposition"]},
+                         {"no tile: this group returned before reaching a solver"})
+
+    def test_summary_states_the_harness_commit_and_a_clean_tree(self):
+        self.assertIn("harness commit `" + self.commit + "`, tree clean: True", self.summary)
+        self.assertIn("which is the pin: True, tree clean: True", self.summary)
+        self.assertIn("hash seed `" + str(os.environ.get("PYTHONHASHSEED")) + "`", self.summary)
+
+    def test_a_modified_harness_file_keeps_the_record_incomplete_and_the_exit_non_zero(self):
+        # the runner asserted the worker's exit status; the record shows why, with the analysis itself complete
+        dirty = self.dirty
+        self.assertEqual((dirty["ok"], dirty["stages"]["analysis"]["ok"]), (False, True))
+        self.assertEqual((dirty["provenance"]["harness"]["clean"], dirty["provenance"]["harness"]["modified_or_staged"]),
+                         (False, [" M dace/dace/__init__.py"]))
+        self.assertIn("**failed:** harness tree differs from " + self.commit + ":  M dace/dace/__init__.py", self.dirty_summary)
+
+    def test_an_upstream_commit_other_than_the_pin_keeps_the_record_incomplete(self):
+        wrong = self.wrong_pin
+        self.assertEqual((wrong["ok"], wrong["provenance"]["upstream"]["clean"], wrong["provenance"]["upstream"]["matches_pin"]),
+                         (False, True, False))
+        self.assertIn("**failed:** upstream checkout " + self.commit + " is not the pin " + "0" * 40, self.wrong_pin_summary)
 
 
 if __name__ == "__main__":

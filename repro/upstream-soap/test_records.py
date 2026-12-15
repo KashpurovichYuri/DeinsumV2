@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 PIN = (HERE / "PIN").read_text().strip()
 HARNESS_COMMIT = "a88525bc8f164f48089378f89e874a3f39bbd0a9"  # the harness the records attest; restate it when recapturing
 NO_TILE = "no tile: this group returned before reaching a solver"
-SOLVE = ("phase", "name", "Dom_size", "H_size", "V", "branch", "rhoOpts", "Q")
+SOLVE_KEYS = ("phase", "name", "Dom_size", "H_size", "V", "branch", "rhoOpts", "Q")
 
 CONTROLS = {
     "gemm": {
@@ -74,12 +74,12 @@ CONTROLS = {
 
 
 class RecordTests(unittest.TestCase):
-    def records(self):
+    def load_records(self):
         """Load the three committed records."""
         return {name: json.loads((HERE / "observed" / f"{name}-open" / f"{name}.json").read_text()) for name in CONTROLS}
 
     def test_each_record_is_complete_and_attests_a_clean_harness_at_the_pin(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 self.assertEqual((record["example"], record["solver"], record["ok"], record["pin"]), (name, "open", True, PIN))
                 harness, upstream = record["provenance"]["harness"], record["provenance"]["upstream"]
@@ -95,7 +95,7 @@ class RecordTests(unittest.TestCase):
                 self.assertEqual(record["dace_source"], "repro/upstream-soap/build/dace/dace")
 
     def test_each_record_names_its_invocation_and_the_pinned_environment_on_host01(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 self.assertEqual(record["invocation"], {
                     "argv": ["repro/upstream-soap/capture.py", "--example", name, "--solver", "open", "--out", f"observed/{name}-open"],
@@ -110,7 +110,7 @@ class RecordTests(unittest.TestCase):
                                   "aenum": "3.1.18", "six": "1.17.0", "yaml": "6.0.3"})
 
     def test_every_path_attempt_and_the_chosen_binary_path_match_the_observation(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 built, control = record["stages"]["input"], CONTROLS[name]
                 self.assertEqual([(attempt["sample_extents"], attempt["matches_requested_path"]) for attempt in built["attempts"]],
@@ -125,15 +125,15 @@ class RecordTests(unittest.TestCase):
                     self.assertEqual(first["sample_extents"], {"i": 8, "j": 8, "k": 8})
 
     def test_every_solve_matches_its_observed_expressions_branch_intensity_and_bound(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 solves = record["solves"]
-                self.assertEqual([tuple(solve[key] for key in SOLVE) for solve in solves], CONTROLS[name]["solves"])
+                self.assertEqual([tuple(solve[key] for key in SOLVE_KEYS) for solve in solves], CONTROLS[name]["solves"])
                 self.assertEqual([exchange["request"] for solve in solves for exchange in solve["exchanges"]], CONTROLS[name]["requests"])
                 self.assertTrue(all(solve["error"] is None for solve in solves))
 
     def test_every_exchange_came_from_the_open_solver_passed_its_numerical_check_and_set_the_variables(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 exchanges = [exchange for solve in record["solves"] for exchange in solve["exchanges"]]
                 self.assertEqual({exchange["responder"] for exchange in exchanges}, {"open-solver"} if exchanges else set())
@@ -147,8 +147,8 @@ class RecordTests(unittest.TestCase):
                         self.assertFalse({"Xopts", "xpart_dims", "stream_dim"} & solve.keys())
                 self.assertEqual(len(record["solver_log"]), len(exchanges))
                 self.assertEqual([entry["request"] for entry in record["solver_log"]], [exchange["request"] for exchange in exchanges])
+                self.assertEqual([entry["response"] for entry in record["solver_log"]], [exchange["response"] for exchange in exchanges])
                 for entry in record["solver_log"]:
-                    self.assertEqual(entry["response"], exchanges[record["solver_log"].index(entry)]["response"])
                     check = entry["check"]
                     self.assertTrue(check["passed"], entry)
                     self.assertEqual([row["X"] for row in check["tile"]], [64, 1000, 10000])
@@ -156,7 +156,7 @@ class RecordTests(unittest.TestCase):
                     self.assertTrue(check["budget"] is None or abs(check["budget"]["relative_gap"]) < 1e-4, check)
 
     def test_the_selected_groups_their_tiles_and_the_decomposition_match_the_observation(self):
-        for name, record in self.records().items():
+        for name, record in self.load_records().items():
             with self.subTest(example=name):
                 control, analysis = CONTROLS[name], record["stages"]["analysis"]
                 selected = analysis["selected"]
@@ -175,22 +175,30 @@ class RecordTests(unittest.TestCase):
                     else:
                         self.assertEqual((step["ok"], step["local_domain_dims"], step["p_grid"]), (True, *expected))
 
-    def test_gemm_and_mttkrp_details_the_findings_table_calls_out(self):
-        records = self.records()
-        gemm, mttkrp = records["gemm"], records["mttkrp"]
-        # the accumulator reduction edge supplies i*j alongside i*k and j*k
+    def test_gemm_statement_graph_keeps_the_accumulator_reduction_edge(self):
+        # the accumulator reduction edge supplies i*j alongside the operands' i*k and j*k
+        gemm = self.load_records()["gemm"]
         edges = {(edge["from"], edge["base_access"], edge["wcr"]) for edge in gemm["stages"]["analysis"]["graph_after_building"]["edges"]}
         self.assertEqual(edges, {("inp0_0", "i*k", False), ("inp1_0", "k*j", False), ("out0_0", "i*j", True)})
+
+    def test_gemms_two_exchanges_are_identical_at_budget_three_s(self):
+        gemm = self.load_records()["gemm"]
         self.assertEqual(gemm["solves"][0]["Xopts"], ["3*Ss"])
-        self.assertEqual(gemm["solves"][0]["replies"], gemm["solves"][1]["replies"])  # two identical exchanges
-        # the inner tile of the fused MTTKRP group at eight words is (2, streaming j, 2, 2)
+        self.assertEqual([solve["replies"] for solve in gemm["solves"]], [gemm["solves"][0]["replies"]] * 2)
+
+    def test_mttkrp_inner_tile_at_eight_words_is_two_streaming_j_two_two(self):
+        mttkrp = self.load_records()["mttkrp"]
         step, = mttkrp["stages"]["decomposition"]
         tile = step["inner_tile_at_Ss"]
         self.assertEqual(tile[1], "streaming")
         self.assertEqual([float(text) for text in tile[:1] + tile[2:]], [2.0, 2.0, 2.0])
-        self.assertEqual(len({exchange["request"] for solve in mttkrp["solves"] for exchange in solve["exchanges"]}), 3)
-        self.assertEqual(mttkrp["solves"][1]["exchanges"][0]["request"], mttkrp["solves"][2]["exchanges"][0]["request"])
-        self.assertIn("i*l", mttkrp["solves"][3]["exchanges"][0]["request"])
+
+    def test_mttkrp_solves_the_consumer_twice_among_three_distinct_requests(self):
+        mttkrp = self.load_records()["mttkrp"]
+        requests = [exchange["request"] for solve in mttkrp["solves"] for exchange in solve["exchanges"]]
+        self.assertEqual(len(set(requests)), 3)
+        self.assertEqual(requests[1], requests[2])
+        self.assertIn("i*l", requests[3])  # the fused group's request carries the output projection
 
 
 @unittest.skipUnless(shutil.which("git"), "Git names the harness commit in the repository's history")

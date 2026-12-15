@@ -3,6 +3,7 @@
 /papers/gpt/**/*.pdf
 /papers/z-ai/**/*.pdf
 __pycache__/
+*.pyc
 /repro/upstream-soap/build/
 .venv/
 *.egg-info/

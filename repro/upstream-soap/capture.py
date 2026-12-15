@@ -38,12 +38,13 @@ import sys
 import tempfile
 import time
 import traceback
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import open_solver  # noqa: E402
-from provenance import attest, git_version, repository_root  # noqa: E402
+from provenance import attest_checkouts, failures  # noqa: E402
 from recorder import Recorder, describe  # noqa: E402
 
 PIN = (HERE / "PIN").read_text().strip()
@@ -51,6 +52,34 @@ DACE = HERE / "build" / "dace"
 TIME_LIMIT = 1800  # seconds per example; upstream's own solver can wait forever for a MATLAB server
 MODULES = ("numpy", "sympy", "networkx", "scipy", "opt_einsum", "dill", "astunparse", "ply", "aenum", "six", "yaml", "dace")
 DISTRIBUTIONS = {"yaml": "pyyaml"}  # modules whose distribution is spelled differently from the import
+RESPONDERS = {"open": "open-solver", "upstream": "upstream-solver", "cache": "upstream-solver-cache"}  # as the README labels them
+
+
+class SolverSpec(NamedTuple):
+    """Name what answers upstream's requests: the open solver, or upstream's own, live or from a cache."""
+
+    kind: str  # "open", "upstream" or "cache"
+    path: Path | None  # the cache file, for "cache"
+
+    def __str__(self):
+        return self.kind if self.path is None else f"cache={self.path}"
+
+
+def parse_solver(spec):
+    """Read a ``--solver`` choice: ``open``, ``upstream`` or ``cache=PATH``.
+
+    >>> parse_solver("open"), parse_solver("cache=replies.json")
+    (SolverSpec(kind='open', path=None), SolverSpec(kind='cache', path=PosixPath('replies.json')))
+    >>> parse_solver("matlab")
+    Traceback (most recent call last):
+        ...
+    ValueError: unknown solver 'matlab'; use open, upstream or cache=PATH
+    """
+    if spec in ("open", "upstream"):
+        return SolverSpec(spec, None)
+    if spec.startswith("cache="):
+        return SolverSpec("cache", Path(spec.removeprefix("cache=")))
+    raise ValueError(f"unknown solver {spec!r}; use open, upstream or cache=PATH")
 
 
 @dataclass(frozen=True)
@@ -101,8 +130,8 @@ def canonical(contraction):
 
     >>> canonical("kj,ik->ij") == canonical("ik,kj->ij")
     True
-    >>> canonical("k,ijk->ji")
-    (frozenset({frozenset({'i', 'j', 'k'}), frozenset({'k'})}), frozenset({'i', 'j'}))
+    >>> canonical("k,ijk->ji") == canonical("ijk,k->ij"), canonical("k,ijk->ji") == canonical("ijk,k->i")
+    (True, False)
     """
     operands, _, result = contraction.partition("->")
     return frozenset(frozenset(term) for term in operands.split(",")), frozenset(result)
@@ -149,53 +178,9 @@ def version(module):
         return importlib.metadata.version(DISTRIBUTIONS.get(module, module))
 
 
-def provenance(root, out_dir):
-    """Attest the harness checkout and the pinned upstream checkout, with paths relative to the repository.
-
-    Untracked files under ``out_dir`` are the capture's own records in the making and leave
-    the harness tree clean; any other difference does not. ``root`` is the repository's root
-    as Git names it, or None when this is not a checkout.
-    """
-    harness = attest(HERE, allow_untracked_under=out_dir)
-    upstream = attest(DACE)
-    upstream_root = upstream.pop("root")
-    harness.pop("root")
-    return {"git": git_version(), "harness": harness,
-            "upstream": {"path": relative(upstream_root, root) if upstream_root else str(DACE),
-                         "matches_pin": upstream["commit"] == PIN if upstream["commit"] else None, **upstream}}
-
-
-def describe_invocation(argv, cwd, out_dir, root):
-    """Describe how the capture was invoked, with paths relative to the repository root."""
-    return {"argv": [relative_argument(argument, root) for argument in map(str, argv)],
-            "cwd": relative(cwd, root), "python": sys.executable, "out": relative(out_dir, root)}
-
-
-def relative(path, root):
-    """Spell an absolute path relative to the repository root when it lies inside it, as given otherwise."""
-    if root is None or not Path(path).is_absolute():
-        return str(path)
-    try:
-        return str(Path(path).resolve().relative_to(root))
-    except ValueError:
-        return str(path)
-
-
-def relative_argument(argument, root):
-    """Spell a command-line argument's path relative to the repository root when it lies inside it."""
-    name, separator, value = argument.partition("=")
-    path = value if separator else argument
-    if not Path(path).is_absolute():
-        return argument
-    spelled = relative(path, root)
-    return f"{name}{separator}{spelled}" if separator else spelled
-
-
 def responder(spec):
     """Name, as the README's table does, the solver that answers a ``--solver`` choice."""
-    if spec == "open":
-        return "open-solver"
-    return "upstream-solver-cache" if spec.startswith("cache=") else "upstream-solver"
+    return RESPONDERS[spec.kind]
 
 
 def soap_config():
@@ -209,17 +194,15 @@ def soap_config():
 
 def make_solver(spec):
     """Build the object that answers upstream's solver requests."""
-    if spec == "open":
+    if spec.kind == "open":
         return open_solver.OpenSolver()
-    if not spec.startswith("cache=") and spec != "upstream":
-        raise ValueError(f"unknown solver {spec!r}; use open, upstream or cache=PATH")
     from dace import Config
     from dace.transformation.estimator.soap.solver import Solver
-    if spec.startswith("cache="):
+    if spec.kind == "cache":
         # Upstream rewrites db_path in end_solver, even in cache-only mode.
         # Work on a private copy and leave the supplied MATLAB evidence intact.
         cache = Path.cwd() / "solver-replies.json"
-        shutil.copyfile(spec.removeprefix("cache="), cache)
+        shutil.copyfile(spec.path, cache)
         settings = {"db_path": str(cache), "only_db": True, "caching_solver_solutions": True}
         for key, value in settings.items():
             Config.set("soap", "solver", key, value=value)
@@ -355,19 +338,19 @@ def decomposition(statement, letters):
 def capture(name, spec, out_dir, invocation=None):
     """Analyze one example in the worker's scratch directory and write its record.
 
-    ``invocation`` describes the command that led here; a worker receives its parent's,
-    since its own only names the staging directory.
+    ``spec`` is a parsed ``SolverSpec``. ``invocation`` describes the command that led here;
+    a worker receives its parent's, since its own only names the staging directory.
     """
     example = EXAMPLES[name]
     if not (DACE / "dace" / "__init__.py").exists():
         raise SystemExit(f"the pinned DaCe source is not under {DACE}; run bootstrap.sh first")
     sys.path.insert(0, str(DACE))
-    root = repository_root(HERE)
+    ran = attest_checkouts(HERE, DACE, PIN, allow_untracked_under=out_dir)
     record = {"example": name, "einsum": example.einsum, "requested_path": list(example.requested_path),
-              "symbols": symbol_map(example.einsum), "pin": PIN, "solver": spec,
+              "symbols": symbol_map(example.einsum), "pin": PIN, "solver": str(spec),
               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-              "invocation": invocation if invocation is not None else describe_invocation(sys.argv, Path.cwd(), out_dir, root),
-              "provenance": provenance(root, out_dir), "stages": {}}
+              "invocation": invocation if invocation is not None else ran.invocation(sys.argv, Path.cwd(), out_dir),
+              "provenance": ran.provenance, "stages": {}}
     recorder = Recorder()
     try:
         solver = recorder.watch(make_solver(spec), responder(spec))
@@ -376,7 +359,7 @@ def capture(name, spec, out_dir, invocation=None):
         solver = None
     record["environment"] = environment()
     record["soap_config"] = soap_config()
-    record["dace_source"] = relative(Path(__import__("dace").__file__).resolve().parent, root)
+    record["dace_source"] = ran.relative(Path(__import__("dace").__file__).resolve().parent)
     built = stage(build_input, example)
     if built["ok"] and not built["path_matches_requested"]:
         built.update(ok=False, error="upstream chose a different contraction path on every attempt")
@@ -440,15 +423,16 @@ def _groups(analysis):
 
 def _provenance_lines(record):
     """State what a record ran from: both checkouts, the command and the host."""
-    provenance = record.get("provenance", {})
-    harness, upstream = provenance.get("harness", {}), provenance.get("upstream", {})
-    invoked, environment = record.get("invocation", {}), record.get("environment", {})
+    attested = record.get("provenance", {})
+    harness, upstream = attested.get("harness", {}), attested.get("upstream", {})
+    invoked, versions = record.get("invocation", {}), record.get("environment", {})
     return [f"- harness commit `{harness.get('commit')}`, tree clean: {harness.get('clean')}",
             f"- upstream `{upstream.get('path')}` at `{upstream.get('commit')}`, which is the pin: "
             f"{upstream.get('matches_pin')}, tree clean: {upstream.get('clean')}",
-            f"- invoked as `{' '.join(invoked.get('argv', []))}` from `{invoked.get('cwd')}`",
-            f"- host `{environment.get('host')}`, Python {environment.get('python')}, SymPy {environment.get('sympy')}, "
-            f"opt_einsum {environment.get('opt_einsum')}, {provenance.get('git')}"]
+            f"- invoked as `{' '.join(invoked.get('argv', []))}` from `{invoked.get('cwd')}`, "
+            f"hash seed `{invoked.get('PYTHONHASHSEED')}`",
+            f"- host `{versions.get('host')}`, Python {versions.get('python')}, SymPy {versions.get('sympy')}, "
+            f"opt_einsum {versions.get('opt_einsum')}, {attested.get('git')}"]
 
 
 def _failures(record):
@@ -461,32 +445,14 @@ def _failures(record):
     for entry in record.get("solves", []):
         if entry.get("error"):
             found.append(f"solve of {entry['name']}: {entry['error']}")
-    provenance = record.get("provenance", {})
-    for tree in ("harness", "upstream"):
-        found += _tree_failures(tree, provenance.get(tree))
-    upstream = provenance.get("upstream") or {}
-    if upstream.get("matches_pin") is False:
-        found.append(f"upstream checkout {upstream['commit']} is not the pin {record['pin']}")
-    return found
-
-
-def _tree_failures(tree, attested):
-    """Say what keeps one checkout from being a clean attestation, if anything."""
-    if attested is None:
-        return [f"{tree} checkout: not attested"]
-    if attested.get("error"):
-        return [f"{tree} checkout: {attested['error']}"]
-    if not attested.get("clean"):
-        differences = attested.get("modified_or_staged", []) + [f"untracked {path}" for path in attested.get("stray", [])]
-        return [f"{tree} tree differs from {attested.get('commit')}: " + "; ".join(differences)]
-    return []
+    return found + failures(record.get("provenance", {}), record.get("pin"))
 
 
 def run_worker(name, solver, staging, invocation):
     """Run one bounded child and retain a current failure record even if it writes no JSON."""
     work = staging / name
     work.mkdir()
-    command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", solver,
+    command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", str(solver),
                "--example", name, "--out", str(staging), "--invocation", json.dumps(invocation)]
     path = staging / f"{name}.json"
     with (staging / f"{name}.log").open("w") as log:
@@ -505,7 +471,7 @@ def run_worker(name, solver, staging, invocation):
         except subprocess.TimeoutExpired:
             error = f"timeout after {TIME_LIMIT} seconds"
         print(error, file=log)
-    record = {"example": name, "solver": solver, "pin": PIN, "ok": False,
+    record = {"example": name, "solver": str(solver), "pin": PIN, "ok": False,
               "stages": {"worker": {"ok": False, "error": error}}}
     path.write_text(json.dumps(record, indent=2) + "\n")
     return False
@@ -536,17 +502,18 @@ def main(argv=None):
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--invocation", default=None, help=argparse.SUPPRESS)  # the parent's description of itself, as JSON
     args = parser.parse_args(argv)
+    spec = parse_solver(args.solver)
     out_dir = (HERE / args.out).resolve()
     if args.worker:
-        record = capture(args.example, args.solver, out_dir, json.loads(args.invocation) if args.invocation else None)
+        record = capture(args.example, spec, out_dir, json.loads(args.invocation) if args.invocation else None)
         return 0 if record["ok"] else 1
-    solver = args.solver
-    if solver.startswith("cache="):
-        solver = "cache=" + str(Path(solver.removeprefix("cache=")).resolve())
+    if spec.kind == "cache":  # resolve the cache before handing it to workers in another directory
+        spec = SolverSpec("cache", spec.path.resolve())
     names = list(EXAMPLES) if args.example == "all" else [args.example]
-    invoked = describe_invocation(sys.argv if argv is None else [sys.argv[0], *argv], Path.cwd(), out_dir, repository_root(HERE))
+    command_line = sys.argv if argv is None else [sys.argv[0], *argv]
+    invoked = attest_checkouts(HERE, DACE, PIN).invocation(command_line, Path.cwd(), out_dir)
     with capture_directory(out_dir) as staging:
-        outcomes = [run_worker(name, solver, staging, invoked) for name in names]
+        outcomes = [run_worker(name, spec, staging, invoked) for name in names]
         write_summary(staging, names)
         for name, ok in zip(names, outcomes):
             for suffix in ("json", "log"):

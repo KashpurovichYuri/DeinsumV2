@@ -10,6 +10,9 @@ if ! conda env list | grep -q "^$name "; then
   conda env create -f "$here/environment.yml"
 fi
 
+# Git comes from the pinned environment, so a host without Git of its own can bootstrap too.
+git() { conda run -n "$name" --no-capture-output git "$@"; }
+
 # The pinned commit belongs to no release tag, so fetch it by its full SHA from the
 # upstream repository. The submodules are not needed to import and analyze SDFGs.
 mkdir -p "$here/build"

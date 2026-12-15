@@ -83,7 +83,7 @@ class Recorder:
                 setattr(statement_class, f"_unrecorded_{name}", original)
             setattr(statement_class, name, self._wrap(original, name))
 
-    def watch(self, solver, responder=None):
+    def watch(self, solver, responder):
         """File each solver exchange under the ``solve`` call that made it, naming ``responder``."""
         send = solver.send_command
 
