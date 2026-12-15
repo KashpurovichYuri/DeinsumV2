@@ -8,8 +8,12 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 [GLOSSARY.md](../GLOSSARY.md), and what milestone 06 established in
 [its findings](specs/06-upstream-soap.md#findings-and-what-we-reuse).
 
-- `main` holds specs 06–08, their tickets and this note. Nothing after
-  `f0e645c` is pushed.
+- `main` holds specs 06–08, their tickets and this note. The commits after
+  `f0e645c` are not pushed; push them before starting on the server.
+- Implementation runs on the server, in the clone that has `build/` and the
+  `deinsum-upstream-soap` environment. The package's tests run there with
+  `PYTHONPATH=src python -m unittest discover -s tests`. Whether the server
+  has a TeX installation for note 4 is unchecked.
 - Package, `src/deinsum/`: 79 tests pass with
   `python -m unittest discover -s tests`, after `python -m pip install -e .`
   or with `PYTHONPATH=src`.
@@ -17,24 +21,28 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
   25 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
   from that directory. They need SymPy and SciPy.
 - Milestone 06: all three `host01` runs returned with the open solver. Their
-  records are in the working tree under `repro/upstream-soap/observed/` and
-  are not committed. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md)
-  replaces them with verified captures and commits those; until then the
-  links in spec 06 and in tickets 06/01 to 06/03 resolve only in a tree that
-  has them.
+  records are on the development machine under `repro/upstream-soap/observed/`
+  and are not committed. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md),
+  done on the server, replaces them with verified captures and commits those.
+  Until then the links in spec 06 and in tickets 06/01 to 06/03 resolve only
+  on the development machine; remove its untracked copies before pulling the
+  verified ones, or the pull stops on files of the same names.
 - Upstream's own MATLAB reply was never observed. An open-solver reply is a
   labelled reference.
 
 ## Queue
 
-1. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md): fix the
-   recorder, record provenance, push, re-capture on the server, commit.
+1. Push, then [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md) on
+   the server: fix the recorder, record provenance, test, commit, capture,
+   verify, commit the records, push.
 2. [07/01](tickets/07-recomputation/01-replay-value-versions.md),
    [07/02](tickets/07-recomputation/02-hand-schedules.md),
-   [07/03](tickets/07-recomputation/03-phase-proofs.md); then review the 07
-   commit range with `code-review`.
+   [07/03](tickets/07-recomputation/03-phase-proofs.md), on the server; then
+   review the 07 commit range with `code-review`.
 3. At that review, re-check the tickets of
    [08](specs/08-analyze-io.md), then implement 08/01 to 08/04.
+
+Pull on the development machine after each push.
 
 ## Design notes carried into 08
 

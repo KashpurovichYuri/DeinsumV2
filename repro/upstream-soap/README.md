@@ -41,9 +41,10 @@ different directory (the supplied cache is read-only):
 ```
 
 Then run `fusion` and `mttkrp` with their own `--out` directories, or omit `--example` to run all
-three in one invocation. Return the JSON, logs and summary with the invocation. `build/` holds
-the fetched source; each worker gets a private temporary directory for upstream's scratch files.
-A retry replaces only the requested records and summarizes only that invocation, including timeouts.
+three in one invocation. Keep the JSON, logs and summary under `observed/` and commit them once
+checked. `build/` holds the fetched source; each worker gets a private temporary directory for
+upstream's scratch files. A retry replaces only the requested records and summarizes only that
+invocation, including timeouts.
 
 ## The solver is a seam
 
