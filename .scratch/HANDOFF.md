@@ -1,6 +1,6 @@
 # Handoff
 
-## State of 2026-12-15, after closing 06: implementation starts here
+## State of 2026-12-16, after closing and reviewing 06: implementation starts here
 
 The plans are [07 — recomputation](specs/07-recomputation.md) and
 [08 — automatic analysis](specs/08-analyze-io.md), each with its tickets.
@@ -11,32 +11,41 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 - `main` holds specs 06–08, their tickets, this note and the
   [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
   with its [review draft](plans/deinsum-review-2026-12-15.md). Milestone 06 is
-  closed: harness commit `a88525b` produced the three verified `host01`
-  records, committed in `c863d98` together with `test_records.py`, which holds
-  them to the spec's observations. The six commits after `9c63457` are not
-  pushed: an agent's process has no SSH agent, so the user pushes them before
-  pulling anywhere else.
+  closed and reviewed: harness commit `14c7589` produced the three verified
+  `host01` records, committed in `deba231` together with `test_records.py`,
+  which holds them to the spec's observations. The nine commits after
+  `9c63457` are not pushed: an agent's process has no SSH agent, so the user
+  pushes them before pulling anywhere else.
 - Implementation runs on the server, in the clone that has `build/` and the
   `deinsum-upstream-soap` environment. That clone is on the shared home: its
   records name `/mnt/beegfs/home/kashpur/DeinsumV2`, which `head-newest` sees
   too. Capture on `host01` through Slurm (`srun -p RocmDesmos -w host01`).
   Git 2.56 is in the pinned environment because `host01` has none of its own;
-  `/tmp/opencode` is local to `head-newest`, not visible there. The package's
-  tests run there with `PYTHONPATH=src python -m unittest discover -s tests`.
-  `head-newest` has no TeX; note 4 is written in source only for now.
-- Package, `src/deinsum/`: 79 tests pass with
-  `python -m unittest discover -s tests`, after `python -m pip install -e .`
-  or with `PYTHONPATH=src`.
+  the README says how to take it out again. `/tmp/opencode` is local to
+  `head-newest`, not visible there. `head-newest` has no TeX; note 4 is
+  written in source only for now.
+- **Which Python.** A bare `python` on `head-newest` is 2.7: it fails the
+  package's tests and writes `.pyc` files, which are now ignored. Use Python
+  3.10 or later; the pinned environment has one, on every node.
+- Package, `src/deinsum/`: 79 tests pass from the repository root with
+  `PYTHONPATH=src conda run -n deinsum-upstream-soap python -m unittest discover -s tests`,
+  or with any Python 3.10 or later after `python -m pip install -e .`.
 - Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
-  42 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
-  from that directory. They need SymPy, SciPy and Git.
+  58 tests pass with `conda run -n deinsum-upstream-soap python -m unittest
+  discover -s . -t . -p 'test_*.py'` from that directory, on `head-newest` and
+  on `host01`. They need SymPy, SciPy and Git, all in the pinned environment.
+  `environment.yml` builds that environment from nothing: a throwaway build on
+  2026-12-16 reproduced the live one exactly, three Git dependency libraries
+  included whose channel `conda list` leaves empty.
 - Milestone 06: the records under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`
-  are verified captures from `a88525b`, each attesting a clean harness tree and
+  are verified captures from `14c7589`, each attesting a clean harness tree and
   `build/dace` at the pin, naming the open solver as the responder of every
-  exchange and the variables each reply assigned. A capture is complete only
-  from a clean tree, so capturing the examples separately settles each
-  capture's records (`git stash`, then commit) before the next. The development
-  machine still holds untracked copies of the same names
+  exchange, the variables each reply assigned and hash seed 0, which `run.sh`
+  fixes so that two captures of one commit agree byte for byte but for
+  timestamps, the output directory and the staging directory's name. A capture
+  is complete only from a clean tree, so capturing the examples separately
+  settles each capture's records (`git stash`, then commit) before the next.
+  The development machine still holds untracked copies of the same names
   (`observed/{gemm,fusion,mttkrp}-open/`, `observed/summary.md`); remove them
   before pulling, or the pull stops on files of the same names.
 - Upstream's own MATLAB reply was never observed. An open-solver reply is a
@@ -63,12 +72,18 @@ Agreed in conversation and applied in closing 06; the tickets themselves were un
   Default: add conda-forge `git` to the pinned environment and to
   `environment.yml`, so the capture can attest both checkouts. Install it with
   `--freeze-installed` so the pinned versions stay. Done: Git 2.56.1, nothing
-  pinned changed.
+  pinned changed; `bootstrap.sh` takes Git from the environment as well. To
+  take it out again, `conda remove -n deinsum-upstream-soap git` removes only
+  the twenty packages it brought, as a dry run shows, and its line leaves
+  `environment.yml`; a capture then needs a Git on the host.
 - **Which directories.** The three `observed/NAME-open` directories already hold
   the preliminary host01 records, committed in `e6d27a9`. Recapture into the
   same directories; the diff against that commit is the recorder fix and the
-  provenance, nothing else. Done: compared key by key; the only other
-  differences are timestamps and the hash order in which upstream prints sets.
+  provenance, nothing else. Done: compared key by key. The first recapture
+  still differed in the order upstream prints sets, which follows Python's
+  hash seed; `run.sh` now fixes the seed, and the second recapture differs from
+  the first only by the harness commit, the seed, timestamps and the staging
+  directory's name.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
   a reader can judge. A record that fails this is incomplete and exits
@@ -78,6 +93,11 @@ Agreed in conversation and applied in closing 06; the tickets themselves were un
 - **Verification.** A repeatable check among the reproduction's tests compares
   the committed records with the observed controls of spec 06. Done:
   `repro/upstream-soap/test_records.py`; it fails on the preliminary records.
+- **Review of the closure.** `code-review` ran both axes on `9c63457..188d594`
+  before the recapture. Its findings on test discipline, module shape and the
+  README are addressed in `14c7589`, its spec findings in the ticket set; one
+  suggestion was declined, a stand-in shared between the doctest and the tests,
+  because a doctest shows its own and the subprocess runner cannot import one.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
   value that replay, the bound and the move generator all consult;

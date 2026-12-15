@@ -409,7 +409,7 @@ class SummaryTests(unittest.TestCase):
             "decomposition": [{"group": "out0_1", "ok": True, "local_domain_dims": ["2", "2", "2"], "p_grid": ["1", "1", "1"]},
                               {"group": "x", "ok": False, "error": "ValueError: no"}]},
             "provenance": {"git": "git version 2.56.1",
-                           "harness": {"commit": "a88525b", "clean": False, "modified_or_staged": [" M repro/capture.py"],
+                           "harness": {"commit": "deadbeef", "clean": False, "modified_or_staged": [" M repro/capture.py"],
                                        "stray": ["repro/notes.md"], "error": None},
                            "upstream": {"path": "repro/build/dace", "commit": "abc", "matches_pin": False, "clean": True}},
             "invocation": {"argv": ["capture.py", "--example", "gemm"], "cwd": "repro", "PYTHONHASHSEED": "0"},
@@ -425,9 +425,9 @@ class SummaryTests(unittest.TestCase):
         gemm, fusion = summary.split("## fusion")
         for expected in ("`ik,kj->ij`", "build_statement_graph", "`i*j + i*k + j*k`", "sqrt(S)/2", "streaming `k`",
                          "local domain ['2', '2', '2']", "**failed:** decomposition: ValueError: no",
-                         "**failed:** harness tree differs from a88525b:  M repro/capture.py; untracked repro/notes.md",
+                         "**failed:** harness tree differs from deadbeef:  M repro/capture.py; untracked repro/notes.md",
                          f"**failed:** upstream checkout abc is not the pin {pin}",
-                         "harness commit `a88525b`, tree clean: False", "which is the pin: False", "hash seed `0`",
+                         "harness commit `deadbeef`, tree clean: False", "which is the pin: False", "hash seed `0`",
                          "host `host01`, Python 3.10.22, SymPy 1.9, opt_einsum 3.4.0, git version 2.56.1"):
             self.assertIn(expected, gemm)
         self.assertIn("**failed:** harness checkout: not attested", fusion)

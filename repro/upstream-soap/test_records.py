@@ -2,8 +2,9 @@
 
 The controls below spell the rows of the spec's findings table as data. A record replaced by one
 from another solver, a dirty harness tree or a different upstream commit fails here, as does one
-that disagrees with the observation. Upstream prints some sets in hash order, which differs from
-process to process; those are compared as sets, never as text.
+that disagrees with the observation. Upstream prints some sets in hash order; `run.sh` fixes the
+seed, but such entries are still compared as sets, never as text, so a capture started another
+way is judged by its content.
 """
 
 import json
