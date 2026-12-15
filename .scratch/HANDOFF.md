@@ -1,6 +1,6 @@
 # Handoff
 
-## State of 2026-12-15: implementation starts here
+## State of 2026-12-15, after closing 06: implementation starts here
 
 The plans are [07 — recomputation](specs/07-recomputation.md) and
 [08 — automatic analysis](specs/08-analyze-io.md), each with its tickets.
@@ -10,28 +10,33 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 - `main` holds specs 06–08, their tickets, this note and the
   [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
-  with its [review draft](plans/deinsum-review-2026-12-15.md). The commits after
-  `9c63457` are not pushed; push them before pulling anywhere else.
+  with its [review draft](plans/deinsum-review-2026-12-15.md). Milestone 06 is
+  closed: harness commit `a88525b` produced the three verified `host01`
+  records, committed in `c863d98` together with `test_records.py`, which holds
+  them to the spec's observations. The six commits after `9c63457` are not
+  pushed: an agent's process has no SSH agent, so the user pushes them before
+  pulling anywhere else.
 - Implementation runs on the server, in the clone that has `build/` and the
   `deinsum-upstream-soap` environment. That clone is on the shared home: its
   records name `/mnt/beegfs/home/kashpur/DeinsumV2`, which `head-newest` sees
-  too. Capture runs on `host01` through Slurm (`srun -p RocmDesmos -w host01`),
-  as [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md) requires.
-  The package's tests run there with `PYTHONPATH=src python -m unittest discover
-  -s tests`. `head-newest` has no TeX; note 4 is written in source only for now.
+  too. Capture on `host01` through Slurm (`srun -p RocmDesmos -w host01`).
+  Git 2.56 is in the pinned environment because `host01` has none of its own;
+  `/tmp/opencode` is local to `head-newest`, not visible there. The package's
+  tests run there with `PYTHONPATH=src python -m unittest discover -s tests`.
+  `head-newest` has no TeX; note 4 is written in source only for now.
 - Package, `src/deinsum/`: 79 tests pass with
   `python -m unittest discover -s tests`, after `python -m pip install -e .`
   or with `PYTHONPATH=src`.
 - Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
-  25 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
-  from that directory. They need SymPy and SciPy.
-- Milestone 06: all three `host01` runs returned with the open solver and are
-  committed under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`.
-  They are preliminary: they precede the recorder's `variables` fix and attest
-  no checkout. The development-machine preflight record
-  `observed/local-gemm-open/` is retired. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md),
-  done on `host01`, replaces them with verified captures from the fixed harness.
-  The development machine still holds untracked copies of the same names
+  42 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
+  from that directory. They need SymPy, SciPy and Git.
+- Milestone 06: the records under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`
+  are verified captures from `a88525b`, each attesting a clean harness tree and
+  `build/dace` at the pin, naming the open solver as the responder of every
+  exchange and the variables each reply assigned. A capture is complete only
+  from a clean tree, so capturing the examples separately settles each
+  capture's records (`git stash`, then commit) before the next. The development
+  machine still holds untracked copies of the same names
   (`observed/{gemm,fusion,mttkrp}-open/`, `observed/summary.md`); remove them
   before pulling, or the pull stops on files of the same names.
 - Upstream's own MATLAB reply was never observed. An open-solver reply is a
@@ -39,38 +44,40 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 ## Queue
 
-1. Push the preliminary records, then [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md)
-   on `host01`: fix the recorder, record provenance, test, commit, capture into
-   the same three directories, verify with a repeatable check, commit the
-   records, close the tickets, push.
+1. Push, then pull on the development machine after removing its untracked
+   `observed/` copies.
 2. [07/01](tickets/07-recomputation/01-replay-value-versions.md),
    [07/02](tickets/07-recomputation/02-hand-schedules.md),
    [07/03](tickets/07-recomputation/03-phase-proofs.md), on the server; then
-   review the 07 commit range with `code-review`.
+   review the 07 commit range with `code-review`, from the commit that closes 06.
 3. At that review, re-check the tickets of
    [08](specs/08-analyze-io.md), then implement 08/01 to 08/04.
 
-Pull on the development machine after each push.
-
 ## Decisions taken on 2026-12-15 for 06/04 and 07
 
-Agreed in conversation; the tickets themselves are unchanged.
+Agreed in conversation and applied in closing 06; the tickets themselves were unchanged.
 
 - **Where to capture.** `host01`, through `srun -p RocmDesmos -w host01`; the
   pinned environment runs there with the versions the host01 records name.
   `host01` has no `git`, and `head-newest` has it only at `/usr/bin/git`.
   Default: add conda-forge `git` to the pinned environment and to
   `environment.yml`, so the capture can attest both checkouts. Install it with
-  `--freeze-installed` so the pinned versions stay.
+  `--freeze-installed` so the pinned versions stay. Done: Git 2.56.1, nothing
+  pinned changed.
 - **Which directories.** The three `observed/NAME-open` directories already hold
   the preliminary host01 records, committed in `e6d27a9`. Recapture into the
   same directories; the diff against that commit is the recorder fix and the
-  provenance, nothing else.
+  provenance, nothing else. Done: compared key by key; the only other
+  differences are timestamps and the hash order in which upstream prints sets.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
-  a reader can judge.
+  a reader can judge. A record that fails this is incomplete and exits
+  non-zero. Consequence met in practice: a second capture into another tracked
+  directory sees the first capture's records as modifications, so settle them
+  with `git stash` before the next capture.
 - **Verification.** A repeatable check among the reproduction's tests compares
-  the committed records with the observed controls of spec 06.
+  the committed records with the observed controls of spec 06. Done:
+  `repro/upstream-soap/test_records.py`; it fails on the preliminary records.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
   value that replay, the bound and the move generator all consult;

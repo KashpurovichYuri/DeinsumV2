@@ -1,6 +1,6 @@
 # Reproduce upstream SOAP before generalizing the sequential bound
 
-**Status:** all three `host01` runs returned with the open solver. Final recorder fix, provenance and recapture are outstanding. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md) · [04 — Close the remote evidence](../tickets/06-upstream-soap/04-close-remote-evidence.md).
+**Status:** closed 2026-12-15. The three `host01` records are verified captures from harness commit `a88525b`, made by [04](../tickets/06-upstream-soap/04-close-remote-evidence.md) with the open solver; upstream's own MATLAB solver was never observed. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md) · [04 — Close the remote evidence](../tickets/06-upstream-soap/04-close-remote-evidence.md).
 
 ## Problem statement
 
@@ -43,7 +43,7 @@ Link the reproduction command and observed results from each ticket. If upstream
 | [Fusion](../../repro/upstream-soap/observed/fusion-open/summary.md) | Equal sample extents first chose an outer product; `(I,J,K)=(4,4,64)` gave the requested path. Five solve calls returned directly, with zero optimization exchanges or tiles. Separate groups were selected (`IJK+IJ`), although the fused candidate had `Q=IJK`. | Inspect candidate and selected groups. Upstream compares groups at the current node, not totals of complete partitions. Do not omit a real operand because its term disappears in a leading-degree simplification. |
 | [MTTKRP](../../repro/upstream-soap/observed/mttkrp-open/summary.md) | Four exchanges, three distinct requests: the consumer alone was solved twice. The selected fused group's request is `i*j*k + i*l + j*l + k*l;i*j*k*l`. | Include the `i*l` output projection absent from Deinsum §IV-E's printed constraint. Keep the four-projection derivation, and check its supply assumptions. The selected inner tile at eight words is `(2, streaming j, 2, 2)`; the one-process local domain is `8⁴`. Neither is a sequential trace. |
 
-Reuse versioned dependencies and access maps; when tensor versions are collapsed, an accumulator edge becomes a self-edge. Preserve the observed requests, branch choices, raw replies and DaCe's postprocessing as distinct facts. The replies on the solver branch came from the open solver. No observed run establishes MATLAB's reply, scalar reduction order, or number of recomputations. The [closure ticket](../tickets/06-upstream-soap/04-close-remote-evidence.md) specifies how to replace preliminary records with verifiable ones.
+Reuse versioned dependencies and access maps; when tensor versions are collapsed, an accumulator edge becomes a self-edge. Preserve the observed requests, branch choices, raw replies and DaCe's postprocessing as distinct facts. The replies on the solver branch came from the open solver. No observed run establishes MATLAB's reply, scalar reduction order, or number of recomputations. The [closure ticket](../tickets/06-upstream-soap/04-close-remote-evidence.md) records how the preliminary records were replaced with verifiable ones.
 
 ## Out of scope
 
