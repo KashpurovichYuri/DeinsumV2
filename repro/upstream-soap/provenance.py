@@ -70,13 +70,17 @@ class Attestation(NamedTuple):
     clean: bool
     error: str | None
 
-    def recorded(self):
+    def as_record(self):
         """Return the attestation as a record keeps it, without the machine-specific root."""
         return {key: value for key, value in self._asdict().items() if key != "root"}
 
 
 class RanFrom:
-    """Hold what a capture ran from: both checkouts, with every path spelled against the harness root."""
+    """Hold what a capture ran from: both checkouts, with every path spelled against the harness root.
+
+    Only a process that attests has the root, so only such a process spells an invocation; the
+    parent of a worker hands its command on untranslated, and the worker describes it.
+    """
 
     def __init__(self, provenance, root):
         self.provenance = provenance
@@ -86,7 +90,7 @@ class RanFrom:
         """Spell a path relative to the repository root when it lies inside it, as given otherwise."""
         return _relative(path, self._root)
 
-    def invocation(self, argv, cwd, out_dir):
+    def describe_invocation(self, argv, cwd, out_dir):
         """Describe how the capture was invoked, with paths relative to the repository root."""
         return {"argv": [self._relative_argument(argument) for argument in map(str, argv)],
                 "cwd": self.relative(cwd), "python": sys.executable,
@@ -140,10 +144,10 @@ def attest_checkouts(harness_directory, upstream_directory, pin, allow_untracked
     """
     harness = attest(harness_directory, allow_untracked_under)
     upstream = attest(upstream_directory)
-    provenance = {"git": _git_version(), "harness": harness.recorded(),
+    provenance = {"git": _git_version(), "harness": harness.as_record(),
                   "upstream": {"path": _relative(upstream.root, harness.root) if upstream.root else str(upstream_directory),
                                "matches_pin": upstream.commit == pin if upstream.commit else None,
-                               **upstream.recorded()}}
+                               **upstream.as_record()}}
     return RanFrom(provenance, harness.root)
 
 
@@ -162,9 +166,9 @@ def _tree_failures(tree, attested):
         return [f"{tree} checkout: not attested"]
     if attested.get("error"):
         return [f"{tree} checkout: {attested['error']}"]
-    if not attested.get("clean"):
-        differences = attested.get("modified_or_staged", []) + [f"untracked {path}" for path in attested.get("stray", [])]
-        return [f"{tree} tree differs from {attested.get('commit')}: " + "; ".join(differences)]
+    differences = attested.get("modified_or_staged", []) + [f"untracked {path}" for path in attested.get("stray", [])]
+    if differences or not attested.get("clean"):  # the lists decide; the writer's `clean` may only add a failure
+        return [f"{tree} tree differs from {attested.get('commit')}: " + ("; ".join(differences) or "not clean")]
     return []
 
 

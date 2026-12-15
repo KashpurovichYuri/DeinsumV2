@@ -26,6 +26,7 @@ uses it as DaCe's configuration says. Each record names the solver that answered
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum
 import fcntl
 import importlib.metadata
 import json
@@ -52,33 +53,46 @@ DACE = HERE / "build" / "dace"
 TIME_LIMIT = 1800  # seconds per example; upstream's own solver can wait forever for a MATLAB server
 MODULES = ("numpy", "sympy", "networkx", "scipy", "opt_einsum", "dill", "astunparse", "ply", "aenum", "six", "yaml", "dace")
 DISTRIBUTIONS = {"yaml": "pyyaml"}  # modules whose distribution is spelled differently from the import
-RESPONDERS = {"open": "open-solver", "upstream": "upstream-solver", "cache": "upstream-solver-cache"}  # as the README labels them
+
+
+class SolverKind(Enum):
+    """Name the three ways a request can be answered, as ``--solver`` spells them."""
+
+    OPEN = "open"
+    UPSTREAM = "upstream"
+    CACHE = "cache"
+
+
+RESPONDERS = {SolverKind.OPEN: "open-solver", SolverKind.UPSTREAM: "upstream-solver",
+               SolverKind.CACHE: "upstream-solver-cache"}  # the README's solver table gives each label
 
 
 class SolverSpec(NamedTuple):
     """Name what answers upstream's requests: the open solver, or upstream's own, live or from a cache."""
 
-    kind: str  # "open", "upstream" or "cache"
-    path: Path | None  # the cache file, for "cache"
+    kind: SolverKind
+    path: Path | None  # the cache file, for ``SolverKind.CACHE``
 
     def __str__(self):
-        return self.kind if self.path is None else f"cache={self.path}"
+        return f"cache={self.path}" if self.kind is SolverKind.CACHE else self.kind.value
 
 
 def parse_solver(spec):
     """Read a ``--solver`` choice: ``open``, ``upstream`` or ``cache=PATH``.
 
-    >>> parse_solver("open"), parse_solver("cache=replies.json")
-    (SolverSpec(kind='open', path=None), SolverSpec(kind='cache', path=PosixPath('replies.json')))
+    >>> parse_solver("open")
+    SolverSpec(kind=<SolverKind.OPEN: 'open'>, path=None)
+    >>> parse_solver("cache=replies.json")
+    SolverSpec(kind=<SolverKind.CACHE: 'cache'>, path=PosixPath('replies.json'))
     >>> parse_solver("matlab")
     Traceback (most recent call last):
         ...
     ValueError: unknown solver 'matlab'; use open, upstream or cache=PATH
     """
     if spec in ("open", "upstream"):
-        return SolverSpec(spec, None)
+        return SolverSpec(SolverKind(spec), None)
     if spec.startswith("cache="):
-        return SolverSpec("cache", Path(spec.removeprefix("cache=")))
+        return SolverSpec(SolverKind.CACHE, Path(spec.removeprefix("cache=")))
     raise ValueError(f"unknown solver {spec!r}; use open, upstream or cache=PATH")
 
 
@@ -179,7 +193,7 @@ def version(module):
 
 
 def responder(spec):
-    """Name, as the README's table does, the solver that answers a ``--solver`` choice."""
+    """Name, as the README's solver table does, what answers a ``--solver`` choice."""
     return RESPONDERS[spec.kind]
 
 
@@ -194,11 +208,11 @@ def soap_config():
 
 def make_solver(spec):
     """Build the object that answers upstream's solver requests."""
-    if spec.kind == "open":
+    if spec.kind is SolverKind.OPEN:
         return open_solver.OpenSolver()
     from dace import Config
     from dace.transformation.estimator.soap.solver import Solver
-    if spec.kind == "cache":
+    if spec.kind is SolverKind.CACHE:
         # Upstream rewrites db_path in end_solver, even in cache-only mode.
         # Work on a private copy and leave the supplied MATLAB evidence intact.
         cache = Path.cwd() / "solver-replies.json"
@@ -335,21 +349,23 @@ def decomposition(statement, letters):
     return result
 
 
-def capture(name, spec, out_dir, invocation=None):
+def capture(name, spec, out_dir, command=None):
     """Analyze one example in the worker's scratch directory and write its record.
 
-    ``spec`` is a parsed ``SolverSpec``. ``invocation`` describes the command that led here;
-    a worker receives its parent's, since its own only names the staging directory.
+    ``spec`` is a parsed ``SolverSpec``. ``command`` names the command that led here by its
+    ``argv``, ``cwd`` and ``out``; a worker receives its parent's, since its own only names the
+    staging directory. The record spells that command against the attested repository root.
     """
     example = EXAMPLES[name]
     if not (DACE / "dace" / "__init__.py").exists():
         raise SystemExit(f"the pinned DaCe source is not under {DACE}; run bootstrap.sh first")
     sys.path.insert(0, str(DACE))
     ran = attest_checkouts(HERE, DACE, PIN, allow_untracked_under=out_dir)
+    command = command if command is not None else {"argv": sys.argv, "cwd": Path.cwd(), "out": out_dir}
     record = {"example": name, "einsum": example.einsum, "requested_path": list(example.requested_path),
               "symbols": symbol_map(example.einsum), "pin": PIN, "solver": str(spec),
               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-              "invocation": invocation if invocation is not None else ran.invocation(sys.argv, Path.cwd(), out_dir),
+              "invocation": ran.describe_invocation(command["argv"], command["cwd"], command["out"]),
               "provenance": ran.provenance, "stages": {}}
     recorder = Recorder()
     try:
@@ -448,12 +464,12 @@ def _failures(record):
     return found + failures(record.get("provenance", {}), record.get("pin"))
 
 
-def run_worker(name, solver, staging, invocation):
+def run_worker(name, solver, staging, asked):
     """Run one bounded child and retain a current failure record even if it writes no JSON."""
     work = staging / name
     work.mkdir()
     command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", str(solver),
-               "--example", name, "--out", str(staging), "--invocation", json.dumps(invocation)]
+               "--example", name, "--out", str(staging), "--command", json.dumps(asked)]
     path = staging / f"{name}.json"
     with (staging / f"{name}.log").open("w") as log:
         try:
@@ -500,20 +516,19 @@ def main(argv=None):
     parser.add_argument("--example", choices=[*EXAMPLES, "all"], default="all")
     parser.add_argument("--out", default="observed", help="directory for the records, relative to this file")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--invocation", default=None, help=argparse.SUPPRESS)  # the parent's description of itself, as JSON
+    parser.add_argument("--command", default=None, help=argparse.SUPPRESS)  # the parent's command, as JSON
     args = parser.parse_args(argv)
     spec = parse_solver(args.solver)
     out_dir = (HERE / args.out).resolve()
     if args.worker:
-        record = capture(args.example, spec, out_dir, json.loads(args.invocation) if args.invocation else None)
+        record = capture(args.example, spec, out_dir, json.loads(args.command) if args.command else None)
         return 0 if record["ok"] else 1
-    if spec.kind == "cache":  # resolve the cache before handing it to workers in another directory
-        spec = SolverSpec("cache", spec.path.resolve())
+    if spec.kind is SolverKind.CACHE:  # resolve the cache before handing it to workers in another directory
+        spec = spec._replace(path=spec.path.resolve())
     names = list(EXAMPLES) if args.example == "all" else [args.example]
-    command_line = sys.argv if argv is None else [sys.argv[0], *argv]
-    invoked = attest_checkouts(HERE, DACE, PIN).invocation(command_line, Path.cwd(), out_dir)
+    asked = {"argv": sys.argv if argv is None else [sys.argv[0], *argv], "cwd": str(Path.cwd()), "out": str(out_dir)}
     with capture_directory(out_dir) as staging:
-        outcomes = [run_worker(name, spec, staging, invoked) for name in names]
+        outcomes = [run_worker(name, spec, staging, asked) for name in names]
         write_summary(staging, names)
         for name, ok in zip(names, outcomes):
             for suffix in ("json", "log"):

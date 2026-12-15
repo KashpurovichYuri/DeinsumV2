@@ -1,8 +1,9 @@
-"""Check the capture's plumbing: its helpers, its summary and a whole run against a stand-in pipeline.
+"""Check the capture's plumbing: its helpers, its summary and whole runs against a stand-in pipeline.
 
 The stand-in is not upstream. It is a few dozen lines that speak the same protocol: the same
 request string and reply format, and the same method names. Running the capture against it
 exercises the stages, records and summary before the pinned source is run on another machine.
+With that source under ``build/``, two captures of it are compared as well.
 """
 
 import json
@@ -16,8 +17,69 @@ import unittest
 from unittest.mock import patch
 
 import capture
+from provenance import failures
 
 STAND_IN = {
+    # A port of opt_einsum 3.3.0's contract_path. paths.optimal searches depth-first over pairs in
+    # ascending order, charges a contraction the product of the extents of all its indices doubled
+    # when an index is summed, and lets only a strictly better path replace the best. contract_path
+    # spells the operand at the higher position first and orders an intermediate's indices by first
+    # appearance.
+    "opt_einsum.py": '''
+import math
+
+__version__ = "0.0.0-stand-in"
+
+
+def contract_path(subscripts, *arrays, optimize=None):
+    import itertools
+    sizes = {axis: extent for term, array in zip(terms_of(subscripts), arrays) for axis, extent in zip(term, array.shape)}
+    output_subscript = subscripts.split("->")[1]
+    output = frozenset(output_subscript)
+    best = [float("inf"), None]
+
+    def charge(either, summed):
+        return math.prod(sizes[axis] for axis in either) * (2 if summed else 1)
+
+    def iterate(path, inputs, remaining, flops):
+        if len(remaining) == 1:
+            best[0], best[1] = flops, list(path)
+            return
+        for i, j in itertools.combinations(sorted(remaining), 2):
+            either, shared = inputs[i] | inputs[j], inputs[i] & inputs[j]
+            keep = output | frozenset().union(*[inputs[r] for r in remaining - {i, j}])
+            cost = charge(either, bool(shared - keep))
+            if flops + cost >= best[0]:
+                continue
+            iterate(path + [(i, j)], inputs + (either & keep,), (remaining - {i, j}) | {len(inputs)}, flops + cost)
+
+    iterate([], tuple(frozenset(term) for term in terms_of(subscripts)), frozenset(range(len(arrays))), 0)
+
+    # paths.ssa_to_linear: the search names a new tensor by the next unused id; the path it returns
+    # recycles the positions of the tensors already contracted.
+    ids = list(range(1 + max(max(step) for step in best[1])))
+    linear = []
+    for step in best[1]:
+        linear.append(tuple(ids[ssa_id] for ssa_id in step))
+        for ssa_id in step:
+            for position in range(ssa_id, len(ids)):
+                ids[position] -= 1
+
+    terms, strings = terms_of(subscripts), []
+    for step, (a, b) in enumerate(linear):
+        first, second = terms.pop(max(a, b)), terms.pop(min(a, b))
+        kept = set("".join(terms)) | output
+        result = "".join(dict.fromkeys(first + second)) if step == len(best[1]) - 1 else "".join(
+            axis for axis in dict.fromkeys(first + second) if axis in kept)
+        result = output_subscript if step == len(best[1]) - 1 else result
+        terms.append(result)
+        strings.append(f"{first},{second}->{result}")
+    return list(zip(linear, strings)), "stand-in path: " + "; ".join(strings)
+
+
+def terms_of(subscripts):
+    return subscripts.split("->")[0].split(",")
+''',
     "dace/__init__.py": '''
 __version__ = "0.0.0-stand-in"
 from . import config
@@ -62,8 +124,10 @@ def sdfg_gen(subscripts, arrays=None, inp_dim=10):
         result = f"out{step}"
         names.append(result)
         axes[result] = string.split("->")[1]
-        # like upstream: the contraction keeps its subscript string, here "ik,kj->ij"
-        contractions.append((positions, (), string, (8, 8), "GEMM"))
+        # like upstream: the pair contracted, the indices summed as a frozenset, whose printed order
+        # follows the hash seed of the process, the subscript string and the result's dimensions
+        summed = frozenset(set(axes[left] + axes[right]) - set(axes[result]))
+        contractions.append((positions, summed, string, (8, 8), "GEMM"))
         wiring.append((left, right, result))
     return type("SDFG", (), {"contractions": contractions, "axes": axes, "wiring": wiring})(), contractions
 ''',
@@ -86,7 +150,7 @@ class SoapStatement:
 
     def calculate_dominator_size(self):
         self.Dom_size = " + ".join(sorted({"*".join(sorted(access)) for accesses in self.phis.values()
-                                           for access in accesses}))
+                                            for access in accesses}))
 
     def calculate_H_size(self):
         accesses = [access for accesses in self.phis.values() for access in accesses]
@@ -233,111 +297,68 @@ class Solver:
 ''',
 }
 
-RUNNER = '''
-import json, math, subprocess, sys, types
+# What every stand-in process does first: import the capture beside the stand-in, and place it in a
+# harness directory of its own. The capture attests the repository it runs from and the checkout it
+# analyzes, so the stand-in needs both: this repository holds the stand-in DaCe, and its HEAD stands
+# in for the pin.
+PREPARE = '''
+import subprocess, sys
 from pathlib import Path
 
-root = Path(sys.argv[1])
-# The capture attests the repository it runs from and the checkout it analyzes, so the stand-in
-# needs both: this repository holds the stand-in DaCe, and its HEAD stands in for the pin.
+root, repro = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(repro), str(root / "dace")]  # the stand-in's opt_einsum lies beside its dace package
+import capture
 git = lambda *args: subprocess.run(["git", "-C", str(root), "-c", "user.name=stand-in", "-c", "user.email=stand-in@t",
                                     "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+capture.HERE, capture.DACE = root / "here", root / "dace"
+capture.HERE.mkdir(exist_ok=True)
+'''
+
+# Every kind of run, once, into directories outside the stand-in repository.
+RUNNER = PREPARE + '''
+import json
 git("init", "-q")
 git("add", "-A")
 git("commit", "-q", "-m", "stand-in")
-terms_of = lambda subscripts: subscripts.split("->")[0].split(",")
-
-def contract_path(subscripts, *arrays, optimize=None):
-    # A port of opt_einsum 3.3.0 for the stand-in. paths.optimal searches depth-first over
-    # pairs in ascending order, charges a contraction the product of the extents of all its
-    # indices doubled when an index is summed, and lets only a strictly better path replace
-    # the best. contract_path spells the operand at the higher position first and orders an
-    # intermediate's indices by first appearance.
-    import itertools
-    sizes = {axis: extent for term, array in zip(terms_of(subscripts), arrays) for axis, extent in zip(term, array.shape)}
-    output_subscript = subscripts.split("->")[1]
-    output = frozenset(output_subscript)
-    best = [float("inf"), None]
-
-    def charge(either, summed):
-        return math.prod(sizes[axis] for axis in either) * (2 if summed else 1)
-
-    def iterate(path, inputs, remaining, flops):
-        if len(remaining) == 1:
-            best[0], best[1] = flops, list(path)
-            return
-        for i, j in itertools.combinations(sorted(remaining), 2):
-            either, shared = inputs[i] | inputs[j], inputs[i] & inputs[j]
-            keep = output | frozenset().union(*[inputs[r] for r in remaining - {i, j}])
-            cost = charge(either, bool(shared - keep))
-            if flops + cost >= best[0]:
-                continue
-            iterate(path + [(i, j)], inputs + (either & keep,), (remaining - {i, j}) | {len(inputs)}, flops + cost)
-
-    iterate([], tuple(frozenset(term) for term in terms_of(subscripts)), frozenset(range(len(arrays))), 0)
-
-    # paths.ssa_to_linear: the search names a new tensor by the next unused id; the
-    # path it returns recycles the positions of the tensors already contracted.
-    ids = list(range(1 + max(max(step) for step in best[1])))
-    linear = []
-    for step in best[1]:
-        linear.append(tuple(ids[ssa_id] for ssa_id in step))
-        for ssa_id in step:
-            for position in range(ssa_id, len(ids)):
-                ids[position] -= 1
-
-    terms, strings = terms_of(subscripts), []
-    for step, (a, b) in enumerate(linear):
-        first, second = terms.pop(max(a, b)), terms.pop(min(a, b))
-        kept = set("".join(terms)) | output
-        result = "".join(dict.fromkeys(first + second)) if step == len(best[1]) - 1 else "".join(
-            axis for axis in dict.fromkeys(first + second) if axis in kept)
-        result = output_subscript if step == len(best[1]) - 1 else result
-        terms.append(result)
-        strings.append(f"{first},{second}->{result}")
-    return list(zip(linear, strings)), "stand-in path: " + "; ".join(strings)
-
-stub = types.ModuleType("opt_einsum")
-stub.contract_path = contract_path
-sys.modules["opt_einsum"] = stub
-sys.path.insert(0, sys.argv[2])
-import capture
-spec = capture.parse_solver
 capture.PIN = git("rev-parse", "HEAD")
-capture.HERE = root / "here"
-capture.HERE.mkdir()
-capture.DACE = root / "dace"
-out = root.parent / "out"  # records stay outside the stand-in repository
-records = {name: capture.capture(name, spec("open"), out) for name in capture.EXAMPLES}
+open_solver = capture.parse_solver("open")
+out = root.parent / "out"
+for name in capture.EXAMPLES:
+    capture.capture(name, open_solver, out)
 capture.write_summary(out)
 from dataclasses import replace
 capture.EXAMPLES["fusion"] = replace(capture.EXAMPLES["fusion"], sample_extents=({"i": 8, "j": 8, "k": 8},))
-mismatch = capture.capture("fusion", spec("open"), root.parent / "mismatch")
-assert not mismatch["ok"] and not mismatch["stages"]["input"]["path_matches_requested"]
-assert mismatch["stages"]["input"]["attempts"] and "analysis" not in mismatch["stages"]
-exchange, = records["gemm"]["solves"][0]["exchanges"]
+capture.capture("fusion", open_solver, root.parent / "mismatch")
+exchange, = json.loads((out / "gemm.json").read_text())["solves"][0]["exchanges"]
 cache = root.parent / "cached.json"
-content = json.dumps({exchange["request"]: exchange["response"]}, indent=2)
-cache.write_text(content)
-cached = capture.capture("gemm", spec("cache=" + str(cache)), root.parent / "cached")
-assert cached["ok"], cached
-# the same exchange, now answered by upstream's solver from the cache of the open solver's reply
-assert cached["solves"][0]["exchanges"] == [{**exchange, "responder": "upstream-solver-cache"}], cached
-assert cache.read_text() == content
-# A modified harness file keeps the record incomplete and makes the worker exit non-zero, although
-# the analysis itself ran; an upstream commit other than the pin does the same.
+cache.write_text(json.dumps({exchange["request"]: exchange["response"]}, indent=2))
+capture.capture("gemm", capture.parse_solver("cache=" + str(cache)), root.parent / "cached")
+# A modified file keeps the record incomplete and makes the worker exit non-zero, although the
+# analysis itself ran; an upstream commit other than the pin does the same.
 dirty = root.parent / "dirty"
 (root / "dace" / "dace" / "__init__.py").write_text("__version__ = '0.0.0-edited'")
-status = capture.main(["--worker", "--solver", "open", "--example", "gemm", "--out", str(dirty)])
-assert status == 1, status
+dirty_exit = capture.main(["--worker", "--solver", "open", "--example", "gemm", "--out", str(dirty)])
 git("checkout", "--", "dace/dace/__init__.py")
-capture.write_summary(dirty)
-wrong = root.parent / "wrong-pin"
 capture.PIN = "0" * 40
-assert not capture.capture("gemm", spec("open"), wrong)["ok"]
-capture.write_summary(wrong)
-print(json.dumps({name: record["ok"] for name, record in records.items()}))
+capture.capture("gemm", open_solver, root.parent / "wrong-pin")
+print(json.dumps({"dirty_exit": dirty_exit}))
 '''
+
+# One capture of one example, as run.sh starts one: a process of its own.
+ONCE = PREPARE + '''
+capture.PIN = git("rev-parse", "HEAD")
+capture.capture(sys.argv[3], capture.parse_solver("open"), Path(sys.argv[4]))
+'''
+
+
+def without_when_and_where(record):
+    """Return a record as JSON without what tells when and where it was written."""
+    record = json.loads(json.dumps(record))
+    for moment in ("started", "finished"):
+        del record[moment]
+    out = record["invocation"].pop("out")
+    record["invocation"]["argv"] = [argument for argument in record["invocation"]["argv"] if argument != out]
+    return record
 
 
 class HelperTests(unittest.TestCase):
@@ -357,12 +378,14 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(capture.matches(("kl,jl->klj", "klj,ijk->il"), ("jl,kl->jkl", "ijk,jkl->il")))
         self.assertFalse(capture.matches(("j,k->jk", "jk,ijk->i"), ("ijk,k->ij", "ij,j->i")))
 
-    def test_solver_choice_is_parsed_once_and_labels_its_responder(self):
-        choices = ("open", "upstream", "cache=replies.json")
-        self.assertEqual([capture.parse_solver(choice) for choice in choices],
-                         [capture.SolverSpec("open", None), capture.SolverSpec("upstream", None), capture.SolverSpec("cache", Path("replies.json"))])
-        self.assertEqual([str(capture.parse_solver(choice)) for choice in choices], list(choices))
-        self.assertEqual([capture.responder(capture.parse_solver(choice)) for choice in choices],
+    def test_each_solver_choice_round_trips_through_its_text(self):
+        for choice in ("open", "upstream", "cache=replies.json"):
+            with self.subTest(choice=choice):
+                self.assertEqual(str(capture.parse_solver(choice)), choice)
+        self.assertEqual(capture.parse_solver("cache=replies.json").path, Path("replies.json"))
+
+    def test_each_solver_choice_names_the_responder_that_answers(self):
+        self.assertEqual([capture.responder(capture.parse_solver(choice)) for choice in ("open", "upstream", "cache=replies.json")],
                          ["open-solver", "upstream-solver", "upstream-solver-cache"])
 
     def test_unknown_solver_name_is_rejected(self):
@@ -376,18 +399,13 @@ class HelperTests(unittest.TestCase):
 
 class SummaryTests(unittest.TestCase):
     def test_timed_out_single_example_replaces_stale_success_and_summarizes_only_this_run(self):
-        run_worker_process = subprocess.run  # the parent also asks Git before launching; only the worker times out
-
-        def time_out_worker(command, **kwargs):
-            if "--worker" in command:
-                raise subprocess.TimeoutExpired("worker", 1800)
-            return run_worker_process(command, **kwargs)
-
+        # the parent starts the worker and nothing else; only the worker can time out
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "gemm.json").write_text(json.dumps({"ok": True, "solver": "stale", "stages": {}}))
             (out / "fusion.json").write_text("unrelated prior run")
-            with patch("capture.subprocess.run", side_effect=time_out_worker) as run:
+            timed_out = subprocess.TimeoutExpired("worker", capture.TIME_LIMIT)
+            with patch("capture.subprocess.run", side_effect=timed_out) as run:
                 status = capture.main(["--example", "gemm", "--out", tmp, "--solver", "cache=example.json"])
             self.assertNotEqual(status, 0)
             worker, = [call for call in run.call_args_list if "--worker" in call.args[0]]
@@ -434,119 +452,184 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("## mttkrp\n\nNo record was written", fusion)
 
 
+def run_in_stand_in(script, cwd, *arguments, seed=None):
+    """Run ``script`` in a fresh interpreter against the stand-in and return its stdout, or the failure."""
+    environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    if seed is not None:
+        environment["PYTHONHASHSEED"] = seed
+    completed = subprocess.run([sys.executable, "-c", script, *map(str, arguments)], capture_output=True, text=True,
+                               cwd=cwd, env=environment)
+    if completed.returncode:
+        raise AssertionError(f"the stand-in process failed:\n{completed.stderr}")
+    return completed.stdout
+
+
+class TwoCaptures:
+    """Check the claim that two captures of one commit differ only in when and where they were written."""
+
+    SET_ORDER = r"frozenset\(\{'[jk]', '[jk]'\}\)"  # how a record spells a two-letter set upstream iterates
+
+    def check(self, first, second, contraction):
+        self.assertEqual((first["invocation"]["PYTHONHASHSEED"], second["invocation"]["PYTHONHASHSEED"]), ("0", "0"))
+        self.assertRegex(contraction(first), self.SET_ORDER)  # so the comparison meets an order the seed decides
+        self.assertEqual(without_when_and_where(first), without_when_and_where(second))
+
+
 @unittest.skipUnless(shutil.which("git"), "the capture attests its checkouts with Git")
-class StandInPipelineTests(unittest.TestCase):
+class StandInPipelineTests(TwoCaptures, unittest.TestCase):
     """Run the stand-in pipeline once and let each test read what it recorded."""
 
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
+        root = Path(cls.temp.name).resolve()
         repro = Path(capture.__file__).resolve().parent
-        root = Path(cls.temp.name)
-        cls.repo = root / "repo"  # the stand-in repository the capture attests; its HEAD stands in for the pin
+        cls.repo = root / "repo"
         for relative, text in STAND_IN.items():
             (cls.repo / "dace" / relative).parent.mkdir(parents=True, exist_ok=True)
             (cls.repo / "dace" / relative).write_text(text)
-        completed = subprocess.run([sys.executable, "-c", RUNNER, str(cls.repo), str(repro)], capture_output=True,
-                                    text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, cwd=root)
-        if completed.returncode:
-            raise AssertionError(f"the stand-in pipeline failed:\n{completed.stderr}")
-        cls.outcomes = json.loads(completed.stdout)
-        cls.records = {name: json.loads((root / "out" / f"{name}.json").read_text()) for name in capture.EXAMPLES}
-        cls.summary = (root / "out" / "summary.md").read_text()
+        cls.dirty_exit = json.loads(run_in_stand_in(RUNNER, root, cls.repo, repro))["dirty_exit"]
         cls.commit = subprocess.run(["git", "-C", str(cls.repo), "rev-parse", "HEAD"], check=True, capture_output=True,
                                     text=True).stdout.strip()
-        cls.dirty = json.loads((root / "dirty" / "gemm.json").read_text())
-        cls.dirty_summary = (root / "dirty" / "summary.md").read_text()
-        cls.wrong_pin = json.loads((root / "wrong-pin" / "gemm.json").read_text())
-        cls.wrong_pin_summary = (root / "wrong-pin" / "summary.md").read_text()
+        def recorded(directory, name):
+            return json.loads((root / directory / f"{name}.json").read_text())
+        cls.records = {name: recorded("out", name) for name in capture.EXAMPLES}
+        cls.summary = (root / "out" / "summary.md").read_text()
+        cls.dirty, cls.wrong_pin = recorded("dirty", "gemm"), recorded("wrong-pin", "gemm")
+        cls.mismatch, cls.cached = recorded("mismatch", "fusion"), recorded("cached", "gemm")
+        cls.cache = root / "cached.json"
+        cls.again = []
+        for letter in "ab":  # one process per record, under the seed run.sh fixes
+            run_in_stand_in(ONCE, root, cls.repo, repro, "mttkrp", root / f"again-{letter}", seed="0")
+            cls.again.append(json.loads((root / f"again-{letter}" / "mttkrp.json").read_text()))
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def test_every_stage_is_recorded_against_a_stand_in_that_speaks_upstreams_protocol(self):
-        self.assertEqual(self.outcomes, {"gemm": True, "fusion": True, "mttkrp": True})
-        self.assertEqual([s["branch"] for s in self.records["gemm"]["solves"]], ["solver"])
-        self.assertEqual([s["branch"] for s in self.records["fusion"]["solves"]],
-                         ["constant_intensity", "constant_intensity", "constant_intensity"])
-        mttkrp = self.records["mttkrp"]
-        self.assertEqual([s["branch"] for s in mttkrp["solves"]], ["solver", "solver", "solver"])
-        self.assertEqual([s["phase"] for s in mttkrp["solves"]],
-                         ["build_statement_graph", "build_statement_graph", "compare_statement_groups"])
-        self.assertTrue(all(entry["check"]["passed"] for entry in mttkrp["solver_log"]))
-        self.assertEqual(len(mttkrp["solver_log"]), 3)
+    def test_each_example_completes_every_stage_and_records_its_solves_with_their_branches(self):
+        branches = {"gemm": ["solver"], "fusion": ["constant_intensity"] * 3, "mttkrp": ["solver"] * 3}
         for name, record in self.records.items():
-            built = record["stages"]["input"]
-            self.assertTrue(built["path_matches_requested"], name)
-            self.assertTrue(capture.matches(built["path"], capture.EXAMPLES[name].requested_path))
-            self.assertTrue(all(attempt["matches_requested_path"] == (attempt is built["attempts"][-1])
-                                for attempt in built["attempts"]))
-            self.assertEqual(record["symbols"], capture.symbol_map(capture.EXAMPLES[name].einsum))
-            self.assertEqual(record["environment"]["dace"], "0.0.0-stand-in")
-        self.assertEqual([s["Dom_size"] for s in mttkrp["solves"]],
-                         ["j*l + k*l", "i*j*k + i*l + j*k*l", "i*j*k + i*l + j*l + k*l"])
-        self.assertEqual(self.records["gemm"]["stages"]["analysis"]["selected"][0]["inner_tile"], ["sqrt(Ss)"] * 3)
-        self.assertEqual(mttkrp["stages"]["analysis"]["selected"][0]["name"], "out1_1;out0_1")
-        self.assertEqual(mttkrp["stages"]["analysis"]["selected"][0]["inner_tile"],
-                         ["Ss**(1/3)", "Ss**(1/3)", "Ss**(1/3)", "Ss**(2/3)/2"])
-        # the integer local domain floors the outer tile, (2*8/5)**(1/3) at eight words; the inner tile is 8**(1/3)
-        decomposition, = mttkrp["stages"]["decomposition"]
-        self.assertEqual(decomposition["local_domain_dims"], ["1", "1", "1", "1"])
-        self.assertEqual([float(text) for text in decomposition["inner_tile_at_Ss"][:3]], [2.0, 2.0, 2.0])
-        gemm_decomposition, = self.records["gemm"]["stages"]["decomposition"]
-        self.assertEqual((gemm_decomposition["local_domain_dims"], gemm_decomposition["outer_tile_at_Ss"]),
-                         (["1", "1", "1"], ["1.63299316185545", "1.63299316185545", "1.63299316185545"]))
-        self.assertEqual([s["exchanges"][0]["request"] for s in mttkrp["solves"]],
-                         ["j*l + k*l;j*k*l", "i*j*k + i*l + j*k*l;i*j*k*l", "i*j*k + i*l + j*l + k*l;i*j*k*l"])
+            with self.subTest(example=name):
+                self.assertTrue(record["ok"], record.get("provenance"))
+                self.assertTrue(record["stages"]["input"]["ok"] and record["stages"]["analysis"]["ok"])
+                self.assertEqual([solve["branch"] for solve in record["solves"]], branches[name])
+                self.assertEqual(record["symbols"], capture.symbol_map(capture.EXAMPLES[name].einsum))
+                self.assertEqual(record["environment"]["dace"], "0.0.0-stand-in")
+        self.assertEqual([solve["phase"] for solve in self.records["mttkrp"]["solves"]],
+                         ["build_statement_graph", "build_statement_graph", "compare_statement_groups"])
+
+    def test_every_path_attempt_is_recorded_with_whether_it_takes_ours(self):
+        for name, record in self.records.items():
+            with self.subTest(example=name):
+                built = record["stages"]["input"]
+                self.assertTrue(built["path_matches_requested"])
+                self.assertTrue(capture.matches(built["path"], capture.EXAMPLES[name].requested_path))
+                self.assertEqual([attempt["matches_requested_path"] for attempt in built["attempts"]],
+                                 [attempt is built["attempts"][-1] for attempt in built["attempts"]])
         # the equal-extent attempt is recorded, and shows the other program upstream would build
         first = self.records["fusion"]["stages"]["input"]["attempts"][0]
         self.assertEqual((first["sample_extents"], first["matches_requested_path"]), ({"i": 8, "j": 8, "k": 8}, False))
         self.assertTrue(capture.matches(first["path"], ("j,k->jk", "jk,ijk->i")))
+
+    def test_a_path_other_than_ours_on_every_attempt_stops_before_the_analysis(self):
+        # at equal extents opt_einsum builds the other program, the outer product first
+        mismatch, built = self.mismatch, self.mismatch["stages"]["input"]
+        self.assertEqual((mismatch["ok"], built["path_matches_requested"], len(built["attempts"])), (False, False, 1))
+        self.assertEqual(built["error"], "upstream chose a different contraction path on every attempt")
+        self.assertNotIn("analysis", mismatch["stages"])
+
+    def test_every_exchange_names_its_request_and_the_open_solver_that_answered(self):
+        exchanges = {name: [exchange for solve in record["solves"] for exchange in solve["exchanges"]]
+                     for name, record in self.records.items()}
+        self.assertEqual({exchange["responder"] for found in exchanges.values() for exchange in found}, {"open-solver"})
+        self.assertEqual(exchanges["fusion"], [])
+        self.assertEqual([exchange["request"] for exchange in exchanges["mttkrp"]],
+                         ["j*l + k*l;j*k*l", "i*j*k + i*l + j*k*l;i*j*k*l", "i*j*k + i*l + j*l + k*l;i*j*k*l"])
+        self.assertEqual([entry["check"]["passed"] for entry in self.records["mttkrp"]["solver_log"]], [True] * 3)
+
+    def test_the_stand_ins_expressions_tiles_and_decomposition_are_recorded_as_computed(self):
+        mttkrp = self.records["mttkrp"]
+        self.assertEqual([solve["Dom_size"] for solve in mttkrp["solves"]],
+                         ["j*l + k*l", "i*j*k + i*l + j*k*l", "i*j*k + i*l + j*l + k*l"])
+        self.assertEqual(self.records["gemm"]["stages"]["analysis"]["selected"][0]["inner_tile"], ["sqrt(Ss)"] * 3)
+        group, = mttkrp["stages"]["analysis"]["selected"]
+        self.assertEqual((group["name"], group["inner_tile"]),
+                         ("out1_1;out0_1", ["Ss**(1/3)", "Ss**(1/3)", "Ss**(1/3)", "Ss**(2/3)/2"]))
+        # the integer local domain floors the outer tile, (2*8/5)**(1/3) at eight words; the inner tile is 8**(1/3)
+        decomposition, = mttkrp["stages"]["decomposition"]
+        self.assertEqual((decomposition["local_domain_dims"], decomposition["p_grid"]), (["1"] * 4, ["1"] * 4))
+        self.assertEqual([float(text) for text in decomposition["inner_tile_at_Ss"][:3]], [2.0, 2.0, 2.0])
+        gemm, = self.records["gemm"]["stages"]["decomposition"]
+        self.assertEqual((gemm["local_domain_dims"], gemm["outer_tile_at_Ss"]), (["1"] * 3, ["1.63299316185545"] * 3))
+
+    def test_fusion_returns_directly_without_asking_or_tiling(self):
+        fusion = self.records["fusion"]
+        self.assertEqual((fusion["solver_log"], len(fusion["solves"])), ([], 3))
+        self.assertTrue(all(group["inner_tile"] == [] for group in fusion["stages"]["analysis"]["selected"]))
+        selected = [group["name"] for group in fusion["stages"]["analysis"]["selected"]]
+        self.assertEqual([step["group"] for step in fusion["stages"]["decomposition"]], selected)  # one per selected group
+        self.assertTrue(selected)
+        self.assertEqual({step["skipped"] for step in fusion["stages"]["decomposition"]},
+                         {"no tile: this group returned before reaching a solver"})
+
+    def test_upstreams_solver_answers_from_a_cache_of_replies_and_leaves_the_cache_as_it_was(self):
+        exchange, = self.records["gemm"]["solves"][0]["exchanges"]
+        cached = self.cached
+        self.assertEqual((cached["ok"], cached["solver"]), (True, f"cache={self.cache}"))
+        # the same exchange, now with upstream's solver named as the responder
+        self.assertEqual(cached["solves"][0]["exchanges"], [{**exchange, "responder": "upstream-solver-cache"}])
+        self.assertEqual(self.cache.read_text(), json.dumps({exchange["request"]: exchange["response"]}, indent=2))
 
     def test_capture_attests_a_clean_harness_whose_head_is_the_pin_and_the_command(self):
         for name, record in self.records.items():
             with self.subTest(example=name):
                 attested = record["provenance"]
                 self.assertEqual((attested["harness"]["commit"], record["pin"]), (self.commit, self.commit))
-                self.assertTrue(attested["harness"]["clean"], attested)
-                self.assertEqual((attested["harness"]["modified_or_staged"], attested["harness"]["stray"]), ([], []))
-                self.assertTrue(attested["upstream"]["clean"] and attested["upstream"]["matches_pin"], attested)
+                self.assertEqual((attested["harness"]["clean"], attested["harness"]["modified_or_staged"], attested["harness"]["stray"]), (True, [], []))
+                self.assertEqual((attested["upstream"]["clean"], attested["upstream"]["matches_pin"]), (True, True))
                 # the stand-in DaCe is a directory of the same repository, so its checkout is the repository itself
                 self.assertEqual((attested["upstream"]["path"], record["dace_source"]), (".", "dace/dace"))
                 self.assertEqual((record["solver"], record["invocation"]["out"], record["invocation"]["PYTHONHASHSEED"]),
                                  ("open", str(self.repo.parent / "out"), os.environ.get("PYTHONHASHSEED")))
-
-    def test_each_exchange_names_the_solver_that_answered(self):
-        self.assertEqual({exchange["responder"] for record in self.records.values()
-                          for solve in record["solves"] for exchange in solve["exchanges"]}, {"open-solver"})
-
-    def test_fusion_returns_directly_without_asking_or_tiling(self):
-        fusion = self.records["fusion"]
-        self.assertEqual((fusion["solver_log"], len(fusion["solves"])), ([], 3))
-        self.assertTrue(all(group["inner_tile"] == [] for group in fusion["stages"]["analysis"]["selected"]))
-        self.assertTrue(fusion["stages"]["decomposition"])  # one entry per selected group, each without a tile
-        self.assertEqual({step["skipped"] for step in fusion["stages"]["decomposition"]},
-                         {"no tile: this group returned before reaching a solver"})
 
     def test_summary_states_the_harness_commit_and_a_clean_tree(self):
         self.assertIn("harness commit `" + self.commit + "`, tree clean: True", self.summary)
         self.assertIn("which is the pin: True, tree clean: True", self.summary)
         self.assertIn("hash seed `" + str(os.environ.get("PYTHONHASHSEED")) + "`", self.summary)
 
-    def test_a_modified_harness_file_keeps_the_record_incomplete_and_the_exit_non_zero(self):
-        # the runner asserted the worker's exit status; the record shows why, with the analysis itself complete
+    def test_a_modified_file_keeps_the_record_incomplete_with_a_non_zero_exit_and_is_named(self):
+        # the analysis itself ran; what keeps the record incomplete is the attestation, which names the file
         dirty = self.dirty
-        self.assertEqual((dirty["ok"], dirty["stages"]["analysis"]["ok"]), (False, True))
-        self.assertEqual((dirty["provenance"]["harness"]["clean"], dirty["provenance"]["harness"]["modified_or_staged"]),
-                         (False, [" M dace/dace/__init__.py"]))
-        self.assertIn("**failed:** harness tree differs from " + self.commit + ":  M dace/dace/__init__.py", self.dirty_summary)
+        self.assertEqual((dirty["ok"], dirty["stages"]["analysis"]["ok"], self.dirty_exit), (False, True, 1))
+        # the stand-in's two checkouts are one repository, so each attestation names it
+        self.assertEqual(failures(dirty["provenance"], dirty["pin"]),
+                         [f"{tree} tree differs from {self.commit}:  M dace/dace/__init__.py" for tree in ("harness", "upstream")])
 
     def test_an_upstream_commit_other_than_the_pin_keeps_the_record_incomplete(self):
         wrong = self.wrong_pin
-        self.assertEqual((wrong["ok"], wrong["provenance"]["upstream"]["clean"], wrong["provenance"]["upstream"]["matches_pin"]),
-                         (False, True, False))
-        self.assertIn("**failed:** upstream checkout " + self.commit + " is not the pin " + "0" * 40, self.wrong_pin_summary)
+        self.assertEqual((wrong["ok"], wrong["stages"]["analysis"]["ok"]), (False, True))
+        self.assertEqual(failures(wrong["provenance"], "0" * 40),
+                         ["upstream checkout " + self.commit + " is not the pin " + "0" * 40])
+
+    def test_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
+        first, second = self.again
+        self.check(first, second, lambda record: record["stages"]["input"]["attempts"][0]["contraction_list"][1])
+
+
+@unittest.skipUnless((capture.DACE / "dace" / "__init__.py").exists(), "the pinned DaCe source is not under build/; run bootstrap.sh")
+class PinnedUpstreamTests(TwoCaptures, unittest.TestCase):
+    def test_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
+        # mttkrp: the example whose record holds the most that upstream iterates from sets
+        with tempfile.TemporaryDirectory() as tmp:
+            for letter in "ab":
+                completed = subprocess.run([sys.executable, capture.__file__, "--example", "mttkrp", "--solver", "open",
+                                            "--out", str(Path(tmp) / letter)], capture_output=True, text=True,
+                                           env={**os.environ, "PYTHONHASHSEED": "0"})
+                self.assertTrue((Path(tmp) / letter / "mttkrp.json").exists(), completed.stdout + completed.stderr)
+            first, second = (json.loads((Path(tmp) / letter / "mttkrp.json").read_text()) for letter in "ab")
+        self.assertTrue(first["stages"]["analysis"]["ok"] and second["stages"]["analysis"]["ok"])
+        self.check(first, second, lambda record: record["stages"]["input"]["attempts"][0]["contraction_list"][1])
 
 
 if __name__ == "__main__":

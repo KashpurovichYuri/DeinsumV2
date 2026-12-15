@@ -17,16 +17,17 @@ needs a 2022 DaCe, which does not import on current Python.
 | SymPy | 1.9; the pinned code imports `sympy.core.compatibility`, removed later |
 | NetworkX, NumPy | 2.8 and 1.23 |
 | opt_einsum | `>=3.3.0`, the minimum upstream declares; its version is in every record |
-| Git | 2.56 from conda-forge, so a capture can attest both checkouts on a host without Git of its own |
+| Git | 2.56 from conda-forge, so that bootstrapping and capturing both work on a host without Git of its own |
 
 The commit is read from [`PIN`](PIN) and fetched by full SHA from `https://github.com/spcl/dace.git`.
 The submodules are not fetched: they are not needed to import DaCe or to analyze SDFGs.
 
-Git is in the environment only so that a capture on a host without it can still attest both
-checkouts. Should it ever be in the way, `conda remove -n deinsum-upstream-soap git` takes it
-out again, together with the nineteen packages only it needed and none of the pinned ones (as a
-dry run shows); then delete its line in [`environment.yml`](environment.yml). A capture then
-needs a Git on the host, or its records stay incomplete.
+Git is in the environment so that a host without Git of its own can still run `bootstrap.sh`,
+which fetches the pinned source, and capture, which attests both checkouts. Should it ever be in
+the way, `conda remove -n deinsum-upstream-soap git` takes it out again together with the nineteen
+packages only it needed: twenty in all, none of them pinned, as a dry run shows. Then delete its
+line from [`environment.yml`](environment.yml). Both then use a Git on the host, should there be
+one; a capture without one leaves its records incomplete.
 
 ## Run it on a remote server
 
@@ -60,19 +61,19 @@ Commit the harness before capturing. Any difference is listed in the record and 
 the exit status is non-zero; a record from a tree that is not clean is not evidence. Capturing the
 examples separately into tracked directories therefore settles each capture's records before the
 next, by committing them or setting them aside with `git stash`: the next capture would otherwise
-see them as modifications. Captured that way, the three records below all attest harness commit
-`14c7589`.
+see them as modifications. Captured that way, the three records below attest one harness commit,
+which [`test_records.py`](test_records.py) names.
 
 ## The solver is a seam
 
 Upstream's `SoapStatement.solve` hands one request, `"<Dom_size>;<H_size>"`, to whatever object has a
 `send_command` method. Upstream's own solver is a MATLAB server with the Symbolic Math Toolbox.
 
-| `--solver` | What answers | Labelled in the record as |
+| `--solver` | What answers | `responder` of every exchange |
 |---|---|---|
-| `open` (default) | [`open_solver.py`](open_solver.py): a closed form derived here and checked against a numerical solve of the same optimization | an open-solver response, not an upstream observation |
-| `cache=PATH` | upstream's own `Solver`, reading replies from a cache of MATLAB answers | upstream's solver, from cache |
-| `upstream` | upstream's own `Solver` using DaCe's configuration | upstream's solver |
+| `open` (default) | [`open_solver.py`](open_solver.py): a closed form derived here and checked against a numerical solve of the same optimization | `open-solver`: a labelled reference, not an upstream observation |
+| `cache=PATH` | upstream's own `Solver`, reading replies from a cache of MATLAB answers | `upstream-solver-cache`: upstream's solver, from cache |
+| `upstream` | upstream's own `Solver` using DaCe's configuration | `upstream-solver`: upstream's solver |
 
 A request the open solver cannot close exactly, or whose numerical check fails or cannot be run,
 is rejected before any reply is sent. Cache paths are resolved relative to the invoking shell;
@@ -133,8 +134,8 @@ what `build/dace` holds ([`provenance.py`](provenance.py)):
 
 Branches are named as upstream's `solve` names them by its code: `no_free_symbols`,
 `constant_intensity`, `free_parameter`, or `solver`. `H_size` is kept as computed before the call:
-upstream overwrites it on the solver path. Each exchange names its `responder`, as the table above
-labels the solvers, and `variables` lists what the reply assigned, in the reply's order; a direct
+upstream overwrites it on the solver path. Each exchange names its `responder` with the label the
+table above gives, and `variables` lists what the reply assigned, in the reply's order; a direct
 return has no reply, no variables and empty tile fields.
 
 ## Read the records with care
@@ -147,15 +148,19 @@ return has no reply, no variables and empty tile fields.
   `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
-- The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01` on
-  2026-12-16, each by `./run.sh --example NAME --solver open --out observed/NAME-open`.
-  [`test_records.py`](test_records.py) holds them to the observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
-  keeps, and fails when a record attests nothing or disagrees; recapturing restates the harness
-  commit there. Upstream iterates sets, and Python's per-process hash seed decides their order,
-  so `run.sh` fixes that seed: two captures of one commit then agree byte for byte but for
-  timestamps, the output directory and the name of the capture's own staging directory. A capture
+- The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01`, each
+  by `./run.sh --example NAME --solver open --out observed/NAME-open`; each names its day, its host
+  and the harness commit it ran from. [`test_records.py`](test_records.py) holds them to the
+  observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
+  keeps and to that commit with a clean tree, and fails when a record attests nothing or
+  disagrees; recapturing restates the commit there. Upstream iterates sets, and Python's
+  per-process hash seed decides their order, so `run.sh` fixes that seed. Two captures of one
+  commit then differ only in `started`, in `finished`, in the output directory and, when that lies
+  inside the repository, in the name of the capture's own staging directory. A capture
   started without `run.sh` names the seed it ran under, which may be none.
-- [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same
-  protocol, inside a throwaway Git repository so the attestation is exercised too, including the
-  records a modified file or a wrong pin keeps incomplete. The stand-in is not upstream; the
+- [`test_capture.py`](test_capture.py) checks that agreement twice: against the stand-in, and, when
+  `build/dace` is present, against the pinned upstream itself, each as two captures in separate
+  processes under the fixed seed. It also checks this plumbing against a stand-in that speaks the
+  same protocol, inside a throwaway Git repository so the attestation is exercised too, including
+  the records a modified file or a wrong pin keeps incomplete. The stand-in is not upstream; the
   pinned run is the evidence.

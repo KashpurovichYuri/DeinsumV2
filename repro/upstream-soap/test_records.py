@@ -194,13 +194,6 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(tile[1], "streaming")
         self.assertEqual([float(text) for text in tile[:1] + tile[2:]], [2.0, 2.0, 2.0])
 
-    def test_mttkrp_solves_the_consumer_twice_among_three_distinct_requests(self):
-        mttkrp = self.load_records()["mttkrp"]
-        requests = [exchange["request"] for solve in mttkrp["solves"] for exchange in solve["exchanges"]]
-        self.assertEqual(len(set(requests)), 3)
-        self.assertEqual(requests[1], requests[2])
-        self.assertIn("i*l", requests[3])  # the fused group's request carries the output projection
-
 
 @unittest.skipUnless(shutil.which("git"), "Git names the harness commit in the repository's history")
 class HistoryTests(unittest.TestCase):

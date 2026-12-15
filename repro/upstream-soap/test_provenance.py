@@ -49,7 +49,7 @@ class AttestTests(unittest.TestCase):
         self.assertEqual(attest(self.root), Attestation(str(self.root), git(self.root, "rev-parse", "HEAD"),
                                                         [], [], [], True, None))
         self.assertEqual(attest(self.root / "sub").commit, git(self.root, "rev-parse", "HEAD"))
-        self.assertEqual(attest(self.root).recorded(), {"commit": git(self.root, "rev-parse", "HEAD"), "modified_or_staged": [],
+        self.assertEqual(attest(self.root).as_record(), {"commit": git(self.root, "rev-parse", "HEAD"), "modified_or_staged": [],
                                                         "untracked": [], "stray": [], "clean": True, "error": None})
 
     def test_files_differing_from_the_commit_are_listed_from_any_subdirectory(self):
@@ -146,17 +146,22 @@ class CheckoutPairTests(unittest.TestCase):
         command = [str(self.root / "capture.py"), "--example", "gemm", "--solver", f"cache={self.root / 'replies.json'}",
                    str(self.upstream / "dace"), "/elsewhere/notes.md"]
         with patch.dict(os.environ, {"PYTHONHASHSEED": "0"}):
-            self.assertEqual(ran.invocation(command, self.root / "repro", out), {
+            self.assertEqual(ran.describe_invocation(command, self.root / "repro", out), {
                 "argv": ["capture.py", "--example", "gemm", "--solver", "cache=replies.json", "build/dace/dace", "/elsewhere/notes.md"],
                 "cwd": "repro", "python": sys.executable, "PYTHONHASHSEED": "0", "out": "observed/gemm-open"})
 
     def test_outside_a_repository_nothing_is_attested_and_every_path_stays_as_given(self):
         elsewhere = self.root.parent / "plain"
         touch(elsewhere / "capture.py", "x = 1\n")
-        attested = attest_checkouts(elsewhere, elsewhere / "dace", self.pin, allow_untracked_under=elsewhere / "out").provenance
+        ran = attest_checkouts(elsewhere, elsewhere / "dace", self.pin, allow_untracked_under=elsewhere / "out")
+        attested = ran.provenance
         self.assertTrue(attested["harness"]["error"].startswith("fatal:"), attested)
         self.assertEqual(failures(attested, self.pin)[:1], ["harness checkout: " + attested["harness"]["error"]])
         self.assertEqual(attested["upstream"]["path"], str(elsewhere / "dace"))
+        self.assertEqual(ran.relative(elsewhere / "dace"), str(elsewhere / "dace"))
+        self.assertEqual(ran.describe_invocation([str(elsewhere / "capture.py")], elsewhere, elsewhere / "out"),
+                         {"argv": [str(elsewhere / "capture.py")], "cwd": str(elsewhere), "python": sys.executable,
+                          "PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"), "out": str(elsewhere / "out")})
 
     def test_failures_name_each_defect_once(self):
         self.assertEqual(failures({}, "0" * 40), ["harness checkout: not attested", "upstream checkout: not attested"])
@@ -164,6 +169,10 @@ class CheckoutPairTests(unittest.TestCase):
                          ["harness checkout: git is not on PATH", "upstream checkout: not attested"])
         self.assertEqual(failures({"upstream": {"clean": True, "commit": "abc", "matches_pin": False}}, "0" * 40),
                          ["harness checkout: not attested", "upstream checkout abc is not the pin " + "0" * 40])
+        # the lists decide, whatever the writer concluded
+        claimed_clean = {"commit": "abc", "clean": True, "modified_or_staged": [" M x"], "stray": ["y"]}
+        self.assertEqual(failures({"harness": claimed_clean}, "0" * 40),
+                         ["harness tree differs from abc:  M x; untracked y", "upstream checkout: not attested"])
 
 
 if __name__ == "__main__":

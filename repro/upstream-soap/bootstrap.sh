@@ -10,7 +10,8 @@ if ! conda env list | grep -q "^$name "; then
   conda env create -f "$here/environment.yml"
 fi
 
-# Git comes from the pinned environment, so a host without Git of its own can bootstrap too.
+# Git runs inside the pinned environment, which has it so that a host without Git of its own can
+# bootstrap too. Should the environment lack it, the host's Git is found on the path conda run keeps.
 git() { conda run -n "$name" --no-capture-output git "$@"; }
 
 # The pinned commit belongs to no release tag, so fetch it by its full SHA from the
