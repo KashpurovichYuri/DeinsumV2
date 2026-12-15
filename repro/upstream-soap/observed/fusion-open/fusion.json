@@ -1,0 +1,854 @@
+{
+  "example": "fusion",
+  "einsum": "ijk,k,j->i",
+  "requested_path": [
+    "ijk,k->ij",
+    "ij,j->i"
+  ],
+  "symbols": {
+    "S0": "i",
+    "S1": "j",
+    "S2": "k"
+  },
+  "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
+  "solver": "open",
+  "started": "2026-12-14T12:16:29+0300",
+  "stages": {
+    "input": {
+      "ok": true,
+      "attempts": [
+        {
+          "sample_extents": {
+            "i": 8,
+            "j": 8,
+            "k": 8
+          },
+          "contraction_list": [
+            "((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')",
+            "((0, 1), frozenset({'k', 'j'}), 'ijk,jk->i', ('i',), 'GEMM')"
+          ],
+          "contraction_types": [
+            "OUTER/EINSUM",
+            "GEMM"
+          ],
+          "path": [
+            "j,k->jk",
+            "ijk,jk->i"
+          ],
+          "opt_einsum_path": [
+            "(1, 2)",
+            "(0, 1)"
+          ],
+          "opt_einsum_summary": [
+            "  Complete contraction:  ijk,k,j->i",
+            "         Naive scaling:  3",
+            "     Optimized scaling:  3",
+            "      Naive FLOP count:  1.536e+3",
+            "  Optimized FLOP count:  1.088e+3",
+            "   Theoretical speedup:  1.412e+0",
+            "  Largest intermediate:  6.400e+1 elements",
+            "--------------------------------------------------------------------------------",
+            "scaling        BLAS                current                             remaining",
+            "--------------------------------------------------------------------------------",
+            "   2   OUTER/EINSUM                j,k->jk                             ijk,jk->i",
+            "   3           GEMM              jk,ijk->i                                  i->i"
+          ],
+          "matches_requested_path": false
+        },
+        {
+          "sample_extents": {
+            "i": 4,
+            "j": 4,
+            "k": 64
+          },
+          "contraction_list": [
+            "((0, 1), frozenset({'k'}), 'ijk,k->ij', ('j', 'ij'), 'GEMM')",
+            "((1, 0), frozenset({'j'}), 'ij,j->i', ('i',), 'GEMM')"
+          ],
+          "contraction_types": [
+            "GEMM",
+            "GEMM"
+          ],
+          "path": [
+            "ijk,k->ij",
+            "ij,j->i"
+          ],
+          "opt_einsum_path": [
+            "(0, 1)",
+            "(0, 1)"
+          ],
+          "opt_einsum_summary": [
+            "  Complete contraction:  ijk,k,j->i",
+            "         Naive scaling:  3",
+            "     Optimized scaling:  3",
+            "      Naive FLOP count:  3.072e+3",
+            "  Optimized FLOP count:  2.080e+3",
+            "   Theoretical speedup:  1.477e+0",
+            "  Largest intermediate:  1.600e+1 elements",
+            "--------------------------------------------------------------------------------",
+            "scaling        BLAS                current                             remaining",
+            "--------------------------------------------------------------------------------",
+            "   3           GEMM              k,ijk->ij                               j,ij->i",
+            "   2           GEMM                ij,j->i                                  i->i"
+          ],
+          "matches_requested_path": true
+        }
+      ],
+      "path": [
+        "ijk,k->ij",
+        "ij,j->i"
+      ],
+      "path_matches_requested": true,
+      "requested_path": [
+        "ijk,k->ij",
+        "ij,j->i"
+      ],
+      "states": [
+        "contraction_inp0_inp1",
+        "contraction_out0_inp2"
+      ]
+    },
+    "analysis": {
+      "ok": true,
+      "total_Q": "S0*S1*(S2 + 1)",
+      "graph_after_building": {
+        "nodes": [
+          {
+            "name": "out0_1",
+            "transient": true,
+            "statement": "contraction_inp0_inp1"
+          },
+          {
+            "name": "inp0_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "inp1_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "out0_0",
+            "transient": true,
+            "statement": null
+          },
+          {
+            "name": "out1_1",
+            "transient": false,
+            "statement": "contraction_out0_inp2"
+          },
+          {
+            "name": "inp2_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "out1_0",
+            "transient": false,
+            "statement": null
+          }
+        ],
+        "edges": [
+          {
+            "from": "out0_1",
+            "to": "out1_1",
+            "label": "[i,j] {(0, 0)}",
+            "base_access": "i*j",
+            "wcr": false
+          },
+          {
+            "from": "inp0_0",
+            "to": "out0_1",
+            "label": "[i,j,k] {(0, 0, 0)}",
+            "base_access": "i*j*k",
+            "wcr": false
+          },
+          {
+            "from": "inp1_0",
+            "to": "out0_1",
+            "label": "[k] {(0)}",
+            "base_access": "k",
+            "wcr": false
+          },
+          {
+            "from": "out0_0",
+            "to": "out0_1",
+            "label": "[i,j] {(0, 0)}*",
+            "base_access": "i*j",
+            "wcr": true
+          },
+          {
+            "from": "inp2_0",
+            "to": "out1_1",
+            "label": "[j] {(0)}",
+            "base_access": "j",
+            "wcr": false
+          },
+          {
+            "from": "out1_0",
+            "to": "out1_1",
+            "label": "[i] {(0)}*",
+            "base_access": "i",
+            "wcr": true
+          }
+        ]
+      },
+      "graph_after_comparison": {
+        "nodes": [
+          {
+            "name": "out0_1",
+            "transient": true,
+            "statement": "out0_1"
+          },
+          {
+            "name": "inp0_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "inp1_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "out0_0",
+            "transient": true,
+            "statement": null
+          },
+          {
+            "name": "out1_1",
+            "transient": false,
+            "statement": "out1_1"
+          },
+          {
+            "name": "inp2_0",
+            "transient": false,
+            "statement": null
+          },
+          {
+            "name": "out1_0",
+            "transient": false,
+            "statement": null
+          }
+        ],
+        "edges": [
+          {
+            "from": "out0_1",
+            "to": "out1_1",
+            "label": "[i,j] {(0, 0)}",
+            "base_access": "i*j",
+            "wcr": false
+          },
+          {
+            "from": "inp0_0",
+            "to": "out0_1",
+            "label": "[i,j,k] {(0, 0, 0)}",
+            "base_access": "i*j*k",
+            "wcr": false
+          },
+          {
+            "from": "inp1_0",
+            "to": "out0_1",
+            "label": "[k] {(0)}",
+            "base_access": "k",
+            "wcr": false
+          },
+          {
+            "from": "out0_0",
+            "to": "out0_1",
+            "label": "[i,j] {(0, 0)}*",
+            "base_access": "i*j",
+            "wcr": true
+          },
+          {
+            "from": "inp2_0",
+            "to": "out1_1",
+            "label": "[j] {(0)}",
+            "base_access": "j",
+            "wcr": false
+          },
+          {
+            "from": "out1_0",
+            "to": "out1_1",
+            "label": "[i] {(0)}*",
+            "base_access": "i",
+            "wcr": true
+          }
+        ]
+      },
+      "selected": [
+        {
+          "name": "out1_1",
+          "subgraph": [
+            "out1_1"
+          ],
+          "phis": {
+            "out0": {
+              "i*j": {
+                "ssa_dim": [],
+                "offsets": [
+                  [
+                    "0",
+                    "0"
+                  ]
+                ]
+              }
+            },
+            "inp2": {
+              "j": {
+                "ssa_dim": [],
+                "offsets": [
+                  [
+                    "0"
+                  ]
+                ]
+              }
+            },
+            "out1": {
+              "i": {
+                "ssa_dim": [
+                  "[j, j, 1]"
+                ],
+                "offsets": [
+                  [
+                    "0"
+                  ]
+                ]
+              }
+            }
+          },
+          "output_accesses": {
+            "out1": {
+              "baseAccess": "i",
+              "wcr": true,
+              "ssa_dim": [
+                "[j, j, 1]"
+              ]
+            }
+          },
+          "Q": "S0*S1",
+          "rhoOpts": "1",
+          "V": "S0*S1",
+          "variables": [],
+          "inner_tile": [],
+          "outer_tile": []
+        },
+        {
+          "name": "out0_1",
+          "subgraph": [
+            "out0_1"
+          ],
+          "phis": {
+            "inp0": {
+              "i*j*k": {
+                "ssa_dim": [],
+                "offsets": [
+                  [
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                ]
+              }
+            },
+            "inp1": {
+              "k": {
+                "ssa_dim": [],
+                "offsets": [
+                  [
+                    "0"
+                  ]
+                ]
+              }
+            },
+            "out0": {
+              "i*j": {
+                "ssa_dim": [
+                  "[k, k, 1]"
+                ],
+                "offsets": [
+                  [
+                    "0",
+                    "0"
+                  ]
+                ]
+              }
+            }
+          },
+          "output_accesses": {
+            "out0": {
+              "baseAccess": "i*j",
+              "wcr": true,
+              "ssa_dim": [
+                "[k, k, 1]"
+              ]
+            }
+          },
+          "Q": "S0*S1*S2",
+          "rhoOpts": "1",
+          "V": "S0*S1*S2",
+          "variables": [],
+          "inner_tile": [],
+          "outer_tile": []
+        }
+      ]
+    },
+    "decomposition": [
+      {
+        "group": "out1_1",
+        "params": [
+          [
+            "p",
+            1
+          ],
+          [
+            "Ss",
+            8
+          ],
+          [
+            "S0",
+            8
+          ],
+          [
+            "S1",
+            8
+          ],
+          [
+            "S2",
+            8
+          ],
+          [
+            "i",
+            8
+          ],
+          [
+            "j",
+            8
+          ],
+          [
+            "k",
+            8
+          ]
+        ],
+        "ok": true,
+        "skipped": "no tile: this group returned before reaching a solver"
+      },
+      {
+        "group": "out0_1",
+        "params": [
+          [
+            "p",
+            1
+          ],
+          [
+            "Ss",
+            8
+          ],
+          [
+            "S0",
+            8
+          ],
+          [
+            "S1",
+            8
+          ],
+          [
+            "S2",
+            8
+          ],
+          [
+            "i",
+            8
+          ],
+          [
+            "j",
+            8
+          ],
+          [
+            "k",
+            8
+          ]
+        ],
+        "ok": true,
+        "skipped": "no tile: this group returned before reaching a solver"
+      }
+    ]
+  },
+  "environment": {
+    "python": "3.10.22",
+    "host": "host01",
+    "system": "Linux-5.3.18-150300.59.106-default-x86_64-with-glibc2.31",
+    "numpy": "1.23.5",
+    "sympy": "1.9",
+    "networkx": "2.8.8",
+    "scipy": "1.15.2",
+    "opt_einsum": "3.4.0",
+    "dace": "0.14.1"
+  },
+  "soap_config": {
+    "soap.analysis.io_analysis": "True",
+    "soap.analysis.wd_analysis": "False",
+    "soap.analysis.all_injective": "True",
+    "soap.solver.only_db": "True",
+    "soap.solver.caching_solver_solutions": "True",
+    "soap.solver.db_path": "",
+    "soap.decomposition.chosen_par_setup": "0"
+  },
+  "dace_source": "/mnt/beegfs/home/kashpur/DeinsumV2/repro/upstream-soap/build/dace/dace",
+  "solves": [
+    {
+      "name": "contraction_inp0_inp1",
+      "subgraph": [],
+      "phis": {
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp1": {
+          "k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "out0": {
+          "i*j": {
+            "ssa_dim": [
+              "[k, k, 1]"
+            ],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out0": {
+          "baseAccess": "i*j",
+          "wcr": true,
+          "ssa_dim": [
+            "[k, k, 1]"
+          ]
+        }
+      },
+      "replies": [],
+      "Q": "S0*S1*S2",
+      "inner_tile": [],
+      "outer_tile": [],
+      "variables": [],
+      "phase": "build_statement_graph",
+      "exchanges": [],
+      "error": null,
+      "Dom_size": "i*j*k + i*j",
+      "H_size": "i*j*k",
+      "V": "S0*S1*S2",
+      "rhoOpts": "1",
+      "H_size_after_solve": "i*j*k",
+      "branch": "constant_intensity"
+    },
+    {
+      "name": "contraction_out0_inp2",
+      "subgraph": [],
+      "phis": {
+        "out0": {
+          "i*j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp2": {
+          "j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i": {
+            "ssa_dim": [
+              "[j, j, 1]"
+            ],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]"
+          ]
+        }
+      },
+      "replies": [],
+      "Q": "S0*S1",
+      "inner_tile": [],
+      "outer_tile": [],
+      "variables": [],
+      "phase": "build_statement_graph",
+      "exchanges": [],
+      "error": null,
+      "Dom_size": "i*j + i + j",
+      "H_size": "i*j",
+      "V": "S0*S1",
+      "rhoOpts": "1",
+      "H_size_after_solve": "i*j",
+      "branch": "constant_intensity"
+    },
+    {
+      "name": "out1_1",
+      "subgraph": [
+        "out1_1"
+      ],
+      "phis": {
+        "out0": {
+          "i*j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp2": {
+          "j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i": {
+            "ssa_dim": [
+              "[j, j, 1]"
+            ],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]"
+          ]
+        }
+      },
+      "replies": [],
+      "Dom_size": "i*j + i + j",
+      "H_size": "i*j",
+      "V": "S0*S1",
+      "rhoOpts": "1",
+      "Q": "S0*S1",
+      "inner_tile": [],
+      "outer_tile": [],
+      "variables": [],
+      "phase": "compare_statement_groups",
+      "exchanges": [],
+      "error": null,
+      "H_size_after_solve": "i*j",
+      "branch": "constant_intensity"
+    },
+    {
+      "name": "out1_1;out0_1",
+      "subgraph": [
+        "out0_1",
+        "out1_1"
+      ],
+      "phis": {
+        "out0": {
+          "i*j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp2": {
+          "j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i": {
+            "ssa_dim": [
+              "[j, j, 1]"
+            ],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp1": {
+          "k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]"
+          ]
+        },
+        "out0": {
+          "baseAccess": "i*j",
+          "wcr": true,
+          "ssa_dim": [
+            "[k, k, 1]"
+          ]
+        }
+      },
+      "replies": [],
+      "Dom_size": "i*j*k",
+      "H_size": "i*j*k",
+      "V": "S0*S1*S2",
+      "rhoOpts": "1",
+      "Q": "S0*S1*S2",
+      "inner_tile": [],
+      "outer_tile": [],
+      "variables": [],
+      "phase": "compare_statement_groups",
+      "exchanges": [],
+      "error": null,
+      "H_size_after_solve": "i*j*k",
+      "branch": "constant_intensity"
+    },
+    {
+      "name": "out0_1",
+      "subgraph": [
+        "out0_1"
+      ],
+      "phis": {
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp1": {
+          "k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0"
+              ]
+            ]
+          }
+        },
+        "out0": {
+          "i*j": {
+            "ssa_dim": [
+              "[k, k, 1]"
+            ],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out0": {
+          "baseAccess": "i*j",
+          "wcr": true,
+          "ssa_dim": [
+            "[k, k, 1]"
+          ]
+        }
+      },
+      "replies": [],
+      "Dom_size": "i*j*k + i*j",
+      "H_size": "i*j*k",
+      "V": "S0*S1*S2",
+      "rhoOpts": "1",
+      "Q": "S0*S1*S2",
+      "inner_tile": [],
+      "outer_tile": [],
+      "variables": [],
+      "phase": "compare_statement_groups",
+      "exchanges": [],
+      "error": null,
+      "H_size_after_solve": "i*j*k",
+      "branch": "constant_intensity"
+    }
+  ],
+  "solver_log": [],
+  "finished": "2026-12-14T12:16:31+0300",
+  "ok": true
+}

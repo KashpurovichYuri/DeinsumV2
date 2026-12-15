@@ -11,7 +11,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-12T13:17:27+0300",
+  "started": "2026-12-14T12:17:11+0300",
   "stages": {
     "input": {
       "ok": true,
@@ -299,13 +299,13 @@
     ]
   },
   "environment": {
-    "python": "3.10.20",
-    "host": "Kashpur",
-    "system": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.10.22",
+    "host": "host01",
+    "system": "Linux-5.3.18-150300.59.106-default-x86_64-with-glibc2.31",
     "numpy": "1.23.5",
     "sympy": "1.9",
     "networkx": "2.8.8",
-    "scipy": "1.15.3",
+    "scipy": "1.15.2",
     "opt_einsum": "3.4.0",
     "dace": "0.14.1"
   },
@@ -318,7 +318,7 @@
     "soap.solver.db_path": "",
     "soap.decomposition.chosen_par_setup": "0"
   },
-  "dace_source": "/tmp/opencode/deinsum-preflight.L6sH7kS0/dace-7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace",
+  "dace_source": "/mnt/beegfs/home/kashpur/DeinsumV2/repro/upstream-soap/build/dace/dace",
   "solves": [
     {
       "name": "contraction_inp0_inp1",
@@ -575,6 +575,6 @@
       "response": "{\"variables\": [\"i\", \"j\", \"k\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/2)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"sqrt(S)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"sqrt(3)*sqrt(S)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
     }
   ],
-  "finished": "2026-12-12T13:17:29+0300",
+  "finished": "2026-12-14T12:17:14+0300",
   "ok": true
 }

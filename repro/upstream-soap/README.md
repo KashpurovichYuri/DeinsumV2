@@ -110,7 +110,7 @@ upstream overwrites it on the solver path.
 - An open-solver response is a labelled reference. Spec 06 counts only upstream's own solver as an
   observation of that step.
 - The integer local domain is the work assigned to one process. In the
-  [local GEMM capture](observed/local-gemm-open/summary.md), with one process and eight fast
+  [GEMM capture](observed/gemm-open/summary.md), with one process and eight fast
   words, it spans the entire `8 × 8 × 8` domain. The reported inner tile is
   `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own

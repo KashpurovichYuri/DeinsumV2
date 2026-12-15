@@ -1,4 +1,4 @@
-/tmp/opencode/deinsum-preflight.L6sH7kS0/harness/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+/mnt/beegfs/home/kashpur/DeinsumV2/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
   warn('SDG could not be drawn. Please install the pydot module')
 ((1, 0), frozenset({'k'}), 'kj,ik->ij', ('ij',), 'GEMM')
 ((0, 1), frozenset({'k'}), 'ik,kj->ij', ('ij',), 'GEMM')

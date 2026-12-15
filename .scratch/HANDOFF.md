@@ -8,33 +8,41 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 [GLOSSARY.md](../GLOSSARY.md), and what milestone 06 established in
 [its findings](specs/06-upstream-soap.md#findings-and-what-we-reuse).
 
-- `main` holds specs 06–08, their tickets and this note. The commits after
-  `f0e645c` are not pushed; push them before starting on the server.
+- `main` holds specs 06–08, their tickets, this note and the
+  [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
+  with its [review draft](plans/deinsum-review-2026-12-15.md). The commits after
+  `9c63457` are not pushed; push them before pulling anywhere else.
 - Implementation runs on the server, in the clone that has `build/` and the
-  `deinsum-upstream-soap` environment. The package's tests run there with
-  `PYTHONPATH=src python -m unittest discover -s tests`. Whether the server
-  has a TeX installation for note 4 is unchecked.
+  `deinsum-upstream-soap` environment. That clone is on the shared home: its
+  records name `/mnt/beegfs/home/kashpur/DeinsumV2`, which `head-newest` sees
+  too. Capture runs on `host01` through Slurm (`srun -p RocmDesmos -w host01`),
+  as [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md) requires.
+  The package's tests run there with `PYTHONPATH=src python -m unittest discover
+  -s tests`. `head-newest` has no TeX; note 4 is written in source only for now.
 - Package, `src/deinsum/`: 79 tests pass with
   `python -m unittest discover -s tests`, after `python -m pip install -e .`
   or with `PYTHONPATH=src`.
 - Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
   25 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
   from that directory. They need SymPy and SciPy.
-- Milestone 06: all three `host01` runs returned with the open solver. Their
-  records are on the development machine under `repro/upstream-soap/observed/`
-  and are not committed. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md),
-  done on the server, replaces them with verified captures and commits those.
-  Until then the links in spec 06 and in tickets 06/01 to 06/03 resolve only
-  on the development machine; remove its untracked copies before pulling the
-  verified ones, or the pull stops on files of the same names.
+- Milestone 06: all three `host01` runs returned with the open solver and are
+  committed under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`.
+  They are preliminary: they precede the recorder's `variables` fix and attest
+  no checkout. The development-machine preflight record
+  `observed/local-gemm-open/` is retired. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md),
+  done on `host01`, replaces them with verified captures from the fixed harness.
+  The development machine still holds untracked copies of the same names
+  (`observed/{gemm,fusion,mttkrp}-open/`, `observed/summary.md`); remove them
+  before pulling, or the pull stops on files of the same names.
 - Upstream's own MATLAB reply was never observed. An open-solver reply is a
   labelled reference.
 
 ## Queue
 
-1. Push, then [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md) on
-   the server: fix the recorder, record provenance, test, commit, capture,
-   verify, commit the records, push.
+1. Push the preliminary records, then [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md)
+   on `host01`: fix the recorder, record provenance, test, commit, capture into
+   the same three directories, verify with a repeatable check, commit the
+   records, close the tickets, push.
 2. [07/01](tickets/07-recomputation/01-replay-value-versions.md),
    [07/02](tickets/07-recomputation/02-hand-schedules.md),
    [07/03](tickets/07-recomputation/03-phase-proofs.md), on the server; then
@@ -56,9 +64,11 @@ same evaluation. Two questions stay open for the review of 07:
 - Whether every number the report shows is one claim structure with scope,
   value, explanation and certificate.
 
-The agreed plan with its decision table is outside the repository, at
-`/home/kashpur/.opencode/plan/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md`
-on the development machine.
+The agreed plan with its decision table is in the repository,
+[`.scratch/plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md`](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md),
+with the [review draft of 2026-12-15](plans/deinsum-review-2026-12-15.md) beside
+it. Its ticket table is implemented by the specs and tickets, which win where
+they differ.
 
 ## Appendix: source material for research note 4 (ticket 07/03)
 
@@ -157,7 +167,8 @@ fusion and MTTKRP, before the general `analyze_io` of
   from that directory. They need SymPy and SciPy.
 - [Ticket 06/01](tickets/06-upstream-soap/01-gemm.md): the real pinned DaCe
   ran for **GEMM only, on the development machine**, with the open solver. The
-  record is under `repro/upstream-soap/observed/local-gemm-open/`.
+  record was under `repro/upstream-soap/observed/local-gemm-open/` until it was
+  retired on 2026-12-15; the committed `observed/gemm-open/` supersedes it.
 - Outstanding: the run from a clean clone on the remote server, for all three
   examples. The user starts it there and passes `observed/` back.
 - Fusion and MTTKRP have never been run against the real upstream source.
