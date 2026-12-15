@@ -16,7 +16,7 @@ import capture
 
 HERE = Path(__file__).resolve().parent
 PIN = (HERE / "PIN").read_text().strip()
-HARNESS_COMMIT = "a88525bc8f164f48089378f89e874a3f39bbd0a9"  # the harness the records attest; restate it when recapturing
+HARNESS_COMMIT = "14c75892e6b35dcab0996c3ecb59f957cd7e571a"  # the harness the records attest; restate it when recapturing
 NO_TILE = "no tile: this group returned before reaching a solver"
 SOLVE_KEYS = ("phase", "name", "Dom_size", "H_size", "V", "branch", "rhoOpts", "Q")
 
@@ -99,7 +99,7 @@ class RecordTests(unittest.TestCase):
             with self.subTest(example=name):
                 self.assertEqual(record["invocation"], {
                     "argv": ["repro/upstream-soap/capture.py", "--example", name, "--solver", "open", "--out", f"observed/{name}-open"],
-                    "cwd": "repro/upstream-soap", "python": record["invocation"]["python"],
+                    "cwd": "repro/upstream-soap", "python": record["invocation"]["python"], "PYTHONHASHSEED": "0",
                     "out": f"repro/upstream-soap/observed/{name}-open"})
                 self.assertTrue(record["invocation"]["python"].endswith("/envs/deinsum-upstream-soap/bin/python"))
                 found = record["environment"]

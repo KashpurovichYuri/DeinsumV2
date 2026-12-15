@@ -61,7 +61,7 @@ the exit status is non-zero; a record from a tree that is not clean is not evide
 examples separately into tracked directories therefore settles each capture's records before the
 next, by committing them or setting them aside with `git stash`: the next capture would otherwise
 see them as modifications. Captured that way, the three records below all attest harness commit
-`a88525b`.
+`14c7589`.
 
 ## The solver is a seam
 
@@ -148,12 +148,13 @@ return has no reply, no variables and empty tile fields.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
 - The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01` on
-  2026-12-15, each by `./run.sh --example NAME --solver open --out observed/NAME-open`.
+  2026-12-16, each by `./run.sh --example NAME --solver open --out observed/NAME-open`.
   [`test_records.py`](test_records.py) holds them to the observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
   keeps, and fails when a record attests nothing or disagrees; recapturing restates the harness
   commit there. Upstream iterates sets, and Python's per-process hash seed decides their order,
-  so `run.sh` fixes that seed: two captures of one commit then agree byte for byte, timestamps
-  aside. A capture started without `run.sh` names the seed it ran under, which may be none.
+  so `run.sh` fixes that seed: two captures of one commit then agree byte for byte but for
+  timestamps, the output directory and the name of the capture's own staging directory. A capture
+  started without `run.sh` names the seed it ran under, which may be none.
 - [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same
   protocol, inside a throwaway Git repository so the attestation is exercised too, including the
   records a modified file or a wrong pin keeps incomplete. The stand-in is not upstream; the

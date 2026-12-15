@@ -13,7 +13,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-15T19:06:01+0300",
+  "started": "2026-12-16T02:11:23+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -26,15 +26,16 @@
     ],
     "cwd": "repro/upstream-soap",
     "python": "/home/kashpur/miniconda3/envs/deinsum-upstream-soap/bin/python",
+    "PYTHONHASHSEED": "0",
     "out": "repro/upstream-soap/observed/mttkrp-open"
   },
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "a88525bc8f164f48089378f89e874a3f39bbd0a9",
+      "commit": "14c75892e6b35dcab0996c3ecb59f957cd7e571a",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/mttkrp-open/.capture-p7g_egyj/mttkrp.log"
+        "repro/upstream-soap/observed/mttkrp-open/.capture-bwgonct5/mttkrp.log"
       ],
       "stray": [],
       "clean": true,
@@ -64,7 +65,7 @@
           },
           "contraction_list": [
             "((2, 1), frozenset(), 'kl,jl->klj', ('ijk', 'klj'), False)",
-            "((0, 1), frozenset({'k', 'j'}), 'ijk,klj->il', ('il',), 'TDOT')"
+            "((0, 1), frozenset({'j', 'k'}), 'ijk,klj->il', ('il',), 'TDOT')"
           ],
           "contraction_types": [
             "False",
@@ -277,8 +278,8 @@
             "out1": {
               "i*l": {
                 "ssa_dim": [
-                  "[k, k, 1]",
-                  "[j, j, 1]"
+                  "[j, j, 1]",
+                  "[k, k, 1]"
                 ],
                 "offsets": [
                   [
@@ -316,8 +317,8 @@
               "baseAccess": "i*l",
               "wcr": true,
               "ssa_dim": [
-                "[k, k, 1]",
-                "[j, j, 1]"
+                "[j, j, 1]",
+                "[k, k, 1]"
               ]
             },
             "out0": {
@@ -567,8 +568,8 @@
         "out1": {
           "i*l": {
             "ssa_dim": [
-              "[k, k, 1]",
-              "[j, j, 1]"
+              "[j, j, 1]",
+              "[k, k, 1]"
             ],
             "offsets": [
               [
@@ -584,8 +585,8 @@
           "baseAccess": "i*l",
           "wcr": true,
           "ssa_dim": [
-            "[k, k, 1]",
-            "[j, j, 1]"
+            "[j, j, 1]",
+            "[k, k, 1]"
           ]
         }
       },
@@ -670,8 +671,8 @@
         "out1": {
           "i*l": {
             "ssa_dim": [
-              "[k, k, 1]",
-              "[j, j, 1]"
+              "[j, j, 1]",
+              "[k, k, 1]"
             ],
             "offsets": [
               [
@@ -687,8 +688,8 @@
           "baseAccess": "i*l",
           "wcr": true,
           "ssa_dim": [
-            "[k, k, 1]",
-            "[j, j, 1]"
+            "[j, j, 1]",
+            "[k, k, 1]"
           ]
         }
       },
@@ -762,8 +763,8 @@
         "out1": {
           "i*l": {
             "ssa_dim": [
-              "[k, k, 1]",
-              "[j, j, 1]"
+              "[j, j, 1]",
+              "[k, k, 1]"
             ],
             "offsets": [
               [
@@ -801,8 +802,8 @@
           "baseAccess": "i*l",
           "wcr": true,
           "ssa_dim": [
-            "[k, k, 1]",
-            "[j, j, 1]"
+            "[j, j, 1]",
+            "[k, k, 1]"
           ]
         },
         "out0": {
@@ -1002,6 +1003,6 @@
       "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
     }
   ],
-  "finished": "2026-12-15T19:06:07+0300",
+  "finished": "2026-12-16T02:11:28+0300",
   "ok": true
 }

@@ -12,7 +12,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-15T19:05:49+0300",
+  "started": "2026-12-16T02:11:14+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -25,15 +25,16 @@
     ],
     "cwd": "repro/upstream-soap",
     "python": "/home/kashpur/miniconda3/envs/deinsum-upstream-soap/bin/python",
+    "PYTHONHASHSEED": "0",
     "out": "repro/upstream-soap/observed/fusion-open"
   },
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "a88525bc8f164f48089378f89e874a3f39bbd0a9",
+      "commit": "14c75892e6b35dcab0996c3ecb59f957cd7e571a",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/fusion-open/.capture-lbvrf1c2/fusion.log"
+        "repro/upstream-soap/observed/fusion-open/.capture-i0qm7u1v/fusion.log"
       ],
       "stray": [],
       "clean": true,
@@ -892,6 +893,6 @@
     }
   ],
   "solver_log": [],
-  "finished": "2026-12-15T19:05:51+0300",
+  "finished": "2026-12-16T02:11:16+0300",
   "ok": true
 }
