@@ -12,7 +12,44 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-14T12:16:29+0300",
+  "started": "2026-12-15T19:05:49+0300",
+  "invocation": {
+    "argv": [
+      "repro/upstream-soap/capture.py",
+      "--example",
+      "fusion",
+      "--solver",
+      "open",
+      "--out",
+      "observed/fusion-open"
+    ],
+    "cwd": "repro/upstream-soap",
+    "python": "/home/kashpur/miniconda3/envs/deinsum-upstream-soap/bin/python",
+    "out": "repro/upstream-soap/observed/fusion-open"
+  },
+  "provenance": {
+    "git": "git version 2.56.1",
+    "harness": {
+      "commit": "a88525bc8f164f48089378f89e874a3f39bbd0a9",
+      "modified_or_staged": [],
+      "untracked": [
+        "repro/upstream-soap/observed/fusion-open/.capture-lbvrf1c2/fusion.log"
+      ],
+      "stray": [],
+      "clean": true,
+      "error": null
+    },
+    "upstream": {
+      "path": "repro/upstream-soap/build/dace",
+      "matches_pin": true,
+      "commit": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
+      "modified_or_staged": [],
+      "untracked": [],
+      "stray": [],
+      "clean": true,
+      "error": null
+    }
+  },
   "stages": {
     "input": {
       "ok": true,
@@ -25,7 +62,7 @@
           },
           "contraction_list": [
             "((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')",
-            "((0, 1), frozenset({'k', 'j'}), 'ijk,jk->i', ('i',), 'GEMM')"
+            "((0, 1), frozenset({'j', 'k'}), 'ijk,jk->i', ('i',), 'GEMM')"
           ],
           "contraction_types": [
             "OUTER/EINSUM",
@@ -484,6 +521,12 @@
     "networkx": "2.8.8",
     "scipy": "1.15.2",
     "opt_einsum": "3.4.0",
+    "dill": "0.4.1",
+    "astunparse": "1.6.3",
+    "ply": "3.11",
+    "aenum": "3.1.18",
+    "six": "1.17.0",
+    "yaml": "6.0.3",
     "dace": "0.14.1"
   },
   "soap_config": {
@@ -495,7 +538,7 @@
     "soap.solver.db_path": "",
     "soap.decomposition.chosen_par_setup": "0"
   },
-  "dace_source": "/mnt/beegfs/home/kashpur/DeinsumV2/repro/upstream-soap/build/dace/dace",
+  "dace_source": "repro/upstream-soap/build/dace/dace",
   "solves": [
     {
       "name": "contraction_inp0_inp1",
@@ -849,6 +892,6 @@
     }
   ],
   "solver_log": [],
-  "finished": "2026-12-14T12:16:31+0300",
+  "finished": "2026-12-15T19:05:51+0300",
   "ok": true
 }

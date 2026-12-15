@@ -6,6 +6,11 @@
 - path upstream chose: `ik,kj->ij`; matches ours: True
 - total Q with this solver: `2*S0*S1*S2/sqrt(Ss)`
 
+- harness commit `a88525bc8f164f48089378f89e874a3f39bbd0a9`, tree clean: True
+- upstream `repro/upstream-soap/build/dace` at `7688e07e522aaeeae91d216bd856d3fcfa2b9a97`, which is the pin: True, tree clean: True
+- invoked as `repro/upstream-soap/capture.py --example gemm --solver open --out observed/gemm-open` from `repro/upstream-soap`
+- host `host01`, Python 3.10.22, SymPy 1.9, opt_einsum 3.4.0, git version 2.56.1
+
 | phase | group | `Dom_size` | `H_size` | `V` | branch | `rhoOpts` | `Q` |
 |---|---|---|---|---|---|---|---|
 | build_statement_graph | `contraction_inp0_inp1` | `i*j + i*k + j*k` | `i*j*k` | `S0*S1*S2` | solver | `sqrt(Ss)/2` | `2*S0*S1*S2/sqrt(Ss)` |

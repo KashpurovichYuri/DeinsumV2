@@ -51,7 +51,10 @@ A record is `complete` only if the analysis finished **and** what it ran from is
 commit of this repository, with no modified or staged file and no untracked file outside the
 output directory, and `build/dace` at the commit in `PIN`, likewise unmodified. Commit the harness
 before capturing. Any difference is listed in the record and the summary, and the exit status is
-non-zero; a record from a tree that is not clean is not evidence.
+non-zero; a record from a tree that is not clean is not evidence. Capturing the examples separately
+into tracked directories therefore settles each capture's records before the next, by committing
+them or setting them aside with `git stash`: the next capture would otherwise see them as
+modifications. Captured that way, the three records below all attest harness commit `a88525b`.
 
 ## The solver is a seam
 
@@ -136,6 +139,12 @@ return has no reply, no variables and empty tile fields.
   `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
+- The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01` on
+  2026-12-15, each by `./run.sh --example NAME --solver open --out observed/NAME-open`.
+  [`test_records.py`](test_records.py) holds them to the observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
+  keeps, and fails when a record attests nothing or disagrees; recapturing restates the harness
+  commit there. Upstream prints some sets in hash order, which differs from process to process:
+  compare such entries as sets, as that test does, never as text.
 - [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same
   protocol, inside a throwaway Git repository so the attestation is exercised too. The stand-in is
   not upstream; the pinned run is the evidence.

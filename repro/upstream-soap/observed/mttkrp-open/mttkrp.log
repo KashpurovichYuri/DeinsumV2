@@ -2,8 +2,8 @@
   warn('SDG could not be drawn. Please install the pydot module')
 ((2, 1), frozenset(), 'kl,jl->klj', ('ijk', 'klj'), False)
 ((2, 1), frozenset(), 'kl,jl->klj', ('ijk', 'klj'), False)
-((1, 0), frozenset({'j', 'k'}), 'klj,ijk->il', ('il',), 'TDOT')
-((0, 1), frozenset({'j', 'k'}), 'ijk,klj->il', ('il',), 'TDOT')
+((1, 0), frozenset({'k', 'j'}), 'klj,ijk->il', ('il',), 'TDOT')
+((0, 1), frozenset({'k', 'j'}), 'ijk,klj->il', ('il',), 'TDOT')
 [2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]
 S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25
 [2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 8]
