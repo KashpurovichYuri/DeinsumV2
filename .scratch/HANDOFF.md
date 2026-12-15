@@ -11,11 +11,11 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 - `main` holds specs 06–08, their tickets, this note and the
   [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
   with its [review draft](plans/deinsum-review-2026-12-15.md). Milestone 06 is
-  closed and reviewed: harness commit `14c7589` produced the three verified
-  `host01` records, committed in `deba231` together with `test_records.py`,
-  which holds them to the spec's observations. The nine commits after
-  `9c63457` are not pushed: an agent's process has no SSH agent, so the user
-  pushes them before pulling anywhere else.
+  closed and reviewed twice: harness commit `8dd6913` produced the three
+  verified `host01` records, committed in `1b592be` together with
+  `test_records.py`, which holds them to the spec's observations. The commits
+  after `9c63457` are not pushed: an agent's process has no SSH agent, so the
+  user pushes them before pulling anywhere else.
 - Implementation runs on the server, in the clone that has `build/` and the
   `deinsum-upstream-soap` environment. That clone is on the shared home: its
   records name `/mnt/beegfs/home/kashpur/DeinsumV2`, which `head-newest` sees
@@ -31,20 +31,29 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
   `PYTHONPATH=src conda run -n deinsum-upstream-soap python -m unittest discover -s tests`,
   or with any Python 3.10 or later after `python -m pip install -e .`.
 - Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
-  58 tests pass with `conda run -n deinsum-upstream-soap python -m unittest
-  discover -s . -t . -p 'test_*.py'` from that directory, on `head-newest` and
-  on `host01`. They need SymPy, SciPy and Git, all in the pinned environment.
-  `environment.yml` builds that environment from nothing: a throwaway build on
-  2026-12-16 reproduced the live one exactly, three Git dependency libraries
-  included whose channel `conda list` leaves empty.
+  64 tests pass with `conda run -n deinsum-upstream-soap python -m unittest
+  discover -s . -t . -p 'test_*.py'` from that directory, in about half a
+  minute, on `head-newest` and on `host01`. They need SymPy, SciPy and Git,
+  all in the pinned environment; one of them captures the pinned upstream
+  twice and is skipped without `build/dace`. `environment.yml` builds that
+  environment from nothing: on this server, on 2026-12-16, a throwaway build
+  reproduced the live one package for package, the same 66 at the same builds,
+  and passed the tests. Three of them (`libcurl`, `libkrb5`, `libnghttp2`)
+  come from `pkgs/main`, which this server's `~/.condarc` lists beside
+  conda-forge under `channel_priority: flexible` although `environment.yml`
+  names conda-forge alone, so `conda list` prints them without a channel;
+  another server may solve them elsewhere. The pip entries other than
+  `astunparse` are unpinned; every record names their versions, which
+  `test_records.py` checks.
 - Milestone 06: the records under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`
-  are verified captures from `14c7589`, each attesting a clean harness tree and
+  are verified captures from `8dd6913`, each attesting a clean harness tree and
   `build/dace` at the pin, naming the open solver as the responder of every
   exchange, the variables each reply assigned and hash seed 0, which `run.sh`
-  fixes so that two captures of one commit agree byte for byte but for
-  timestamps, the output directory and the staging directory's name. A capture
-  is complete only from a clean tree, so capturing the examples separately
-  settles each capture's records (`git stash`, then commit) before the next.
+  fixes so that two captures of one commit differ only in `started`,
+  `finished`, the output directory and, inside the repository, the staging
+  directory's name. A capture is complete only from a clean tree, so capturing
+  the examples separately settles each capture's records (`git stash`, then
+  commit) before the next.
   The development machine still holds untracked copies of the same names
   (`observed/{gemm,fusion,mttkrp}-open/`, `observed/summary.md`); remove them
   before pulling, or the pull stops on files of the same names.
@@ -58,13 +67,16 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 2. [07/01](tickets/07-recomputation/01-replay-value-versions.md),
    [07/02](tickets/07-recomputation/02-hand-schedules.md),
    [07/03](tickets/07-recomputation/03-phase-proofs.md), on the server; then
-   review the 07 commit range with `code-review`, from the commit that closes 06.
+   review the 07 commit range with `code-review`, from the last commit before
+   the first 07 commit.
 3. At that review, re-check the tickets of
    [08](specs/08-analyze-io.md), then implement 08/01 to 08/04.
 
 ## Decisions taken on 2026-12-15 for 06/04 and 07
 
-Agreed in conversation and applied in closing 06; the tickets themselves were unchanged.
+Agreed in conversation and applied in closing 06 on 2026-12-15, when the
+tickets were closed as written. The two reviews of 2026-12-16 then corrected
+tickets 01 to 04 against the records.
 
 - **Where to capture.** `host01`, through `srun -p RocmDesmos -w host01`; the
   pinned environment runs there with the versions the host01 records name.
@@ -72,18 +84,21 @@ Agreed in conversation and applied in closing 06; the tickets themselves were un
   Default: add conda-forge `git` to the pinned environment and to
   `environment.yml`, so the capture can attest both checkouts. Install it with
   `--freeze-installed` so the pinned versions stay. Done: Git 2.56.1, nothing
-  pinned changed; `bootstrap.sh` takes Git from the environment as well. To
-  take it out again, `conda remove -n deinsum-upstream-soap git` removes only
-  the twenty packages it brought, as a dry run shows, and its line leaves
-  `environment.yml`; a capture then needs a Git on the host.
+  pinned changed; `bootstrap.sh` runs Git inside the environment as well, and
+  finds the host's when the environment has none. To take it out again,
+  `conda remove -n deinsum-upstream-soap git` removes the twenty packages it
+  brought, Git and the nineteen only it needed, as a dry run shows, and
+  nothing that stays depends on them; then delete its line from
+  `environment.yml`. Both scripts then need a Git on the host.
 - **Which directories.** The three `observed/NAME-open` directories already hold
   the preliminary host01 records, committed in `e6d27a9`. Recapture into the
   same directories; the diff against that commit is the recorder fix and the
-  provenance, nothing else. Done: compared key by key. The first recapture
-  still differed in the order upstream prints sets, which follows Python's
-  hash seed; `run.sh` now fixes the seed, and the second recapture differs from
-  the first only by the harness commit, the seed, timestamps and the staging
-  directory's name.
+  provenance, nothing else. Done: compared key by key. The second recapture,
+  from `14c7589`, differed from the first in the harness commit, the seed, the
+  timestamps, the staging directory's name and the order upstream prints sets,
+  which followed Python's hash seed in the first; `run.sh` now fixes the seed.
+  The third, from `8dd6913`, differs from the second only in the harness
+  commit, the timestamps and the staging directory's name.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
   a reader can judge. A record that fails this is incomplete and exits
@@ -98,13 +113,19 @@ Agreed in conversation and applied in closing 06; the tickets themselves were un
   README are addressed in `14c7589`, its spec findings in the ticket set; one
   suggestion was declined, a stand-in shared between the doctest and the tests,
   because a doctest shows its own and the subprocess runner cannot import one.
+  A second `code-review` on `188d594..f13bf37` found no hard violation, seven
+  judgement calls on the harness and three sentences in this note and the
+  tickets that were wrong or too strong. `8dd6913`, `1b592be` and the tickets
+  address them; the second review accepted the reason for declining the
+  stand-in.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
   value that replay, the bound and the move generator all consult;
   `best_feasible_candidate_by_replay` under the rule; one exact phase evaluation
   (cover, charges, rule → bound) that 08/02 feeds derived covers.
 - **Context.** Each 07 ticket gets a fresh session with only its ticket, the
-  spec and this note; review the 07 commit range from the 06 closure commit.
+  spec and this note; review the 07 commit range from the last commit before
+  the first 07 commit.
 
 ## Design notes carried into 08
 
