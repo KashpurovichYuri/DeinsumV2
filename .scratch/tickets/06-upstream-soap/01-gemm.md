@@ -6,7 +6,7 @@
 
 **Blocked by:** None.
 
-**Status:** local pinned DaCe capture passed with the open solver; the clean-clone remote run and a genuine upstream solver reply remain outstanding.
+**Status:** local and remote open-solver analyses returned. [Remote summary](../../../repro/upstream-soap/observed/gemm-open/summary.md); final checkout provenance and refreshed artifacts are tracked in [06/04](04-close-remote-evidence.md).
 
 **Local evidence:** [record](../../../repro/upstream-soap/observed/local-gemm-open/gemm.json) · [summary](../../../repro/upstream-soap/observed/local-gemm-open/summary.md) · [log](../../../repro/upstream-soap/observed/local-gemm-open/gemm.log). This preflight used Python 3.10 and the [source archive at the pin](https://codeload.github.com/spcl/dace/tar.gz/7688e07e522aaeeae91d216bd856d3fcfa2b9a97) with `python capture.py --example gemm --solver open --out <output-directory>`. The [remote instructions](../../../repro/upstream-soap/README.md#run-it-on-a-remote-server) fetch the same revision with Git.
 

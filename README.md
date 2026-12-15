@@ -66,20 +66,22 @@ program = Program(
 )
 
 capacity = 5
-report = analyze_io(program, capacity=capacity)
+rule = {"h": True}  # only this intermediate may be recomputed
+report = analyze_io(program, capacity=capacity, recomputation=rule)
 for group in report.groups:
     print(group.statements, group.projections, group.explanation, group.tile)
 
 data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}
-run = replay(program, data, capacity=capacity, trace=report.candidate_trace())
+run = replay(program, data, capacity=capacity, trace=report.candidate_trace(), recomputation=rule)
 assert run.outputs == {"score": 15}
 assert run.peak <= capacity
 assert 12 <= report.lower_bound <= run.traffic  # 11 input reads and one final store are compulsory
 ```
 
-The caller supplies neither a proof nor a tiler. The report explains its bound for every order; its candidate is generated on request and measured by replay. When only compulsory traffic is justified or only a spill schedule is available, the report says so.
+The caller supplies neither a proof nor a tiler. The planned report binds a recomputation rule as well as a capacity: the default permits intermediate recomputation, `False` protects all tensors, and a mapping permits only explicitly enabled intermediates. Replay uses that same rule. The current installed package still uses compute-once execution. A continuous SOAP reference, a finite lower bound for every legal order, and the best replayed candidate in a finite family answer different questions.
 
 | Milestone | Work in order |
 |---|---|
-| [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Start with [GEMM](.scratch/tickets/06-upstream-soap/01-gemm.md) using the [reproduction directory](repro/upstream-soap/README.md); use its pinned environment to compare groups for [fusion](.scratch/tickets/06-upstream-soap/02-fusion.md) and [MTTKRP](.scratch/tickets/06-upstream-soap/03-mttkrp.md). |
-| [07 — Implement `analyze_io`](.scratch/specs/07-analyze-io.md) | After those reproductions: [report and fallback](.scratch/tickets/07-analyze-io/01-report-and-fallback.md) → [derive a bound and tile](.scratch/tickets/07-analyze-io/02-projections-and-tile.md) → [statement groups](.scratch/tickets/07-analyze-io/03-statement-groups.md) → [shared products](.scratch/tickets/07-analyze-io/04-shared-products.md). |
+| [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Remote open-solver runs returned for [GEMM](.scratch/tickets/06-upstream-soap/01-gemm.md), [fusion](.scratch/tickets/06-upstream-soap/02-fusion.md) and [MTTKRP](.scratch/tickets/06-upstream-soap/03-mttkrp.md). Next: [verify the recorder and close the remote evidence](.scratch/tickets/06-upstream-soap/04-close-remote-evidence.md). |
+| [07 — Selective recomputation](.scratch/specs/07-recomputation.md) | [Replay saved or recomputed values](.scratch/tickets/07-recomputation/01-replay-value-versions.md), then [compare hand schedules](.scratch/tickets/07-recomputation/02-hand-schedules.md) and [prove which schedules each bound covers](.scratch/tickets/07-recomputation/03-phase-proofs.md). |
+| [08 — Implement `analyze_io`](.scratch/specs/08-analyze-io.md) | After 07 review: [report and fallback](.scratch/tickets/08-analyze-io/01-report-and-fallback.md) → [single-statement proof and tile](.scratch/tickets/08-analyze-io/02-projections-and-tile.md) → [statement groups](.scratch/tickets/08-analyze-io/03-statement-groups.md) → [shared products](.scratch/tickets/08-analyze-io/04-shared-products.md). |

@@ -1,11 +1,126 @@
 # Handoff
 
+## State of 2026-12-15: implementation starts here
+
+The plans are [07 — recomputation](specs/07-recomputation.md) and
+[08 — automatic analysis](specs/08-analyze-io.md), each with its tickets.
+The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
+[GLOSSARY.md](../GLOSSARY.md), and what milestone 06 established in
+[its findings](specs/06-upstream-soap.md#findings-and-what-we-reuse).
+
+- `main` holds specs 06–08, their tickets and this note. Nothing after
+  `f0e645c` is pushed.
+- Package, `src/deinsum/`: 79 tests pass with
+  `python -m unittest discover -s tests`, after `python -m pip install -e .`
+  or with `PYTHONPATH=src`.
+- Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
+  25 tests pass with `python -m unittest discover -s . -t . -p 'test_*.py'`
+  from that directory. They need SymPy and SciPy.
+- Milestone 06: all three `host01` runs returned with the open solver. Their
+  records are in the working tree under `repro/upstream-soap/observed/` and
+  are not committed. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md)
+  replaces them with verified captures and commits those; until then the
+  links in spec 06 and in tickets 06/01 to 06/03 resolve only in a tree that
+  has them.
+- Upstream's own MATLAB reply was never observed. An open-solver reply is a
+  labelled reference.
+
+## Queue
+
+1. [06/04](tickets/06-upstream-soap/04-close-remote-evidence.md): fix the
+   recorder, record provenance, push, re-capture on the server, commit.
+2. [07/01](tickets/07-recomputation/01-replay-value-versions.md),
+   [07/02](tickets/07-recomputation/02-hand-schedules.md),
+   [07/03](tickets/07-recomputation/03-phase-proofs.md); then review the 07
+   commit range with `code-review`.
+3. At that review, re-check the tickets of
+   [08](specs/08-analyze-io.md), then implement 08/01 to 08/04.
+
+## Design notes carried into 08
+
+Settled in the specs: the rule is normalized once; legality and counting have
+one implementation inside `replay`; order selection is separate from move
+emission; the hand proofs of 07/03 are written so that derived covers feed the
+same evaluation. Two questions stay open for the review of 07:
+
+- Whether `Program` keeps only the declaration and addressing, with boxes,
+  projections and groups derived in the modules that use them.
+- Whether every number the report shows is one claim structure with scope,
+  value, explanation and certificate.
+
+The agreed plan with its decision table is outside the repository, at
+`/home/kashpur/.opencode/plan/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md`
+on the development machine.
+
+## Appendix: source material for research note 4 (ticket 07/03)
+
+Written 2026-12-14 and checked against the server records. Publish it as part
+of note 4, then delete this appendix.
+
+### A. The cover problem is SOAP's solver problem
+
+**Problem posed** (upstream's request `"<Dom>;<H>"`). Maximize the work
+$H(v)=\prod_a v_a^{h_a}$ over tile lengths $v_a\ge 1$ subject to the required
+data $\sum_m y_m \le X$, where $y_m=c_m\prod_a v_a^{E_{ma}}$ is the size of
+the projection of the tile on its $m$-th access and $E_{ma}=1$ when that
+access depends on axis $a$. For dense contractions $h_a=1$ and $c_m=1$.
+
+**Cover.** A cover is a vector $w\ge 0$ with $\sum_m w_m E_{ma}\ge h_a$ for
+every axis. Its weight is $\alpha=\sum_m w_m$. The cover problem minimizes
+$\alpha$. It is a linear program with a 0/1 matrix and an integer right-hand
+side, so its optima are small rationals.
+
+1. *Every cover bounds every tile.*
+   $\prod_m y_m^{w_m}=\prod_m c_m^{w_m}\prod_a v_a^{\sum_m w_mE_{ma}}
+   \ge\prod_m c_m^{w_m}H(v)$, so $H(v)\le\prod_m(y_m/c_m)^{w_m}$. Weighted
+   AM–GM on the $y_m$ with weights $w_m/\alpha$ gives
+   $\prod_m y_m^{w_m}\le\prod_m(w_mX/\alpha)^{w_m}$ because $\sum_m y_m\le X$.
+   Hence $H(v)\le\chi_w(X)=\prod_m\bigl(w_mX/(\alpha c_m)\bigr)^{w_m}$.
+2. *The cover's own tile attains it.* If lengths $v_a\ge1$ solve
+   $y_m=w_mX/\alpha$ and every axis with $v_a>1$ is covered exactly, the tile
+   is feasible and both inequalities are equalities. So the maximum work is
+   $\chi_w(X)=CX^{\alpha}$ with $C=\prod_m\bigl(w_m/(\alpha c_m)\bigr)^{w_m}$.
+   When several covers have the least weight, any of them whose equations
+   have such a solution gives the exact maximum.
+3. *KKT is the cover.* At a maximizer with the budget tight and $v_a>1$,
+   stationarity gives $h_a=\lambda\sum_m y_mE_{ma}$. So $w_m:=\lambda y_m$ is
+   a tight cover, $\lambda=\alpha/X$ and $y_m=w_mX/\alpha$. The multipliers
+   that MATLAB's `MaxRho.m` solves for are the cover weights scaled by
+   $\alpha/X$.
+
+**Budget.** With $H^*(X)=CX^{\alpha}$, the intensity $H^*(X)/(X-S)$ is least
+at $X=\alpha S/(\alpha-1)$ for $\alpha>1$. For $\alpha=1$ it decreases to $C$
+as $X\to\infty$: upstream's `constant_intensity` direct return.
+
+**Exact floors.** With rational $\alpha$ the floor of $CX^{\alpha}$ is found
+by integer arithmetic. For MTTKRP $f(X)^3=4X^5/3125$ and $g(X)^2=X^3/27$. In
+floating point $\lfloor f(20)\rfloor$ comes out as 15; the exact value is 16.
+
+**Every upstream answer follows by hand.**
+
+| Request | Cover | $\alpha$ | Maximum work | Budget | Intensity |
+|---|---|---|---|---|---|
+| `i*j + i*k + j*k; i*j*k` (GEMM) | (1/2, 1/2, 1/2) | 3/2 | $(X/3)^{3/2}$ | $3S$ | $\sqrt{S}/2$ |
+| `i*j*k + i*j; i*j*k` (fusion, `h`) | (1, 0) | 1 | $X$ | none | 1 |
+| `i*j + i + j; i*j` (fusion, `y`) | (1, 0, 0) | 1 | $X$ | none | 1 |
+| `j*l + k*l; j*k*l` (MTTKRP, `x`) | (1, 1) | 2 | $(X/2)^2$ | $2S$ | $S$ |
+| `i*j*k + j*k*l + i*l; i*j*k*l` (MTTKRP, `u`) | (1/2, 1/2, 1/2) | 3/2 | $(X/3)^{3/2}$ | $3S$ | $\sqrt{S}/2$ |
+| `i*j*k + i*l + j*l + k*l; i*j*k*l` (fused) | (2/3, 1/3, 1/3, 1/3) | 5/3 | $(2X/5)^{2/3}(X/5)$ | $5S/2$ | $S^{2/3}/3$ |
+
+Replayable with `repro/upstream-soap/open_solver.py`, whose exact cover is
+compared there with a numerical solve of the same problem.
+
+## Historical handoff — 2026-12-13
+
+Kept for the record and superseded for planning: the server runs it predicts
+have been made, and its "07" is today's milestone 08.
+
 State of 2026-12-13, written before a context compaction. Read this, then run
 `git status` and `git log --oneline -8`. It is a working note. The rules are in
 [AGENTS.md](../AGENTS.md), the vocabulary in [GLOSSARY.md](../GLOSSARY.md), and
 the plans in the [specs](specs/) and [tickets](tickets/).
 
-## Objective
+### Objective
 
 Deinsum's method with a fresh API: an automatic, checkable I/O analysis for
 tensor contractions, where every claim comes as a lower bound, an executable
@@ -19,9 +134,9 @@ path with opt_einsum, may be added as an option.
 
 **Current milestone: 06**, reproduce the pinned upstream SOAP analysis on GEMM,
 fusion and MTTKRP, before the general `analyze_io` of
-[spec 07](specs/07-analyze-io.md).
+[analysis spec (now 08)](specs/08-analyze-io.md).
 
-## State
+### State
 
 - `main` is two commits ahead of `origin/main`. `d3e30c0` and `6ea5e70` are
   **not pushed**. The remote server clones from GitHub, so push before the run
@@ -39,7 +154,7 @@ fusion and MTTKRP, before the general `analyze_io` of
   examples. The user starts it there and passes `observed/` back.
 - Fusion and MTTKRP have never been run against the real upstream source.
 
-## Decisions taken
+### Decisions taken
 
 | Decision | Reason |
 |---|---|
@@ -51,7 +166,7 @@ fusion and MTTKRP, before the general `analyze_io` of
 | The reproduction does not run in the development environment | The user wants it on a remote server. Another agent made a local preflight anyway, in a temporary harness under `/tmp/opencode`. |
 | Third-party PDFs stay out of the repository | `papers/gpt/` and `papers/z-ai/` are ignored by git. |
 
-## Architecture direction for milestone 07
+### Architecture direction for milestone 07
 
 Agreed with the user, presented only. None of it is implemented.
 
@@ -68,7 +183,7 @@ Agreed with the user, presented only. None of it is implemented.
    projection size per access for a box. Direction: keep such derived facts on
    `Program`.
 
-## Facts established in conversation and not written elsewhere
+### Facts established in conversation and not written elsewhere
 
 1. **A generic tile already works.** Clipped boxes of the free axes, with the
    reduction axis streamed outermost and fed through the existing emitter,
@@ -92,7 +207,7 @@ Agreed with the user, presented only. None of it is implemented.
    the solver. No evidence is lost, because each reply names the variables.
    Fix: add `variables` to `RESULT` in `recorder.py`.
 
-## Predictions for the remote run
+### Predictions for the remote run
 
 These come from reading the pinned source. The run decides. Where the record
 disagrees, the record is right and this section should be replaced.
@@ -132,7 +247,7 @@ is below `k`:
 - The output projection `i*l` is expected in the fused group's `Dom_size`.
 - Expected selection: the fused group.
 
-## Next steps
+### Next steps
 
 1. Push, if `main` is still ahead of `origin/main`.
 2. On the remote server, from a clean clone:
@@ -146,7 +261,7 @@ is below `k`:
    clean-clone run exists.
 5. Milestone 07 in ticket order: 07/01, 07/02, 07/03, 07/04.
 
-## Questions waiting for the user
+### Questions waiting for the user
 
 - Does the local preflight count for the two ticked boxes of ticket 06/01, or
   only the remote run?
@@ -154,7 +269,7 @@ is below `k`:
 - After 07, the next milestone is expected to be dense RI-TJ, but no spec
   exists. The user wants to discuss the fundamentals first.
 
-## Working notes
+### Working notes
 
 - Pushing from an agent's process needs the user's SSH agent. Without it Git
   answers `Permission denied (publickey)`.
