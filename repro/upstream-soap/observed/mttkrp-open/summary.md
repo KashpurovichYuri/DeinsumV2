@@ -6,7 +6,7 @@
 - path upstream chose: `kl,jl->klj -> ijk,klj->il`; matches ours: True
 - total Q with this solver: `3*S0*S1*S2*S3/Ss**(2/3)`
 
-- harness commit `14c75892e6b35dcab0996c3ecb59f957cd7e571a`, tree clean: True
+- harness commit `8dd6913d05debabef1650b2fd3f1deb432ccd59d`, tree clean: True
 - upstream `repro/upstream-soap/build/dace` at `7688e07e522aaeeae91d216bd856d3fcfa2b9a97`, which is the pin: True, tree clean: True
 - invoked as `repro/upstream-soap/capture.py --example mttkrp --solver open --out observed/mttkrp-open` from `repro/upstream-soap`, hash seed `0`
 - host `host01`, Python 3.10.22, SymPy 1.9, opt_einsum 3.4.0, git version 2.56.1

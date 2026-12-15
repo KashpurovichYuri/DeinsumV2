@@ -17,7 +17,7 @@ import capture
 
 HERE = Path(__file__).resolve().parent
 PIN = (HERE / "PIN").read_text().strip()
-HARNESS_COMMIT = "14c75892e6b35dcab0996c3ecb59f957cd7e571a"  # the harness the records attest; restate it when recapturing
+HARNESS_COMMIT = "8dd6913d05debabef1650b2fd3f1deb432ccd59d"  # the harness the records attest; restate it when recapturing
 NO_TILE = "no tile: this group returned before reaching a solver"
 SOLVE_KEYS = ("phase", "name", "Dom_size", "H_size", "V", "branch", "rhoOpts", "Q")
 

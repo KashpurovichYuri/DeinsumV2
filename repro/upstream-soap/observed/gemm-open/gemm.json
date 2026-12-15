@@ -11,7 +11,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-16T02:11:05+0300",
+  "started": "2026-12-16T02:42:00+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -30,10 +30,10 @@
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "14c75892e6b35dcab0996c3ecb59f957cd7e571a",
+      "commit": "8dd6913d05debabef1650b2fd3f1deb432ccd59d",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/gemm-open/.capture-dahbmeez/gemm.log"
+        "repro/upstream-soap/observed/gemm-open/.capture-luvjdszr/gemm.log"
       ],
       "stray": [],
       "clean": true,
@@ -625,6 +625,6 @@
       "response": "{\"variables\": [\"i\", \"j\", \"k\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/2)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"sqrt(S)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"sqrt(3)*sqrt(S)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
     }
   ],
-  "finished": "2026-12-16T02:11:08+0300",
+  "finished": "2026-12-16T02:42:03+0300",
   "ok": true
 }
