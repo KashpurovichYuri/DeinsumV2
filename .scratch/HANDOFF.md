@@ -52,6 +52,33 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 Pull on the development machine after each push.
 
+## Decisions taken on 2026-12-15 for 06/04 and 07
+
+Agreed in conversation; the tickets themselves are unchanged.
+
+- **Where to capture.** `host01`, through `srun -p RocmDesmos -w host01`; the
+  pinned environment runs there with the versions the host01 records name.
+  `host01` has no `git`, and `head-newest` has it only at `/usr/bin/git`.
+  Default: add conda-forge `git` to the pinned environment and to
+  `environment.yml`, so the capture can attest both checkouts. Install it with
+  `--freeze-installed` so the pinned versions stay.
+- **Which directories.** The three `observed/NAME-open` directories already hold
+  the preliminary host01 records, committed in `e6d27a9`. Recapture into the
+  same directories; the diff against that commit is the recorder fix and the
+  provenance, nothing else.
+- **Clean tree.** No modified or staged tracked file, and no untracked file
+  outside the capture's own output directory. Record both lists either way, so
+  a reader can judge.
+- **Verification.** A repeatable check among the reproduction's tests compares
+  the committed records with the observed controls of spec 06.
+- **Note 4.** Written in source only; no PDF and no TeX installation now.
+- **Seams to test in 07.** `replay` under the rule; one normalized permission
+  value that replay, the bound and the move generator all consult;
+  `best_feasible_candidate_by_replay` under the rule; one exact phase evaluation
+  (cover, charges, rule → bound) that 08/02 feeds derived covers.
+- **Context.** Each 07 ticket gets a fresh session with only its ticket, the
+  spec and this note; review the 07 commit range from the 06 closure commit.
+
 ## Design notes carried into 08
 
 Settled in the specs: the rule is normalized once; legality and counting have
