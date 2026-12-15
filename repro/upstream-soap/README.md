@@ -17,6 +17,7 @@ needs a 2022 DaCe, which does not import on current Python.
 | SymPy | 1.9; the pinned code imports `sympy.core.compatibility`, removed later |
 | NetworkX, NumPy | 2.8 and 1.23 |
 | opt_einsum | `>=3.3.0`, the minimum upstream declares; its version is in every record |
+| Git | 2.56 from conda-forge, so a capture can attest both checkouts on a host without Git of its own |
 
 The commit is read from [`PIN`](PIN) and fetched by full SHA from `https://github.com/spcl/dace.git`.
 The submodules are not fetched: they are not needed to import DaCe or to analyze SDFGs.
@@ -45,6 +46,12 @@ three in one invocation. Keep the JSON, logs and summary under `observed/` and c
 checked. `build/` holds the fetched source; each worker gets a private temporary directory for
 upstream's scratch files. A retry replaces only the requested records and summarizes only that
 invocation, including timeouts.
+
+A record is `complete` only if the analysis finished **and** what it ran from is attested: the
+commit of this repository, with no modified or staged file and no untracked file outside the
+output directory, and `build/dace` at the commit in `PIN`, likewise unmodified. Commit the harness
+before capturing. Any difference is listed in the record and the summary, and the exit status is
+non-zero; a record from a tree that is not clean is not evidence.
 
 ## The solver is a seam
 
@@ -94,16 +101,30 @@ contractions.
 
 ## What is recorded
 
-For each example, `observed/<example>.json` holds the environment, the path attempts, upstream's
-statement graph before and after it compares groups, and one entry per `SoapStatement.solve` call in
-call order: the group, its accesses, `Dom_size`, `H_size`, `V`, the branch taken, the solver exchange,
-`rhoOpts`, `Q` and the tiles. Then come the integer local domain and process grid upstream derives at
-eight words, and the open solver's numerical checks. The summary in the chosen output directory
-covers the requested examples only.
+For each example, `observed/<example>.json` holds what the capture ran from, then the environment,
+the path attempts, upstream's statement graph before and after it compares groups, and one entry
+per `SoapStatement.solve` call in call order: the group, its accesses, `Dom_size`, `H_size`, `V`,
+the branch taken, the solver exchange, `rhoOpts`, `Q`, the variables received and the tiles. Then
+come the integer local domain and process grid upstream derives at eight words, and the open
+solver's numerical checks. The summary in the chosen output directory covers the requested
+examples only.
+
+What it ran from is asked of Git at capture time, since neither `PIN` nor the import path says
+what `build/dace` holds ([`provenance.py`](provenance.py)):
+
+- `provenance.harness`: the commit of this repository, the tracked files that differ from it and
+  the files Git does not track there, with paths relative to the repository root;
+- `provenance.upstream`: the same for `build/dace`, which is a checkout of its own, plus whether
+  its commit is the pin;
+- `invocation`: the command line, the working directory and the interpreter, paths relative to
+  the repository where they lie inside it;
+- `environment`: the versions of Python and of every package the environment file names.
 
 Branches are named as upstream's `solve` names them by its code: `no_free_symbols`,
 `constant_intensity`, `free_parameter`, or `solver`. `H_size` is kept as computed before the call:
-upstream overwrites it on the solver path.
+upstream overwrites it on the solver path. Each exchange names its `responder`, as the table above
+labels the solvers, and `variables` lists what the reply assigned, in the reply's order; a direct
+return has no reply, no variables and empty tile fields.
 
 ## Read the records with care
 
@@ -116,4 +137,5 @@ upstream overwrites it on the solver path.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
 - [`test_capture.py`](test_capture.py) checks this plumbing against a stand-in that speaks the same
-  protocol. The stand-in is not upstream; the pinned run is the evidence.
+  protocol, inside a throwaway Git repository so the attestation is exercised too. The stand-in is
+  not upstream; the pinned run is the evidence.

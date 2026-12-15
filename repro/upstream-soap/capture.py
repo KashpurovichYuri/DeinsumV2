@@ -6,6 +6,12 @@ our three programs, compares statement groups, and asks a solver for each
 group's intensity and tile. Every fact it computes along the way is written to
 ``observed/<example>.json``; a failure records its stage and traceback.
 
+Each record also attests what it ran from: the commit of this repository and of
+the DaCe checkout under ``build/``, with every file that differs from them, the
+environment's versions and the invocation, paths relative to the repository. A
+record whose harness tree is not clean, or whose DaCe is not the pin, is not
+complete, whatever the analysis found.
+
 From this directory, on the machine that runs it::
 
     ./bootstrap.sh     once: create the environment and fetch the pinned DaCe source
@@ -21,6 +27,7 @@ import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -36,11 +43,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import open_solver  # noqa: E402
+from provenance import attest, git_version, repository_root  # noqa: E402
 from recorder import Recorder, describe  # noqa: E402
 
 PIN = (HERE / "PIN").read_text().strip()
 DACE = HERE / "build" / "dace"
 TIME_LIMIT = 1800  # seconds per example; upstream's own solver can wait forever for a MATLAB server
+MODULES = ("numpy", "sympy", "networkx", "scipy", "opt_einsum", "dill", "astunparse", "ply", "aenum", "six", "yaml", "dace")
+DISTRIBUTIONS = {"yaml": "pyyaml"}  # modules whose distribution is spelled differently from the import
 
 
 @dataclass(frozen=True)
@@ -122,12 +132,70 @@ def stage(function, *args):
 def environment():
     """Collect the versions that make a record reproducible."""
     found = {"python": platform.python_version(), "host": platform.node(), "system": platform.platform()}
-    for module in ("numpy", "sympy", "networkx", "scipy", "opt_einsum", "dace"):
+    for module in MODULES:
         try:
-            found[module] = __import__(module).__version__
+            found[module] = version(module)
         except Exception as error:  # noqa: BLE001 - any import failure is part of the record
             found[module] = f"unavailable ({type(error).__name__}: {error})"
     return found
+
+
+def version(module):
+    """Read a module's version from the module, or from its installed distribution when it has none."""
+    imported = __import__(module)
+    try:
+        return imported.__version__ or importlib.metadata.version(DISTRIBUTIONS.get(module, module))
+    except AttributeError:
+        return importlib.metadata.version(DISTRIBUTIONS.get(module, module))
+
+
+def provenance(root, out_dir):
+    """Attest the harness checkout and the pinned upstream checkout, with paths relative to the repository.
+
+    Untracked files under ``out_dir`` are the capture's own records in the making and leave
+    the harness tree clean; any other difference does not. ``root`` is the repository's root
+    as Git names it, or None when this is not a checkout.
+    """
+    harness = attest(HERE, allow_untracked_under=out_dir)
+    upstream = attest(DACE)
+    upstream_root = upstream.pop("root")
+    harness.pop("root")
+    return {"git": git_version(), "harness": harness,
+            "upstream": {"path": relative(upstream_root, root) if upstream_root else str(DACE),
+                         "matches_pin": upstream["commit"] == PIN if upstream["commit"] else None, **upstream}}
+
+
+def describe_invocation(argv, cwd, out_dir, root):
+    """Describe how the capture was invoked, with paths relative to the repository root."""
+    return {"argv": [relative_argument(argument, root) for argument in map(str, argv)],
+            "cwd": relative(cwd, root), "python": sys.executable, "out": relative(out_dir, root)}
+
+
+def relative(path, root):
+    """Spell an absolute path relative to the repository root when it lies inside it, as given otherwise."""
+    if root is None or not Path(path).is_absolute():
+        return str(path)
+    try:
+        return str(Path(path).resolve().relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+def relative_argument(argument, root):
+    """Spell a command-line argument's path relative to the repository root when it lies inside it."""
+    name, separator, value = argument.partition("=")
+    path = value if separator else argument
+    if not Path(path).is_absolute():
+        return argument
+    spelled = relative(path, root)
+    return f"{name}{separator}{spelled}" if separator else spelled
+
+
+def responder(spec):
+    """Name, as the README's table does, the solver that answers a ``--solver`` choice."""
+    if spec == "open":
+        return "open-solver"
+    return "upstream-solver-cache" if spec.startswith("cache=") else "upstream-solver"
 
 
 def soap_config():
@@ -284,24 +352,31 @@ def decomposition(statement, letters):
     return result
 
 
-def capture(name, spec, out_dir):
-    """Analyze one example in the worker's scratch directory and write its record."""
+def capture(name, spec, out_dir, invocation=None):
+    """Analyze one example in the worker's scratch directory and write its record.
+
+    ``invocation`` describes the command that led here; a worker receives its parent's,
+    since its own only names the staging directory.
+    """
     example = EXAMPLES[name]
     if not (DACE / "dace" / "__init__.py").exists():
         raise SystemExit(f"the pinned DaCe source is not under {DACE}; run bootstrap.sh first")
     sys.path.insert(0, str(DACE))
+    root = repository_root(HERE)
     record = {"example": name, "einsum": example.einsum, "requested_path": list(example.requested_path),
               "symbols": symbol_map(example.einsum), "pin": PIN, "solver": spec,
-              "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "stages": {}}
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+              "invocation": invocation if invocation is not None else describe_invocation(sys.argv, Path.cwd(), out_dir, root),
+              "provenance": provenance(root, out_dir), "stages": {}}
     recorder = Recorder()
     try:
-        solver = recorder.watch(make_solver(spec))
+        solver = recorder.watch(make_solver(spec), responder(spec))
     except BaseException as error:  # noqa: BLE001
         record["stages"]["solver"] = {"ok": False, "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc()}
         solver = None
     record["environment"] = environment()
     record["soap_config"] = soap_config()
-    record["dace_source"] = str(Path(__import__("dace").__file__).resolve().parent)
+    record["dace_source"] = relative(Path(__import__("dace").__file__).resolve().parent, root)
     built = stage(build_input, example)
     if built["ok"] and not built["path_matches_requested"]:
         built.update(ok=False, error="upstream chose a different contraction path on every attempt")
@@ -337,6 +412,7 @@ def write_summary(out_dir, names=EXAMPLES):
                   f"- path upstream chose: `{' -> '.join(built.get('path', []))}`; "
                   f"matches ours: {built.get('path_matches_requested')}",
                   f"- total Q with this solver: `{record['stages'].get('analysis', {}).get('total_Q')}`", ""]
+        lines += _provenance_lines(record) + [""]
         lines += ["| phase | group | `Dom_size` | `H_size` | `V` | branch | `rhoOpts` | `Q` |",
                   "|---|---|---|---|---|---|---|---|"]
         for entry in record.get("solves", []):
@@ -362,8 +438,21 @@ def _groups(analysis):
     return [group for group in analysis.get("selected", []) if group.get("inner_tile")]
 
 
+def _provenance_lines(record):
+    """State what a record ran from: both checkouts, the command and the host."""
+    provenance = record.get("provenance", {})
+    harness, upstream = provenance.get("harness", {}), provenance.get("upstream", {})
+    invoked, environment = record.get("invocation", {}), record.get("environment", {})
+    return [f"- harness commit `{harness.get('commit')}`, tree clean: {harness.get('clean')}",
+            f"- upstream `{upstream.get('path')}` at `{upstream.get('commit')}`, which is the pin: "
+            f"{upstream.get('matches_pin')}, tree clean: {upstream.get('clean')}",
+            f"- invoked as `{' '.join(invoked.get('argv', []))}` from `{invoked.get('cwd')}`",
+            f"- host `{environment.get('host')}`, Python {environment.get('python')}, SymPy {environment.get('sympy')}, "
+            f"opt_einsum {environment.get('opt_einsum')}, {provenance.get('git')}"]
+
+
 def _failures(record):
-    """List every recorded stage error once."""
+    """List every recorded stage error and every defect in what the record attests, once."""
     found = []
     for label, value in record["stages"].items():
         for step in value if isinstance(value, list) else [value]:
@@ -372,15 +461,33 @@ def _failures(record):
     for entry in record.get("solves", []):
         if entry.get("error"):
             found.append(f"solve of {entry['name']}: {entry['error']}")
+    provenance = record.get("provenance", {})
+    for tree in ("harness", "upstream"):
+        found += _tree_failures(tree, provenance.get(tree))
+    upstream = provenance.get("upstream") or {}
+    if upstream.get("matches_pin") is False:
+        found.append(f"upstream checkout {upstream['commit']} is not the pin {record['pin']}")
     return found
 
 
-def run_worker(name, solver, staging):
+def _tree_failures(tree, attested):
+    """Say what keeps one checkout from being a clean attestation, if anything."""
+    if attested is None:
+        return [f"{tree} checkout: not attested"]
+    if attested.get("error"):
+        return [f"{tree} checkout: {attested['error']}"]
+    if not attested.get("clean"):
+        differences = attested.get("modified_or_staged", []) + [f"untracked {path}" for path in attested.get("stray", [])]
+        return [f"{tree} tree differs from {attested.get('commit')}: " + "; ".join(differences)]
+    return []
+
+
+def run_worker(name, solver, staging, invocation):
     """Run one bounded child and retain a current failure record even if it writes no JSON."""
     work = staging / name
     work.mkdir()
     command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", solver,
-               "--example", name, "--out", str(staging)]
+               "--example", name, "--out", str(staging), "--invocation", json.dumps(invocation)]
     path = staging / f"{name}.json"
     with (staging / f"{name}.log").open("w") as log:
         try:
@@ -427,17 +534,19 @@ def main(argv=None):
     parser.add_argument("--example", choices=[*EXAMPLES, "all"], default="all")
     parser.add_argument("--out", default="observed", help="directory for the records, relative to this file")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--invocation", default=None, help=argparse.SUPPRESS)  # the parent's description of itself, as JSON
     args = parser.parse_args(argv)
     out_dir = (HERE / args.out).resolve()
     if args.worker:
-        record = capture(args.example, args.solver, out_dir)
+        record = capture(args.example, args.solver, out_dir, json.loads(args.invocation) if args.invocation else None)
         return 0 if record["ok"] else 1
     solver = args.solver
     if solver.startswith("cache="):
         solver = "cache=" + str(Path(solver.removeprefix("cache=")).resolve())
     names = list(EXAMPLES) if args.example == "all" else [args.example]
+    invoked = describe_invocation(sys.argv if argv is None else [sys.argv[0], *argv], Path.cwd(), out_dir, repository_root(HERE))
     with capture_directory(out_dir) as staging:
-        outcomes = [run_worker(name, solver, staging) for name in names]
+        outcomes = [run_worker(name, solver, staging, invoked) for name in names]
         write_summary(staging, names)
         for name, ok in zip(names, outcomes):
             for suffix in ("json", "log"):

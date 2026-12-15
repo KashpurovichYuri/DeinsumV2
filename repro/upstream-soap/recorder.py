@@ -6,9 +6,11 @@ produce the facts worth recording and files each fact under the ``solve`` call
 in progress, in call order. It imports nothing from DaCe: ``capture.py`` passes
 the class in, and the tests use a stand-in with the same methods.
 
+>>> import json
 >>> class Statement:
 ...     def __init__(self, name, dom="i*j + i*k + j*k"):
-...         self.name, self.subgraph, self.dom = name, {name}, dom
+...         self.name, self.subgraph, self.dom, self.variables = name, {name}, dom, []
+...         self.inner_tile, self.outer_tile = [], []  # upstream's dataclass fields, empty until a reply
 ...     def calculate_dominator_size(self):
 ...         self.Dom_size = self.dom
 ...     def calculate_H_size(self):
@@ -17,25 +19,37 @@ the class in, and the tests use a stand-in with the same methods.
 ...         self.V = "i*j*k"
 ...     def solve(self, solver):
 ...         self.calculate_dominator_size(); self.calculate_H_size(); self.count_V()
+...         if self.dom == "i*j*k + i*j":  # upstream returns at constant intensity before its solver
+...             self.rhoOpts, self.Q = "1", "i*j*k"
+...             return
 ...         if solver is not None:
 ...             self.parse_solution(solver.send_command(f"{self.Dom_size};{self.H_size}"))
 ...             self.H_size = "i*j*k"  # upstream overwrites it on the solver path
 ...         self.Q = "i*j*k/2"
 ...     def parse_solution(self, reply):
-...         self.rhoOpts = reply
+...         self.variables = json.loads(reply)["variables"]  # upstream: sp.symbols(...), in the reply's order
+...         self.rhoOpts = "sqrt(S)/2"
 >>> class Solver:
 ...     def send_command(self, request):
-...         return '{"rhoOpts": ["sqrt(S)/2"]}'
+...         return '{"variables": ["k", "i", "j"], "rhoOpts": ["sqrt(S)/2"]}'
 >>> recorder = Recorder()
 >>> recorder.attach(Statement)
->>> Statement("c_1").solve(recorder.watch(Solver()))
->>> Statement("h_1", "i*j*k + i*j").solve(None)
+>>> solver = recorder.watch(Solver(), "open-solver")
+>>> Statement("c_1").solve(solver)
+>>> Statement("h_1", "i*j*k + i*j").solve(solver)
 >>> [(record["name"], record["branch"]) for record in recorder.solves]
 [('c_1', 'solver'), ('h_1', 'constant_intensity')]
->>> recorder.solves[0]["exchanges"], recorder.solves[0]["replies"]
-([{'request': 'i*j + i*k + j*k;i*j*k', 'response': '{"rhoOpts": ["sqrt(S)/2"]}'}], ['{"rhoOpts": ["sqrt(S)/2"]}'])
+>>> recorder.solves[0]["variables"]
+['k', 'i', 'j']
+>>> recorder.solves[0]["exchanges"]
+[{'request': 'i*j + i*k + j*k;i*j*k', 'responder': 'open-solver', 'response': '{"variables": ["k", "i", "j"], "rhoOpts": ["sqrt(S)/2"]}'}]
 >>> recorder.solves[0]["Dom_size"], recorder.solves[0]["Q"]
 ('i*j + i*k + j*k', 'i*j*k/2')
+>>> direct = recorder.solves[1]
+>>> direct["variables"], direct["exchanges"], direct["replies"], direct["rhoOpts"]
+([], [], [], '1')
+>>> direct["inner_tile"], direct["outer_tile"], [key for key in ("Xopts", "stream_dim") if key in direct]
+([], [], [])
 >>> later = Recorder()
 >>> later.attach(Statement)
 >>> Statement("k_1").solve(None)
@@ -48,7 +62,8 @@ import traceback
 
 WRAPPED = ("solve", "calculate_dominator_size", "calculate_H_size", "count_V", "parse_solution")
 STATIC = ("Dom_size", "H_size", "V")
-RESULT = ("H_size", "rhoOpts", "Q", "V", "stream_dim", "Xopts", "inner_tile", "outer_tile", "xpart_dims")
+RESULT = ("H_size", "variables", "rhoOpts", "Q", "V", "stream_dim", "Xopts", "inner_tile", "outer_tile", "xpart_dims")
+LISTS = ("variables", "Xopts", "inner_tile", "outer_tile", "xpart_dims")
 
 
 class Recorder:
@@ -68,12 +83,12 @@ class Recorder:
                 setattr(statement_class, f"_unrecorded_{name}", original)
             setattr(statement_class, name, self._wrap(original, name))
 
-    def watch(self, solver):
-        """File each solver exchange under the ``solve`` call that made it."""
+    def watch(self, solver, responder=None):
+        """File each solver exchange under the ``solve`` call that made it, naming ``responder``."""
         send = solver.send_command
 
         def send_command(command):
-            exchange = {"request": command}
+            exchange = {"request": command, "responder": responder}
             if self._stack:
                 self._stack[-1]["exchanges"].append(exchange)
             try:
@@ -128,10 +143,12 @@ def describe(statement):
         record["output_accesses"][str(array)] = {"baseAccess": str(params.baseAccess), "wcr": bool(params.wcr),
                                                  "ssa_dim": [_spell(dim) for dim in params.ssa_dim]}
     for key in STATIC + RESULT:
-        if hasattr(statement, key):
+        if key != "variables" and hasattr(statement, key):
             value = getattr(statement, key)
-            record[key] = [str(item) for item in value] if key in ("Xopts", "inner_tile", "outer_tile", "xpart_dims") else str(value)
-    record["variables"] = [str(variable) for variable in getattr(statement, "variables", ())]
+            record[key] = [str(item) for item in value] if key in LISTS else str(value)
+    # Upstream assigns the variables only in parse_solution, in the reply's order; a direct return has none.
+    variables = getattr(statement, "variables", None)
+    record["variables"] = [] if variables is None else [str(variable) for variable in variables]
     return record
 
 

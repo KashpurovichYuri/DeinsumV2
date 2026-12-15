@@ -9,6 +9,7 @@ dependencies:
   - networkx=2.8
   - pyyaml
   - scipy # numerical check of the open solver's closed forms
+  - git=2.56 # attests both checkouts in every record; the capture host may have no git of its own
   - pip
   - pip:
       - astunparse==1.6.3

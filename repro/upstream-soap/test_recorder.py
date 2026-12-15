@@ -1,8 +1,11 @@
 """Check that the recorder files a statement's facts under the right solve call, using a stand-in."""
 
+import json
 import unittest
 
 from recorder import Recorder, branch, describe
+
+REPLY = '{"variables": ["i", "j", "k"], "rhoOpts": ["sqrt(S)/2"]}'
 
 
 class AccessParams:
@@ -24,6 +27,8 @@ class Statement:
 
     def __init__(self, name, dom="i*j + i*k + j*k", work="i*j*k"):
         self.name, self.subgraph, self.dom, self.work = name, {name}, dom, work
+        self.variables = []  # upstream's default until parse_solution assigns them
+        self.inner_tile, self.outer_tile = [], []  # upstream's dataclass fields, empty until a reply fills them
         self.phis = {"inp0_0": {"i*k": AccessParams(offsets=[(0, 0)])}}
         self.output_accesses = {"out0_1": OutputArrayParams("i*j", True, [["k", "k", 1]])}
 
@@ -40,12 +45,16 @@ class Statement:
         self.calculate_dominator_size()
         self.calculate_H_size()
         self.count_V()
+        if self.dom == "i*j*k + i*j":  # upstream returns at constant intensity before its solver
+            self.rhoOpts, self.Q = "1", "i*j*k"
+            return
         if solver is not None:
             self.parse_solution(solver.send_command(f"{self.Dom_size};{self.H_size}"))
             self.H_size = "i*j*k"
         self.Q = "i*j*k/2"
 
     def parse_solution(self, reply):
+        self.variables = json.loads(reply)["variables"]  # upstream: sp.symbols(...), in the reply's order
         self.rhoOpts = "sqrt(S)/2"
         self.replies_seen = reply
 
@@ -53,32 +62,58 @@ class Statement:
 class Solver:
     """Answer like upstream's solver, or fail on request."""
 
-    def __init__(self, error=None):
-        self.error, self.requests = error, []
+    def __init__(self, error=None, reply=REPLY):
+        self.error, self.reply, self.requests = error, reply, []
 
     def send_command(self, request):
         self.requests.append(request)
         if self.error:
             raise self.error
-        return '{"rhoOpts": ["sqrt(S)/2"]}'
+        return self.reply
 
 
 class RecorderTests(unittest.TestCase):
     def test_solver_path_records_expressions_exchange_and_result(self):
         recorder, solver = Recorder(), Solver()
         recorder.attach(Statement)
-        Statement("c_1").solve(recorder.watch(solver))
+        Statement("c_1").solve(recorder.watch(solver, "open-solver"))
         record, = recorder.solves
         self.assertEqual((record["name"], record["branch"], record["phase"]), ("c_1", "solver", None))
         self.assertEqual((record["Dom_size"], record["H_size"], record["V"]), ("i*j + i*k + j*k", "i*j*k", "i*j*k"))
         self.assertEqual(record["H_size_after_solve"], "i*j*k")
-        self.assertEqual(record["exchanges"], [{"request": "i*j + i*k + j*k;i*j*k", "response": '{"rhoOpts": ["sqrt(S)/2"]}'}])
-        self.assertEqual(record["replies"], ['{"rhoOpts": ["sqrt(S)/2"]}'])
+        self.assertEqual(record["exchanges"],
+                         [{"request": "i*j + i*k + j*k;i*j*k", "responder": "open-solver", "response": REPLY}])
+        self.assertEqual(record["replies"], [REPLY])
         self.assertEqual((record["Q"], record["rhoOpts"]), ("i*j*k/2", "sqrt(S)/2"))
+        self.assertEqual(record["variables"], ["i", "j", "k"])
         self.assertEqual(record["phis"]["inp0_0"]["i*k"]["offsets"], [[0, 0]])
         self.assertEqual(record["output_accesses"]["out0_1"],
                          {"baseAccess": "i*j", "wcr": True, "ssa_dim": ["['k', 'k', 1]"]})
         self.assertEqual(solver.requests, ["i*j + i*k + j*k;i*j*k"])
+
+    def test_first_solve_keeps_the_variables_in_the_order_of_the_raw_reply(self):
+        # Upstream assigns the variables inside parse_solution, so the statement has none before
+        # the first solve; the record must show them afterwards, as the reply spells them.
+        reply = '{"variables": ["k", "j", "i"], "rhoOpts": ["sqrt(S)/2"]}'
+        recorder = Recorder()
+        recorder.attach(Statement)
+        Statement("c_1").solve(recorder.watch(Solver(reply=reply), "open-solver"))
+        record, = recorder.solves
+        self.assertEqual(record["replies"], [reply])
+        self.assertEqual(record["variables"], ["k", "j", "i"])
+        self.assertEqual(record["variables"], json.loads(record["replies"][0])["variables"])
+
+    def test_direct_return_records_no_reply_no_variables_and_no_tile(self):
+        # Fusion's statements return at constant intensity: upstream never asks its solver.
+        recorder = Recorder()
+        recorder.attach(Statement)
+        solver = recorder.watch(Solver(), "open-solver")
+        Statement("h_1", "i*j*k + i*j", "i*j*k").solve(solver)
+        record, = recorder.solves
+        self.assertEqual((record["branch"], record["rhoOpts"], record["Q"]), ("constant_intensity", "1", "i*j*k"))
+        self.assertEqual((record["replies"], record["exchanges"], record["variables"], solver.requests), ([], [], [], []))
+        self.assertEqual((record["inner_tile"], record["outer_tile"]), ([], []))
+        self.assertFalse({"Xopts", "xpart_dims", "stream_dim"} & record.keys())
 
     def test_each_direct_return_branch_is_named(self):
         recorder = Recorder()
