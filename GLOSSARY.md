@@ -40,7 +40,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Capacity** ($S$): The maximum number of scalar words simultaneously resident in fast memory, including operands and the accumulator during an update.
 
-**Work**: A count of scalar updates in the specified **iteration domains**. For MTTKRP, $P$ counts product updates and $W$ consumer updates; the full program does $P+W$ updates regardless of **schedule**.
+**Work**: A count of scalar updates in the specified **iteration domains**: what the program prescribes, whatever the **schedule** executes (see **executed updates**). For MTTKRP, $P$ counts product updates and $W$ consumer updates; the program prescribes $P+W$.
 
 **Traffic** ($Q$): The total number of scalar words loaded from or stored to slow memory by a **schedule**. A second use of a resident word costs no transfer.
 
@@ -50,11 +50,17 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Schedule**: A legal ordering of updates and memory moves, including the choice of which words to keep resident. A witness for a traffic or capacity claim is a concrete schedule that attains it.
 
-**Replay**: The independent check of one explicit **schedule**. It executes the moves and updates in order, recomputes the outputs, counts reads and writes, tracks the peak occupancy, and raises an error at the first illegality. It never searches: given one trace, it answers whether it is valid and what it costs.
+**Recomputation rule**: The permission under which a **replay** accepts a **schedule**: which produced tensors may have more than one **pass**. The **strict** rule (`False`) permits none, so every point runs at most once. The **default** rule (`True`) permits every **intermediate**. A mapping permits only the intermediates it maps to `True`. A final output is computed once under every rule.
 
-**Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. A result of the search is a **witness**, confirmed by **replay**.
+**Pass**: One run of a produced word's ordered reduction chain, from its free zero up to some step. The first pass is prescribed. A later pass is legal only under permission for that tensor; it restarts at step 0 or continues a saved prefix. A consumer always reads the final **value version**.
 
-**Spill**: Store a **live value** to slow memory in order to free fast memory, then load it again when it is needed. Dropping a clean input and reading it again costs one read; writing back a value that exists only in fast memory costs a write and a read.
+**Executed updates**: The number of points a **schedule** executed, later **passes** included (`Replay.updates`). **Work** counts prescribed points; the difference is repeated work.
+
+**Replay**: The independent check of one explicit **schedule** under a **recomputation rule**. It executes the moves and updates in order, recomputes the outputs, counts reads, writes and **executed updates**, tracks the peak occupancy, and raises an error at the first illegality. It never searches: given one trace and a rule, it answers whether it is valid and what it costs.
+
+**Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. The search covers the **strict** rule; its orders remain legal under the default rule, but its minima are not minima there. A result of the search is a **witness**, confirmed by **replay**.
+
+**Spill**: Store a **live value** to slow memory in order to free fast memory, then load it again when it is needed. Dropping a clean input and reading it again costs one read; writing back a value that exists only in fast memory costs a write and a read. Under the **strict** rule a live produced value stays resident or is spilled until its last use; under permission, an **intermediate** may instead be discarded and made again.
 
 **Minimum traffic** ($Q_{\min}(S)$): The least **traffic** among all legal **schedules** at feasible **capacity** $S$. A lower bound applies to every such schedule; a replayed schedule gives an upper bound on this minimum.
 

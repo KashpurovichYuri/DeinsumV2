@@ -5,6 +5,11 @@ through last use, inclusive. With no spare transfers, these lifetimes cannot
 be interrupted. For a prefix, an address crosses the cut iff it was touched
 and has a remaining touch. The completed point *set* thus determines all
 crossing words and all ready successors, irrespective of prefix order.
+
+Every order here is strict: each point runs once, as under
+``recomputation=False``. Its trace is also legal under the default rule, but a
+minimum found here is not a minimum there, since a permitted intermediate may
+be discarded and made again in fewer words.
 """
 
 from collections import Counter
@@ -18,7 +23,7 @@ from .model import Point, Program, Word
 
 @dataclass(frozen=True)
 class Threshold:
-    """Report the least capacity in scalar words, an attaining order and the count of legal orders.
+    """Report the strict least capacity in scalar words, an attaining order and the count of legal orders.
 
     ``legal_orders`` counts scalar update orders, not memory moves. Emit moves
     for the attaining order and replay them at the reported capacity:
@@ -41,6 +46,7 @@ def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
 
     Enumerates reachable sets, exponential in the scalar work; tiny domains only.
     The witness uses a single group with no preloads in ``emit_moves_for_grouped_updates``.
+    Each point runs once, so a permitted remake may fit fewer words than this.
 
     >>> from deinsum import fusion
     >>> result = min_capacity_at_compulsory_traffic(fusion(1, 1, 1))
@@ -93,7 +99,7 @@ def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
 
 
 def legal_orders(program: Program) -> Iterator[tuple[Point, ...]]:
-    """Enumerate all topological orders explicitly; use only for tiny reference cases.
+    """Enumerate all strict orders explicitly, each point once; use only for tiny reference cases.
 
     >>> from deinsum import gemm
     >>> sum(1 for _ in legal_orders(gemm(1, 2, 2)))
@@ -142,7 +148,7 @@ def live_counts(program: Program, order: tuple[Point, ...]) -> tuple[int, ...]:
 
 
 def peak_histogram(program: Program) -> dict[int, int]:
-    """Count complete orders by peak at compulsory traffic; enumeration is exponential or worse.
+    """Count complete strict orders by peak at compulsory traffic; enumeration is exponential or worse.
 
     >>> from deinsum import gemm
     >>> peak_histogram(gemm(2, 2, 2))

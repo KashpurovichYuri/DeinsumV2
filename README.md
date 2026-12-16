@@ -41,11 +41,12 @@ Use `gemm`, `fusion` or `mttkrp` to obtain the published declarations. Each retu
 
 | Operation | Question answered | Scope |
 |---|---|---|
+| `replay` | Is this trace legal under a recomputation rule, and what does it transfer and execute? | Checks one explicit trace. `True` (the default) lets intermediates be discarded and made again, `False` computes every point once, and a mapping permits only the intermediates it maps to `True`. Final outputs are always computed once. Returns outputs, reads, writes, peak and executed updates. |
 | `three_projection_bound` | Do the two operands and the result of a chosen statement cover each index at least twice? | If so, and the tensors are distinct, their three projections give a phase bound for every schedule after accounting for free creations. This checks one proof; [the upstream SOAP milestone](.scratch/specs/06-upstream-soap.md) addresses selection of projections and statement groups. |
 | `schedule_in_statement_order`, `emit_moves_for_grouped_updates` | Which memory moves implement this order and release policy? | Constructs a witness to try. Pass it to `replay` to check dependencies, numerical outputs, capacity and traffic. |
-| `best_feasible_candidate_by_replay` | Which supplied feasible candidate moves the fewest words? | Finite family only. A hand-designed tile or rank width is not a SOAP-generated schedule. |
-| `min_capacity_at_compulsory_traffic` | What is the smallest capacity permitting just the required reads and final stores? | Exact for tiny instances: caches equivalent completed-update sets and returns a witness. |
-| `peak_histogram` | How many complete orders have each first-to-last-use peak? | Explicit tiny enumeration for comparison; impractical even for the MTTKRP example. |
+| `best_feasible_candidate_by_replay` | Which supplied feasible candidate moves the fewest words under a recomputation rule? | Finite family only, each candidate replayed under the same `recomputation` rule. A traffic tie goes to the lower peak, then to fewer updates. A hand-designed tile or rank width is not a SOAP-generated schedule. |
+| `min_capacity_at_compulsory_traffic` | What is the smallest capacity permitting just the required reads and final stores? | Exact for tiny instances under `False`, where every point runs once: caches equivalent completed-update sets and returns a witness. Under the default rule a remade intermediate may fit fewer words. |
+| `peak_histogram` | How many complete orders have each first-to-last-use peak? | Explicit tiny enumeration of compute-once orders, for comparison; impractical even for the MTTKRP example. |
 
 Inspect `program.points`, `program.words`, `program.sources` and `dependency_excerpt` to relate a schedule to its declaration. For a full custom declaration, candidate comparison and below-threshold witness, see the [MTTKRP walkthrough](.scratch/specs/04-mttkrp.md#reproduce-and-adapt).
 
@@ -78,7 +79,7 @@ assert run.peak <= capacity
 assert 12 <= report.lower_bound <= run.traffic  # 11 input reads and one final store are compulsory
 ```
 
-The caller supplies neither a proof nor a tiler. The planned report binds a recomputation rule as well as a capacity: the default permits intermediate recomputation, `False` protects all tensors, and a mapping permits only explicitly enabled intermediates. Replay uses that same rule. The current installed package still uses compute-once execution. A continuous SOAP reference, a finite lower bound for every legal order, and the best replayed candidate in a finite family answer different questions.
+The caller supplies neither a proof nor a tiler. The planned report binds a recomputation rule as well as a capacity, the same rule `replay` already accepts: the default permits intermediate recomputation, `False` protects all tensors, and a mapping permits only explicitly enabled intermediates. A continuous SOAP reference, a finite lower bound for every legal order, and the best replayed candidate in a finite family answer different questions.
 
 | Milestone | Work in order |
 |---|---|
