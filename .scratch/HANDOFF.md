@@ -197,8 +197,7 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 ## Questions for the user
 
-Fourteen are open, each with the default I would take; the rest are decided
-below.
+Seven await an answer, each with the default I would take.
 
 **Finishing 07/02**
 
@@ -219,39 +218,21 @@ below.
 6. Beside the reference row, state that upstream's selection is made at
    `S=10000` and extents `100000`, and that its 20-word budget holds only
    with `i·l`? Default: state both.
-
-**The plan file**, outside the repository. Its section 8 records what follows;
-the questions are whether to change the older sections themselves.
-
-7. Section 4.3: reword its recompute sentence to one column at a time?
-8. Section 4.3 says "`k` cannot be tiled under the ordered reduction,
-   wherever the block is placed". A `k` block across all `j` is rejected;
-   nested inside `j` it is the declared order itself. Correct the sentence?
-9. Section 3 for 07/01: only the `dead` row was corrected. The snapshot
-   row, the drop-rule wording, the README `replay` row, `test_mttkrp.py`
-   and the `dead` row's capacity are still as first written. Bring them in
-   line?
-
-**Records and process**
-
-10. Under `False`, 84 mutated traces whose producer point was deleted now
+7. Under `False`, 84 mutated traces whose producer point was deleted now
     say `nonresident operand` where before they said `out-of-order read of
     unfinished`, as the plan's section 3.1 orders the checks. The closure of
     07/01 records it as a fact. Keep it? Default: keep.
-11. The plan names two subjects for a complete 07/02. Its code now sits in
-    commits made halfway. Does the remainder take the plan's second subject,
-    `Compare hand schedules under both rules`? Default: yes.
-12. The rule is a fresh session per ticket; 07/02 was started in the 07/01
-    session. Resume its remainder in a fresh session? Default: yes.
 
-**For 07/03**
+**Deferred by the user**, with when to visit each
 
-13. Add bounds at the capacities of the sweep, so the measured turn can be
-    compared with the bound's. At `S=8` both hand schedules are far above
-    both bounds.
-14. Note 4's attained finite box against the continuous budget can use the
-    upstream tile as a sequential trace: 4,416 words in 10 at 8⁴, against
-    the continuous 3,072 at `S=8`. Use it?
+- The wording of the plan file: its section 4.3 recompute sentence (one
+  column at a time), its sentence that "`k` cannot be tiled ... wherever the
+  block is placed", and the section 3 rows of 07/01 that were never aligned.
+  Section 8 of the plan records all three. Visit at the review of 07 or when
+  the plan is next revised.
+- For 07/03: bounds at the capacities of the sweep, and note 4's use of the
+  upstream tile as a sequential trace. Visit when 07/03 starts, and record
+  the answer in its ticket.
 
 ## Decisions taken on 2026-12-15 for 06/04 and 07
 
@@ -345,6 +326,9 @@ the strict emitter is the plan's own requirement.
   code, and it is not on this machine.
 - **Records.** A ticket closes as its work lands: 07/01 is closed, and the
   status of 07/02 points here.
+- **Where, and under what subject.** The remainder of 07/02 is finished in
+  the session that measured it, after a compaction, and takes the plan's
+  second subject, `Compare hand schedules under both rules`.
 
 ## Design notes carried into 08
 
