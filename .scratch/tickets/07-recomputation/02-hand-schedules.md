@@ -6,7 +6,7 @@
 
 **Blocked by:** [01 — Replay value versions](01-replay-value-versions.md).
 
-**Status:** approved; blocked.
+**Status:** approved; in progress. The schedules are built and measured, from `e8fe8b5` on, and no dedicated test, printed table or README row is written for them yet. [The handoff](../../HANDOFF.md) holds the measurements, the capacities at which recomputing helps, and the open questions.
 
 - [ ] For `2⁴` and `8⁴` MTTKRP, compare materializing/reloading, retaining, rank slabs and producing `x` again inside a consumer box. Include `S=10,11` for the tiny controls and `S=8` for the larger reference. Report rule, integer box/order, reads, writes, peak, executed vs prescribed updates and numerical output check. Mark a no-fit at the requested capacity, not its cost as an attainable result there.
 - [ ] With `J=K=2`, taking a width-one `k` block and streaming all `j` visits steps `0,2,1,3`; replay rejects that order. Try an ordered alternative, including a proper subtile and a clipped edge at unequal extents. Explain any departure from the upstream tile. A slower legal trace or evidence that the proposed order cannot work is a result; the paper's leading term is not a traffic target.
