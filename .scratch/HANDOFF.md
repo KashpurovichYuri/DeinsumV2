@@ -197,31 +197,40 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 ## Questions for the user
 
-Seven await an answer, each with the default I would take.
+Four await an answer. Each carries what the discussion added.
 
 **Finishing 07/02**
 
-1. `recompute_x_in_box(..., moves="hand" | "emitter")` is one function with a
-   keyword and `hand` the default, or two functions? Default: keep.
+1. `recompute_x_in_box(..., moves="hand" | "emitter")` carries one order and
+   two move policies. They are a trade-off, not a better and a worse: the
+   emitter reads less, and the hand moves need fewer words once the extent
+   of `k` is large. At 2⁴ the emitter is better or equal for every box (2×1:
+   6 words and 28 transfers against 7 and 32); at 8⁴ the hand moves are the
+   only ones that fit below `S=64`. So no policy deserves to be the default.
+   Proposed: `moves` is a required keyword. The alternative is two functions.
 2. For the fusion rows to be reproducible by name, `kernels/fusion.py` gains
-   two traces: a redundant pass with the operands resident, and a split
-   followed by a recompute. Default: add both.
-3. Is publishing the tables in `python -m deinsum mttkrp` and `fusion` and in
-   the README enough, or is a note under `papers/notes/` wanted before note
-   4? Default: the command and the README; note 4 takes them in 07/03.
+   two traces: `recompute_h_in_place`, the order of `consume_each_h` with
+   the steps of `h(0,0)` run twice while the operands are resident, and
+   `recompute_h_after_split`, all of `h` in one group and then each `h`
+   again before its consumer. The first exists today only inside one test of
+   07/01, which was its only caller then. Default: add both under these
+   names, so that both say recompute, as the spec does.
 4. The plan labels the 2×1 and 2×2 recompute rows at 2⁴ "default rule", but
    one row block covers all rows there, so they repeat nothing and replay
-   accepts them under `False`. Report them as legal under either rule?
-   Default: yes.
-5. Add the two rows the plan omits at 2⁴, hand 1×1 (44 words of traffic in
-   5) and hand 2×2 (24 in 10)? Default: add.
-6. Beside the reference row, state that upstream's selection is made at
-   `S=10000` and extents `100000`, and that its 20-word budget holds only
-   with `i·l`? Default: state both.
-7. Under `False`, 84 mutated traces whose producer point was deleted now
-    say `nonresident operand` where before they said `out-of-order read of
-    unfinished`, as the plan's section 3.1 orders the checks. The closure of
-    07/01 records it as a fact. Keep it? Default: keep.
+   accepts them under `False`. Proposed wording for the column of the rule:
+   "every rule" for a trace that repeats nothing, "default only" for one
+   that repeats; the column of the updates shows the repeated work. Default:
+   so.
+7. Under `False`, 84 mutated traces whose producer point was deleted now say
+   `nonresident operand` where before they said `out-of-order read of
+   unfinished`. Example, fusion at all extents one: the trace
+   `load T000; load v0; load w0; y00; store y0`, in which the point that
+   makes `h` is missing. Before 07 the message was `out-of-order read of
+   unfinished Word(array='h', indices=(0, 0)): Point(statement='y',
+   indices=(0, 0))`; it is now `nonresident operand: Point(statement='y',
+   indices=(0, 0))`. The decision is the same and the reason is now true to
+   what happened; residency is checked first because the default rule lets a
+   permitted word be absent. Keep? Default: keep.
 
 **Deferred by the user**, with when to visit each
 
@@ -329,6 +338,14 @@ the strict emitter is the plan's own requirement.
 - **Where, and under what subject.** The remainder of 07/02 is finished in
   the session that measured it, after a compaction, and takes the plan's
   second subject, `Compare hand schedules under both rules`.
+- **Publishing.** The tables are printed by `python -m deinsum mttkrp` and
+  `fusion` and summarised in the README; note 4 takes the findings together
+  with the bounds of 07/03.
+- **Rows at 2⁴.** The table includes hand 1×1 and hand 2×2 beside the rows
+  the plan lists.
+- **Reference row.** It states that upstream's selection compares costs at
+  `S=10000` and extents `100000`, and that its 20 budgeted words include
+  `i·l`.
 
 ## Design notes carried into 08
 
