@@ -39,9 +39,9 @@ repository; where it and the tickets differ, the tickets win.
   does not forward stdin.
 - Scratch, on `head-newest` only: `/tmp/opencode/deinsum-07-02/` holds
   `measure.py` (every row of the plan's tables), `sweep.py` (the capacities
-  below), `variants.py` (the two readings), `differential.py` (old against
-  new emitter under `False`) and `kblock.py`; the `deinsum-07-01-*.py` files
-  belong to 07/01. The plan's prototype script is not on this machine.
+  below), `variants.py` (the two readings), `spans.py` (the span per tensor
+  of question 1), `differential.py` (old against new emitter under `False`)
+  and `kblock.py`; the `deinsum-07-01-*.py` files belong to 07/01. The plan's prototype script is not on this machine.
 
 The four boxes of the ticket stand as follows. (1) The tables are measured
 against the direct contraction, at 2⁴ for `S=10,11` and at 8⁴ for `S=8`, but
@@ -197,40 +197,45 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 ## Questions for the user
 
-Four await an answer. Each carries what the discussion added.
+Three await an answer. Each carries what the discussion added.
 
 **Finishing 07/02**
 
-1. `recompute_x_in_box(..., moves="hand" | "emitter")` carries one order and
-   two move policies. They are a trade-off, not a better and a worse: the
-   emitter reads less, and the hand moves need fewer words once the extent
-   of `k` is large. At 2⁴ the emitter is better or equal for every box (2×1:
-   6 words and 28 transfers against 7 and 32); at 8⁴ the hand moves are the
-   only ones that fit below `S=64`. So no policy deserves to be the default.
-   Proposed: `moves` is a required keyword. The alternative is two functions.
+1. How long a word stays resident should be one rule with a span per tensor,
+   not a choice between two whole policies. The prototype is `spans.py` in
+   the scratch directory: `emit_moves_for_grouped_updates(..., hold=None)`,
+   where `hold` maps a tensor to the axes that must keep their values
+   between one use of a word and the next for it to stay resident. With
+   `hold=None` the trace is the emitter's, on 18 combinations of box and
+   extents. The hand-written schedule is that rule with `hold={"w": "jk"}`:
+   the same trace as with a span for every tensor, the same transfers, and
+   a peak lower by `rows − 1` words in a box of one column (4 against 5 for
+   1×1, 5 against 7 for 2×1), because each `t` is then loaded at its first
+   use and released after its only one. A mix is a value of the same
+   parameter: `{"v": "jk"}` with `w` held to the end of the box moves 6,400
+   words in 12 at 8⁴ for 2×1, between the two. Proposed: adopt it; drop the
+   hand-written function and the `moves` keyword, so that
+   `recompute_x_in_box(program, rows, columns, *, hold=None)`; and correct
+   the plan's peaks for its two rows of one column. Not expressible yet: a
+   span over a block of an axis, such as `w` held across three `j`. No span
+   is searched for, which the spec leaves out.
 2. For the fusion rows to be reproducible by name, `kernels/fusion.py` gains
-   two traces: `recompute_h_in_place`, the order of `consume_each_h` with
-   the steps of `h(0,0)` run twice while the operands are resident, and
+   two traces, which are two orders and not two move policies:
+   `recompute_h_in_place`, the order of `consume_each_h` with the steps of
+   `h(0,0)` run twice while the operands are resident, and
    `recompute_h_after_split`, all of `h` in one group and then each `h`
    again before its consumer. The first exists today only inside one test of
    07/01, which was its only caller then. Default: add both under these
    names, so that both say recompute, as the spec does.
 4. The plan labels the 2×1 and 2×2 recompute rows at 2⁴ "default rule", but
    one row block covers all rows there, so they repeat nothing and replay
-   accepts them under `False`. Proposed wording for the column of the rule:
-   "every rule" for a trace that repeats nothing, "default only" for one
-   that repeats; the column of the updates shows the repeated work. Default:
-   so.
-7. Under `False`, 84 mutated traces whose producer point was deleted now say
-   `nonresident operand` where before they said `out-of-order read of
-   unfinished`. Example, fusion at all extents one: the trace
-   `load T000; load v0; load w0; y00; store y0`, in which the point that
-   makes `h` is missing. Before 07 the message was `out-of-order read of
-   unfinished Word(array='h', indices=(0, 0)): Point(statement='y',
-   indices=(0, 0))`; it is now `nonresident operand: Point(statement='y',
-   indices=(0, 0))`. The decision is the same and the reason is now true to
-   what happened; residency is checked first because the default rule lets a
-   permitted word be absent. Keep? Default: keep.
+   accepts them under `False`. The column should be headed "Legal under" and
+   say which rules accept the trace: "every rule" for one that repeats
+   nothing, since `False`, `True` and every mapping accept it; and "the
+   default rule, or one permitting `x`" for one that repeats, since a
+   mapping that permits `x` accepts it as well as the default rule. "Default
+   alone", proposed first, was wrong for that reason. The column of the
+   updates shows the repeated work. Default: so.
 
 **Deferred by the user**, with when to visit each
 
@@ -346,6 +351,9 @@ the strict emitter is the plan's own requirement.
 - **Reference row.** It states that upstream's selection compares costs at
   `S=10000` and extents `100000`, and that its 20 budgeted words include
   `i·l`.
+- **Message.** Under `False` a trace that deletes the point making an
+  operand is rejected with `nonresident operand`, as the closure of 07/01
+  records; the earlier wording is not restored.
 
 ## Design notes carried into 08
 
