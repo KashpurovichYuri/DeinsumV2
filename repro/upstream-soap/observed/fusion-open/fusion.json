@@ -12,7 +12,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-16T03:04:27+0300",
+  "started": "2026-12-16T13:58:03+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -31,10 +31,10 @@
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "45d3f2889134a524039ebc929f64f85e47b5b632",
+      "commit": "f1ae8da2b7cfd8aae98d71167f4ed1556f27c187",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/fusion-open/.capture-_1agas6g/fusion.log"
+        "repro/upstream-soap/observed/fusion-open/.capture-kra23uv8/fusion.log"
       ],
       "stray": [],
       "clean": true,
@@ -893,6 +893,6 @@
     }
   ],
   "solver_log": [],
-  "finished": "2026-12-16T03:04:29+0300",
+  "finished": "2026-12-16T13:58:05+0300",
   "ok": true
 }

@@ -13,7 +13,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-16T03:04:36+0300",
+  "started": "2026-12-16T13:58:12+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -32,10 +32,10 @@
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "45d3f2889134a524039ebc929f64f85e47b5b632",
+      "commit": "f1ae8da2b7cfd8aae98d71167f4ed1556f27c187",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/mttkrp-open/.capture-zsm284z0/mttkrp.log"
+        "repro/upstream-soap/observed/mttkrp-open/.capture-1vva9d5c/mttkrp.log"
       ],
       "stray": [],
       "clean": true,
@@ -1003,6 +1003,6 @@
       "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
     }
   ],
-  "finished": "2026-12-16T03:04:41+0300",
+  "finished": "2026-12-16T13:58:17+0300",
   "ok": true
 }
