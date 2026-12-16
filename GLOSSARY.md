@@ -58,6 +58,26 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Replay**: The independent check of one explicit **schedule** under a **recomputation rule**. It executes the moves and updates in order, recomputes the outputs, counts reads, writes and **executed updates**, tracks the peak occupancy, and raises an error at the first illegality. It never searches: given one trace and a rule, it answers whether it is valid and what it costs.
 
+**Trace**: A proposed **schedule** as an explicit sequence of **moves** and updates: the object `replay` checks. A trace it accepts is a schedule; one it rejects stops at its first illegality.
+
+**Move**: One memory operation on one word. A load copies a slow word into a free fast slot, a store copies a fast word into its slow slot, and a drop releases a fast slot without a transfer. Loads and stores are the **traffic**; drops and updates transfer nothing.
+
+**Resident**: Held in a fast-memory slot, from its load or its creation by an update until its drop. The **capacity** bounds the resident words.
+
+**Peak**: The most words resident at any one moment of a trace (`Replay.peak`). A trace needs its peak in words and fits a capacity $S$ when the peak is at most $S$. A trace that does not fit is reported as such at that capacity, not with the **traffic** it would have at a larger one.
+
+**Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order; `replay` rejects any other.
+
+**Group**: A run of an order within which words stay resident from first to last touch. Words are released only at a split between two groups. A group may contain several statements, and it is not a **phase**.
+
+**Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved.
+
+**Hand schedule**: A **schedule** whose moves are written for one declaration instead of coming from the emitter: the tiled GEMM, the one-extra-read witness and the box remake with `moves="hand"`. Where the emitter keeps a word from first to last touch, a hand schedule can release it sooner and read it again, to need fewer words.
+
+**Statement order**: All updates of the first statement in its default loop order, then those of the next. Taken as one group it retains each intermediate in fast memory until its last use; taken as one group per statement it stores and releases each one, and the consumer loads it back.
+
+**Materialize**: Store an **intermediate** in slow memory as it is produced and load it back where it is consumed. To retain it is to keep it in fast memory instead; to **remake** it is to make it again from its inputs.
+
 **Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. The search covers the **strict** rule; its orders remain legal under the default rule, but its minima are not minima there. A result of the search is a **witness**, confirmed by **replay**.
 
 **Spill**: Store a **live value** to slow memory in order to free fast memory, then load it again when it is needed. Dropping a clean input and reading it again costs one read; writing back a value that exists only in fast memory costs a write and a read. Under the **strict** rule a live produced value stays resident or is spilled until its last use; under permission, an **intermediate** may instead be discarded and made again.
@@ -73,6 +93,22 @@ The program specifies which values must be computed. A schedule specifies when t
 **Projection budget** ($X$): An upper bound on the sum of the specified **projection** sizes. In a **phase** proof, $S$ words at entry plus at most $X-S$ new charges cover those addresses if each was resident, loaded, or charged on creation; they need not all fit simultaneously.
 
 **Computational intensity**: Work per word moved, with work measured here in scalar multiply–accumulate updates. The GEMM **phase** argument bounds updates per *charged* word in a full phase; the last phase can be shorter.
+
+## Boxes, slabs and remaking
+
+**Box**: A rectangular set of one statement's outputs: for each free axis a set of consecutive indices, clipped at the extent. Its updates, visited reduction step by reduction step in the declared order, form a legal **order** wherever the box lies (`box_updates`).
+
+**Tile**: A **box** processed on its own; tiling is executing a statement box by box. Upstream's tile is a different object: a size for each loop dimension.
+
+**Rank slab**: In MTTKRP, a set of consecutive columns $l$ of the output $u$; the rank axis $l$ is the one both factors share. Inside a slab each product $x[j,k,l]$ is made at its step and used at once for every row $i$ (`reuse_each_x_across_rows`). A slab one column wide reads $t$ again for each column; a wider slab keeps more words.
+
+**Row block, column block**: The consecutive sets of $r$ rows $i$ and $c$ columns $l$ that tile a MTTKRP output, the last set clipped. Each product belongs to one column and is made once per row block.
+
+**Remake**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission. The MTTKRP box remake makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`remake_x_in_box`); no $x$ is stored or loaded.
+
+**Product, factor, producer, consumer**: In MTTKRP the product is the intermediate $x[j,k,l]=v[j,l]\,w[k,l]$, made from the factors $v$ and $w$ in one update. The statement that writes a tensor is its producer; a statement that reads it is a consumer.
+
+**Streaming dimension**: Of a SOAP tile, the one dimension that is not tiled. The pinned code chooses the reduction dimension with the largest tile, the first on ties; the recorded MTTKRP tile streams $j$ and tiles $i$, $k$ and $l$. It fixes sizes, not a loop order: the pinned estimator generates no nest from it.
 
 ## Distribution terminology (Deinsum, §V)
 
