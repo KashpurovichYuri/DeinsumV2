@@ -143,10 +143,10 @@ class CheckoutPairTests(unittest.TestCase):
     def test_the_invocation_spells_its_paths_relative_to_the_repository(self):
         ran = attest_checkouts(self.root, self.upstream, self.pin)
         out = self.root / "observed" / "gemm-open"
-        command = [str(self.root / "capture.py"), "--example", "gemm", "--solver", f"cache={self.root / 'replies.json'}",
-                   str(self.upstream / "dace"), "/elsewhere/notes.md"]
+        argv = [str(self.root / "capture.py"), "--example", "gemm", "--solver", f"cache={self.root / 'replies.json'}",
+                str(self.upstream / "dace"), "/elsewhere/notes.md"]
         with patch.dict(os.environ, {"PYTHONHASHSEED": "0"}):
-            self.assertEqual(ran.describe_invocation(command, self.root / "repro", out), {
+            self.assertEqual(ran.describe_invocation(argv, self.root / "repro", out), {
                 "argv": ["capture.py", "--example", "gemm", "--solver", "cache=replies.json", "build/dace/dace", "/elsewhere/notes.md"],
                 "cwd": "repro", "python": sys.executable, "PYTHONHASHSEED": "0", "out": "observed/gemm-open"})
 

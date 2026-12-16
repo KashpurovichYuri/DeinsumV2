@@ -632,7 +632,8 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         self.check(first, second, lambda record: record["stages"]["input"]["attempts"][0]["contraction_list"][1])
 
 
-@unittest.skipUnless((capture.DACE / "dace" / "__init__.py").exists(), "the pinned DaCe source is not under build/; run bootstrap.sh")
+@unittest.skipUnless(shutil.which("git") and (capture.DACE / "dace" / "__init__.py").exists(),
+                     "needs Git and the pinned DaCe source under build/; run bootstrap.sh")
 class PinnedUpstreamTests(TwoCaptures, unittest.TestCase):
     """Capture the pinned upstream twice, as run.sh starts it, in separate processes under the fixed seed."""
 

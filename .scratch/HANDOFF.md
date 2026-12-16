@@ -78,7 +78,7 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 ## Decisions taken on 2026-12-15 for 06/04 and 07
 
 Agreed in conversation and applied in closing 06 on 2026-12-15, when the
-tickets were closed as written. The two reviews of 2026-12-16 then corrected
+tickets were closed as written. The reviews of 2026-12-16 then corrected
 tickets 01 to 04 against the records.
 
 - **Where to capture.** `host01`, through `srun -p RocmDesmos -w host01`; the
@@ -97,15 +97,16 @@ tickets 01 to 04 against the records.
   the preliminary host01 records, committed in `e6d27a9`. Recapture into the
   same directories, so that one diff shows what the recorder fix and the
   attestation changed. Done: compared key by key. Against `e6d27a9` the first
-  recapture, from `a88525b`, differs by what the recorder changes added to the
-  solves, by the new `provenance`, `invocation`, `environment` and
-  `dace_source` entries and by the timestamps, and in fusion and mttkrp
-  besides in the order upstream prints sets. The second, from `14c7589`,
-  differed from the first in the harness commit, the seed, the timestamps,
-  the staging directory's name and that order, which followed Python's hash
-  seed in the first; `run.sh` now fixes the seed. The third, from `8dd6913`,
-  and the fourth, from `45d3f28`, each differ from the one before only in the
-  harness commit, the timestamps and the staging directory's name.
+  recapture, from `a88525b`, differs by what the recorder changes added to
+  the solves, by the new `provenance` and `invocation` entries, by what
+  `environment` and `dace_source` came to hold and by the timestamps, and in
+  fusion and mttkrp besides in the order upstream prints sets. The second,
+  from `14c7589`, differed from the first in the harness commit, the seed,
+  the timestamps, the staging directory's name and that order, which followed
+  Python's hash seed in the first; `run.sh` now fixes the seed. The third,
+  from `8dd6913`, and the fourth, from `45d3f28`, each differ from the one
+  before only in the harness commit, the timestamps and the staging
+  directory's name.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
   a reader can judge. A record that fails this is incomplete and exits
@@ -126,7 +127,8 @@ tickets 01 to 04 against the records.
   address them; the second review accepted the reason for declining the
   stand-in. A third, on `f13bf37..1177c4c`, found no hard violation either,
   six judgement calls on the harness and its tests and five wording nits in
-  this note and the tickets; `45d3f28`, `3513046` and the tickets address them.
+  the README, this note and the tickets; `45d3f28`, `3513046` and the tickets
+  address them.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
   value that replay, the bound and the move generator all consult;
