@@ -1,10 +1,11 @@
 """Compare analytic phase bounds against replayed costs, which need not attain them."""
 
+from dataclasses import replace
+from math import isqrt
 import unittest
 
 from deinsum import (
-    Access, Program, Statement, emit_moves_for_grouped_updates, fusion, gemm,
-    min_capacity_at_compulsory_traffic, mttkrp, replay, three_projection_bound, tile_gemm_output,
+    Access, Move, PhaseBound, Point, Program, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
 
 
@@ -50,3 +51,116 @@ class ProjectionBudgetTests(unittest.TestCase):
     def test_unknown_statement_is_named_before_any_bound_is_formed(self):
         with self.assertRaisesRegex(ValueError, "unknown statement 'c'; the program declares \\('C',\\)"):
             three_projection_bound(gemm(2, 2, 2), "c", 8)
+
+
+def g(budget):
+    """Return floor((budget/3)^(3/2)) as an independent integer control."""
+    return isqrt(budget**3 // 27)
+
+
+def f(budget):
+    """Return floor((2·budget/5)^(2/3)(budget/5)), the fused cap, by integer bisection."""
+    low, high = 0, budget * budget + 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if 3125 * middle**3 <= 4 * budget**5:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def count(budget, work, cap, artificial=0, floor=0, capacity=8):
+    """Evaluate the phase count at one budget by its definition, independently of the package."""
+    full = max(0, -(-work // cap(budget)) - 1)
+    return max(floor, (budget - capacity) * full - artificial)
+
+
+class PhaseCountTests(unittest.TestCase):
+    def test_strongest_integer_budget_agrees_with_an_exhaustive_scan(self):
+        # Every budget from S+1 up to one past the point where the cap covers the work, scanned directly.
+        p = mttkrp(8, 8, 8, 8)
+        for bound, cap, artificial, floor, work in [
+            (phase_bounds(p, "u", 8)[0], g, 512, 704, 4096), (phase_bounds(p, "u", 8)[1], lambda x: f(x) + g(x), 0, 704, 4096),
+            (phase_bounds(p, "u", 8)[2], f, 0, 704, 4096), (phase_bounds(gemm(8, 8, 8), "C", 8)[0], g, 0, 192, 512),
+        ]:
+            with self.subTest(scope=bound.scope):
+                best = max(range(9, 700), key=lambda x: (count(x, work, cap, artificial, floor), -x))
+                self.assertEqual((bound.value, bound.budget, bound.artificial, bound.compulsory),
+                                 (count(best, work, cap, artificial, floor), best, artificial, floor))
+        self.assertEqual([(b.value, b.budget) for b in phase_bounds(p, "u", 8)], [(2498, 22), (1551, 19), (3212, 19)])
+
+    def test_counts_at_one_budget_compare_before_the_budget_changes(self):
+        p = mttkrp(8, 8, 8, 8)
+        for budget, values in {19: (2491, 1551, 3212), 20: (2368, 1488, 3060), 22: (2498, 1540, 3178), 24: (2464, 1520, 3120)}.items():
+            with self.subTest(budget=budget):
+                bounds = phase_bounds(p, "u", 8, budget=budget)
+                self.assertEqual([b.value for b in bounds], list(values))
+                self.assertEqual([b.budget for b in bounds], [budget] * 3)
+        self.assertEqual([b.cap for b in phase_bounds(p, "u", 8, budget=20)], [17, 33, 16])
+        self.assertEqual([phase_bounds(gemm(8, 8, 8), "C", 8, budget=b)[0].value for b in (19, 24)], [374, 368])
+
+    def test_bounds_name_the_traces_they_cover(self):
+        once, mixed, local = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)
+        self.assertEqual((once.scope, mixed.scope), (
+            "every legal trace under the strict rule, and elsewhere only a trace that makes each x once",
+            "every legal trace under every rule"))
+        self.assertIn("every consumed x is made in its consumer's counting phase", local.scope)
+        self.assertGreater(local.value, once.value)  # Stronger, and conditional on that premise.
+        self.assertEqual([b.scope for b in phase_bounds(gemm(8, 8, 8), "C", 8)], ["every legal trace under every rule"])
+
+    def test_premises_are_read_from_the_declaration(self):
+        x, u = mttkrp(8, 8, 8, 8).statements.values()
+        renamed = Program({"a": 8, "b": 8, "c": 8, "d": 8}, (
+            replace(x, left=Access("p", "bd"), right=Access("q", "cd"), output=Access("y", "bcd")),
+            replace(u, left=Access("r", "abc"), right=Access("y", "bcd"), output=Access("z", "ad"), reduction="bc")), outputs=("z",))
+        self.assertEqual([(b.value, b.budget) for b in phase_bounds(renamed, "z", 8)],
+                         [(b.value, b.budget) for b in phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)])
+        chained = Program(dict(i=2, j=2, k=2, l=2), (
+            Statement(Access("v", "jl"), Access("w", "kl"), Access("c", "jkl"), ""),
+            Statement(Access("c", "jkl"), Access("s", "jkl"), Access("x", "jkl"), ""),
+            Statement(Access("t", "ijk"), Access("x", "jkl"), Access("u", "il"), "jk")), outputs=("u",))
+        # A product reduced over several steps, or made from another product, does not charge all of its inputs in its phase.
+        for program, statement, product in [(fusion(2, 2, 2), "y", "h"), (chained, "u", "x")]:
+            with self.subTest(statement=statement):
+                self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
+                self.assertIn(f"a trace that makes each {product} once", phase_bounds(program, statement, 8)[0].scope)
+        # A product that is also a final output is computed once under every rule, and its final store pays its own mark.
+        x, u = mttkrp(8, 8, 8, 8).statements.values()
+        once = phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), outputs=("u", "x")), "u", 8)[0]
+        self.assertEqual((once.value, once.budget, once.artificial, once.scope), (3010, 22, 0, "every legal trace under every rule"))
+
+    def test_a_stated_budget_must_exceed_the_capacity(self):
+        with self.assertRaisesRegex(ValueError, "greater than capacity"):
+            phase_bound(8, 4096, g, budget=8)
+        with self.assertRaisesRegex(ValueError, "capacity of at least three"):
+            phase_bounds(mttkrp(8, 8, 8, 8), "u", 2)
+
+
+class PhaseLocalPremiseTests(unittest.TestCase):
+    def test_a_cut_between_product_and_consumer_breaks_the_premise(self):
+        p = mttkrp(8, 1, 1, 1)
+        trace = [Move("load", Word("v", (0, 0))), Move("load", Word("w", (0, 0)))]
+        for row in range(8):  # Load t, make x, update a fresh u, store it and release u, t.
+            trace += [Move("load", Word("t", (row, 0, 0))), Point("x", (0, 0, 0)), Point("u", (row, 0, 0, 0)),
+                      Move("store", Word("u", (row, 0))), Move("drop", Word("u", (row, 0))), Move("drop", Word("t", (row, 0, 0)))]
+        run = replay(p, {"t": [[[row]] for row in range(8)], "v": [[1]], "w": [[1]]}, 8, trace)
+        self.assertEqual((run.updates, run.traffic), (16, 18))
+        # At X=19 a phase holds eleven marks: row four loads t on the eleventh and its u starts the next phase.
+        self.assertEqual([phase_local_holds(p, "u", trace, 8, x) for x in (19, 20, 22)], [False, True, True])
+        self.assertEqual(run.traffic, phase_bounds(p, "u", 8, budget=20)[2].value)  # Covered there: 18 is its bound.
+        with self.assertRaisesRegex(ValueError, "exactly one product"):
+            phase_local_holds(gemm(2, 2, 2), "C", [], 8, 19)
+
+    def test_the_compared_schedules_do_not_satisfy_the_premise(self):
+        p = mttkrp(8, 8, 8, 8)
+        ones = [[1] * 8 for _ in range(8)]
+        inputs = {"t": [[[1] * 8 for _ in range(8)] for _ in range(8)], "v": ones, "w": ones}
+        once, mixed, local = phase_bounds(p, "u", 8)
+        stored = replay(p, inputs, 8, store_x_then_tile_u(p, 2, 2))
+        again = replay(p, inputs, 8, recompute_x_in_box(p, 4, 1, hold={"w": "jk"}))
+        self.assertEqual((stored.traffic, again.traffic), (5248, 5312))
+        self.assertGreaterEqual(stored.traffic, max(once.value, mixed.value))  # It makes each x once.
+        self.assertGreaterEqual(again.traffic, mixed.value)  # It makes x again: only the count for every trace covers it.
+        for schedule in (lambda: store_x_then_tile_u(p, 2, 2), lambda: recompute_x_in_box(p, 4, 1, hold={"w": "jk"})):
+            self.assertEqual([phase_local_holds(p, "u", schedule(), 8, x) for x in (19, 20, 22)], [False, False, False])

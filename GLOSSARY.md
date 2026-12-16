@@ -80,7 +80,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Materialize**: Store an **intermediate** in slow memory as it is produced and load it back where it is consumed. To retain it is to keep it in fast memory instead; to **recompute** it is to make it again from its inputs.
 
-**Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. The search covers the **strict** rule; its orders remain legal under the default rule, but its minima are not minima there. A result of the search is a **witness**, confirmed by **replay**.
+**Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. The search covers the **strict** rule; its orders remain legal under the default rule. Its **compulsory-traffic threshold** holds under the default rule too: at compulsory traffic no intermediate is stored or loaded, and deleting every pass before the last complete one leaves a strict trace of the same traffic and no larger peak. A least traffic at any other capacity need not carry over. A result of the search is a **witness**, confirmed by **replay**.
 
 **Spill**: Store a **live value** to slow memory in order to free fast memory, then load it again when it is needed. Dropping a clean input and reading it again costs one read; writing back a value that exists only in fast memory costs a write and a read. Under the **strict** rule a live produced value stays resident or is spilled until its last use; under permission, an **intermediate** may instead be discarded and made again.
 
@@ -88,7 +88,15 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Compulsory-traffic threshold** ($S_0$): The least **capacity** attaining **compulsory traffic**. At a smaller feasible capacity the unavoidable additional traffic is $\Delta(S)=Q_{\min}(S)-Q_0>0$; knowing $S_0$ alone does not determine it.
 
-**Phase**: A contiguous segment of a **schedule** chosen for a counting proof; a schedule tile or slab is instead chosen to execute the work. The proof specifies its charges, which may include free creations as well as real loads, and relates total charges back to physical **traffic**.
+**Phase**, or counting phase: A contiguous segment of a **trace** chosen by a counting proof, not by the **schedule**: a new phase starts just before each (X−S)th **mark** since the previous cut, counted from the start of the trace. A schedule tile or slab is instead chosen to execute the work, and a **group** is chosen for the **emitter**. The proof bounds the updates one phase can hold and relates its charges back to physical **traffic**.
+
+**Mark**: An event a **phase** count charges: a load, or the first creation of an output word, whose final store pays for it. Every mark is a transfer unless it is an **artificial charge**.
+
+**Artificial charge**: A **mark** that no transfer pays for: in the compute-once count, the creation of a projected intermediate, of which there are exactly as many as products when each is made once. The bound subtracts them to return to reads plus writes.
+
+**Entry words**: The words resident in fast memory when a **phase** begins, at most $S$ of them. With the words charged in the phase they are every address the phase can use, at most $S+(X-S)=X$ in all.
+
+**Conditional bound**: A lower bound that holds only for the **traces** meeting a stated premise at a stated budget. The phase-local bound of MTTKRP needs every consumed product to be made in its consumer's phase; `phase_local_holds` tests a trace for it, and a strategy label cannot certify it.
 
 **Augmented reads**: Real loads plus the specific creation charges in a **phase** argument. In the GEMM note, the first update of each output address counts as one augmented read without a load; its mandatory final store covers that charge when bounding total **traffic**.
 
@@ -105,6 +113,14 @@ The program specifies which values must be computed. A schedule specifies when t
 **Rank slab**: In MTTKRP, a set of consecutive columns $l$ of the output $u$; the rank axis $l$ is the one both factors share. Inside a slab each product $x[j,k,l]$ is made at its step and used at once for every row $i$ (`reuse_each_x_across_rows`). A slab one column wide reads $t$ again for each column; a wider slab keeps more words.
 
 **Row block, column block**: The consecutive sets of $r$ rows $i$ and $c$ columns $l$ that tile a MTTKRP output, the last set clipped. Each product belongs to one column and is made once per row block.
+
+**Local product, incoming product**: In a **counting phase** of a consumer, a product made in that phase is local; one made in an earlier phase is incoming, whether it stayed resident or was loaded back. Local updates are bounded through the product's two factors as well, incoming ones through the product itself.
+
+**Cover**: Nonnegative weights on the projections of a domain with total weight at least one on every axis. A cover bounds the size of any set of points by its **work cap**; the least-weight cover is found by a linear program and sets the exponent.
+
+**Work cap** ($\chi(X)$): The most work a set of points can do when its projections sum to at most $X$: $\prod_m (w_mX/\alpha)^{w_m}$ for a **cover** with weights $w_m$ and $\alpha=\sum_m w_m$. Its floor at an integer budget is exact in integer arithmetic. The budget of least intensity $\chi(X)/(X-S)$ is $\alpha S/(\alpha-1)$ when $\alpha>1$, and none when $\alpha=1$.
+
+**Strategy**: A named family of candidate orders together with the hypotheses of any **conditional bound** they are meant to inherit; `reuse` and `recompute` are the two of the MTTKRP path. A strategy is neither a **recomputation rule** nor a proof.
 
 **Recompute**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission, which the **recomputation rule** grants. The MTTKRP box recompute makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`recompute_x_in_box`); no $x$ is stored or loaded. A box of all rows makes each product once, so every rule accepts it.
 

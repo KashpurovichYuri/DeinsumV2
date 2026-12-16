@@ -7,9 +7,13 @@ and has a remaining touch. The completed point *set* thus determines all
 crossing words and all ready successors, irrespective of prefix order.
 
 Every order here is strict: each point runs once, as under
-``recomputation=False``. Its trace is also legal under the default rule, but a
-minimum found here is not a minimum there, since a permitted intermediate may
-be discarded and made again in fewer words.
+``recomputation=False``. Its trace is also legal under the default rule. The
+compulsory-traffic threshold is the same under both rules: at that traffic no
+intermediate is stored or loaded, and deleting every pass before the last
+complete one leaves a strict trace of the same traffic and no larger peak
+(research note 4). A least traffic at any other capacity is not necessarily a
+minimum under the default rule, where a permitted intermediate may be made
+again.
 """
 
 from collections import Counter
@@ -46,7 +50,7 @@ def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
 
     Enumerates reachable sets, exponential in the scalar work; tiny domains only.
     The witness uses a single group with no preloads in ``emit_moves_for_grouped_updates``.
-    Each point runs once, so a permitted recomputation may fit fewer words than this.
+    The threshold is the same under the default rule, as the module docstring explains.
 
     >>> from deinsum import fusion
     >>> result = min_capacity_at_compulsory_traffic(fusion(1, 1, 1))

@@ -6,7 +6,8 @@
 ({'C': [[-7]]}, 4, 1, 3)
 """
 
-from .bounds import three_projection_bound
+from .bounds import PhaseBound, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
+from .covers import WorkCap, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import DagExcerpt, Dependency, dependency_excerpt
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
@@ -26,8 +27,8 @@ __all__ = [
     "Access", "DagExcerpt", "Dependency", "Move", "Point", "Program", "Replay", "Statement", "Threshold", "Word",
     "best_feasible_candidate_by_replay", "box_updates", "candidate_schedules", "consume_each_h", "dependency_excerpt",
     "emit_moves_for_grouped_updates", "fusion", "gemm", "legal_orders", "live_counts",
-    "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "peak_histogram",
-    "recompute_h_after_split", "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates",
-    "reuse_each_x_across_rows", "schedule_in_statement_order",
-    "store_x_then_tile_u", "three_projection_bound", "tile_gemm_output",
+    "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "peak_histogram", "phase_bound",
+    "phase_bounds", "phase_local_holds", "recompute_h_after_split", "recompute_h_in_place", "recompute_x_in_box",
+    "replay", "replay_candidates", "reuse_each_x_across_rows", "schedule_in_statement_order",
+    "store_x_then_tile_u", "three_projection_bound", "tile_gemm_output", "uncovered_axes", "WorkCap",
 ]

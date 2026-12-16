@@ -66,7 +66,7 @@ def tile_gemm_output(program: Program, width: int) -> Iterator[Move | Point]:
 
 def demonstrate() -> None:
     """Print tiny exact evidence and compare the eight-by-eight bound with a replay."""
-    from ..bounds import three_projection_bound
+    from ..bounds import phase_bounds, three_projection_bound
     from ..exact import min_capacity_at_compulsory_traffic, peak_histogram
     from ..replay import replay
     from ..schedules import emit_moves_for_grouped_updates
@@ -80,5 +80,6 @@ def demonstrate() -> None:
     program = gemm(8, 8, 8)
     matrix = [[1] * 8 for _ in range(8)]
     tiled = replay(program, {"A": matrix, "B": matrix}, 8, tile_gemm_output(program, 2))
-    print("8-by-8 at S=8: phase lower bound", three_projection_bound(program, "C", 8),
-          "; tiled schedule traffic", tiled.traffic)
+    strongest = phase_bounds(program, "C", 8)[0]
+    print(f"8-by-8 at S=8: phase lower bound {three_projection_bound(program, 'C', 8)} at X=24 and {strongest.value}"
+          f" at the strongest integer budget X={strongest.budget}; tiled schedule traffic {tiled.traffic}")

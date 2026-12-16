@@ -227,7 +227,7 @@ def _cost(run: Replay | None) -> str:
 
 def demonstrate() -> None:
     """Print the hand schedules of both rules beside each other, the tiny threshold and the bounds."""
-    from ..bounds import three_projection_bound
+    from ..bounds import phase_bounds, phase_local_holds
     from ..exact import min_capacity_at_compulsory_traffic
     from ..replay import replay
     from ..schedules import best_feasible_candidate_by_replay, emit_moves_for_grouped_updates, replay_candidates
@@ -264,6 +264,9 @@ def demonstrate() -> None:
     print("Reference, not a trace: upstream selects the fused group by comparing costs at S=10000 and extents 100000;")
     print("its continuous box (2,2,2,2) does 16 updates on 20 budgeted words, 8 of them i*l;")
     print("as a sequential trace that box moves 4416 words and needs 10, not the S=8 it was proposed for.")
-    for budget in (20, 24):
-        print(f"Joint phase lower bound (all extents 8, S=8, X={budget}):",
-              three_projection_bound(large, "u", 8, budget=budget))
+    for budget in (None, 20):
+        for bound in phase_bounds(large, "u", 8, budget=budget):
+            print(f"8^4 at S=8, X={bound.budget}: lower bound {bound.value}, {bound.cap} updates per phase | {bound.scope}")
+    for label, trace in [("recompute x in 4x1, w per step", recompute_x_in_box(large, 4, 1, hold={"w": "jk"})),
+                         ("store x, tile u 2x2", store_x_then_tile_u(large, 2, 2))]:
+        print(f"Phase-local premise on {label}:", [phase_local_holds(large, "u", trace, 8, x) for x in (19, 20, 22)])
