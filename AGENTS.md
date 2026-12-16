@@ -96,3 +96,13 @@ under `skills` in `~/.config/opencode/opencode.jsonc`, and the project configura
 [`opencode.jsonc`](opencode.jsonc) names no path. That file also sets when context is
 compacted: once the conversation reaches 400,000 tokens with a one-million-token
 window.
+
+Write every commit message as the same two parts, so the log reads as a list of like
+entries. The subject is an imperative verb and what the commit changed, its one or two
+largest changes, within 50 characters. The body, when the commit changed more than that or
+the diff leaves a question, names the rest and says why the repository needed the change,
+in at most three sentences. Write for a reader who has the repository and nothing else: name
+kinds, not instances. A host, an account, a path, a date, a commit hash, a review round or a
+count is an instance; the records, tickets and handoff keep those, and a message points to
+them by name at most. A recurring kind of commit keeps its subject, so every recapture of
+the records is `Recapture the records`.
