@@ -46,7 +46,7 @@ def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
 
     Enumerates reachable sets, exponential in the scalar work; tiny domains only.
     The witness uses a single group with no preloads in ``emit_moves_for_grouped_updates``.
-    Each point runs once, so a permitted remake may fit fewer words than this.
+    Each point runs once, so a permitted recomputation may fit fewer words than this.
 
     >>> from deinsum import fusion
     >>> result = min_capacity_at_compulsory_traffic(fusion(1, 1, 1))

@@ -106,7 +106,7 @@ def _output_boxes(program: Program, rows: int, columns: int) -> Iterable[tuple[r
             yield range(i0, min(i0 + rows, program.extents["i"])), range(l0, min(l0 + columns, program.extents["l"]))
 
 
-def _remake_group(program: Program, rows: range, columns: range) -> Iterator[Point]:
+def _recompute_group(program: Program, rows: range, columns: range) -> Iterator[Point]:
     """Yield one box's order: at each step and column, the product and then the updates of the box's rows."""
     for j, k in product(range(program.extents["j"]), range(program.extents["k"])):
         for l in columns:
@@ -115,7 +115,7 @@ def _remake_group(program: Program, rows: range, columns: range) -> Iterator[Poi
                 yield program.point("u", i=i, j=j, k=k, l=l)
 
 
-def _remake_by_hand(program: Program, rows: range, columns: range) -> Iterator[Move | Point]:
+def _recompute_by_hand(program: Program, rows: range, columns: range) -> Iterator[Move | Point]:
     """Own the moves of one box: its outputs stay resident and each product is made beside the row updates that read it."""
     for j in range(program.extents["j"]):
         for l in columns:
@@ -140,7 +140,7 @@ def _remake_by_hand(program: Program, rows: range, columns: range) -> Iterator[M
             yield Move("drop", Word("u", (i, l)))
 
 
-def remake_x_in_box(program: Program, rows: int, columns: int, *, moves: str = "hand") -> Iterator[Move | Point]:
+def recompute_x_in_box(program: Program, rows: int, columns: int, *, moves: str = "hand") -> Iterator[Move | Point]:
     """Make each product again inside the box of outputs that consumes it.
 
     The program must be the declaration that ``mttkrp`` builds. One box covers
@@ -157,16 +157,16 @@ def remake_x_in_box(program: Program, rows: int, columns: int, *, moves: str = "
     >>> from deinsum import replay
     >>> p = mttkrp(2, 2, 2, 2)
     >>> data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
-    >>> replay(p, data, 7, remake_x_in_box(p, 2, 1))
+    >>> replay(p, data, 7, recompute_x_in_box(p, 2, 1))
     Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=28, writes=4, peak=7, updates=24)
     """
     _check_mttkrp(program)
     _check_box(rows, columns)
     boxes = list(_output_boxes(program, rows, columns))
     if moves == "hand":
-        return chain.from_iterable(_remake_by_hand(program, r, c) for r, c in boxes)
+        return chain.from_iterable(_recompute_by_hand(program, r, c) for r, c in boxes)
     if moves == "emitter":
-        return emit_moves_for_grouped_updates(program, (_remake_group(program, r, c) for r, c in boxes))
+        return emit_moves_for_grouped_updates(program, (_recompute_group(program, r, c) for r, c in boxes))
     raise ValueError('moves must be "hand" or "emitter"')
 
 

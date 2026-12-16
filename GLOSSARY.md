@@ -72,11 +72,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved.
 
-**Hand schedule**: A **schedule** whose moves are written for one declaration instead of coming from the emitter: the tiled GEMM, the one-extra-read witness and the box remake with `moves="hand"`. Where the emitter keeps a word from first to last touch, a hand schedule can release it sooner and read it again, to need fewer words.
+**Hand schedule**: A **schedule** whose moves are written for one declaration instead of coming from the emitter: the tiled GEMM, the one-extra-read witness and the box recompute with `moves="hand"`. Where the emitter keeps a word from first to last touch, a hand schedule can release it sooner and read it again, to need fewer words.
 
 **Statement order**: All updates of the first statement in its default loop order, then those of the next. Taken as one group it retains each intermediate in fast memory until its last use; taken as one group per statement it stores and releases each one, and the consumer loads it back.
 
-**Materialize**: Store an **intermediate** in slow memory as it is produced and load it back where it is consumed. To retain it is to keep it in fast memory instead; to **remake** it is to make it again from its inputs.
+**Materialize**: Store an **intermediate** in slow memory as it is produced and load it back where it is consumed. To retain it is to keep it in fast memory instead; to **recompute** it is to make it again from its inputs.
 
 **Exhaustive search**: Trying every legal **schedule** of a tiny program to find a true minimum. Its cost grows exponentially with the work, so it is a reference for tiny instances only. The search covers the **strict** rule; its orders remain legal under the default rule, but its minima are not minima there. A result of the search is a **witness**, confirmed by **replay**.
 
@@ -94,7 +94,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Computational intensity**: Work per word moved, with work measured here in scalar multiply–accumulate updates. The GEMM **phase** argument bounds updates per *charged* word in a full phase; the last phase can be shorter.
 
-## Boxes, slabs and remaking
+## Boxes, slabs and recomputing
 
 **Box**: A rectangular set of one statement's outputs: for each free axis a set of consecutive indices, clipped at the extent. Its updates, visited reduction step by reduction step in the declared order, form a legal **order** wherever the box lies (`box_updates`).
 
@@ -104,7 +104,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Row block, column block**: The consecutive sets of $r$ rows $i$ and $c$ columns $l$ that tile a MTTKRP output, the last set clipped. Each product belongs to one column and is made once per row block.
 
-**Remake**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission. The MTTKRP box remake makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`remake_x_in_box`); no $x$ is stored or loaded.
+**Recompute**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission, which the **recomputation rule** grants. The MTTKRP box recompute makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`recompute_x_in_box`); no $x$ is stored or loaded.
 
 **Product, factor, producer, consumer**: In MTTKRP the product is the intermediate $x[j,k,l]=v[j,l]\,w[k,l]$, made from the factors $v$ and $w$ in one update. The statement that writes a tensor is its producer; a statement that reads it is a consumer.
 

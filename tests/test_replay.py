@@ -166,7 +166,7 @@ DEAD_DATA = {"a": 2, "b": -3, "c": 5, "d": 7, "e": 11}
 
 
 class ValueVersionTest(unittest.TestCase):
-    def test_remaking_x_fits_three_words_where_the_compute_once_order_needs_four(self):
+    def test_recomputing_x_fits_three_words_where_the_compute_once_order_needs_four(self):
         self.assertEqual(replay(POWERS, {"a": 2}, 3, REMADE_X, recomputation={"x": True}),
                          Replay({"y": 64}, 1, 1, 3, 5))
         for rule in (False, {}, {"u": True}):

@@ -20,21 +20,21 @@ def stores(trace):
 
 
 class ScheduleTests(unittest.TestCase):
-    def test_candidate_comparison_measures_a_remake_only_under_permission(self):
+    def test_candidate_comparison_measures_a_recompute_only_under_permission(self):
         p = mttkrp(2, 2, 2, 2)
         data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
 
-        def remake():
+        def recompute():
             """Make x[0,0,0] again after the stored statement order has finished."""
             stored = schedule_in_statement_order(p, release_between_statements=True)
             return chain(stored, (Move("load", Word("v", (0, 0))), Move("load", Word("w", (0, 0))),
                                   p.point("x", j=0, k=0, l=0)))
 
-        # The prescribed order transfers 24 + 12 words in 24 updates; the remake adds two reads and one update.
-        self.assertEqual(best_feasible_candidate_by_replay(p, data, 10, [("remake", remake())]),
-                         ("remake", Replay({"u": [[58, 39], [67, 49]]}, 26, 12, 10, 25)))
+        # The prescribed order transfers 24 + 12 words in 24 updates; the recompute adds two reads and one update.
+        self.assertEqual(best_feasible_candidate_by_replay(p, data, 10, [("recompute", recompute())]),
+                         ("recompute", Replay({"u": [[58, 39], [67, 49]]}, 26, 12, 10, 25)))
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):
-            best_feasible_candidate_by_replay(p, data, 10, [("remake", remake())], recomputation=False)
+            best_feasible_candidate_by_replay(p, data, 10, [("recompute", recompute())], recomputation=False)
 
     def test_traffic_and_peak_tie_is_broken_by_fewer_updates(self):
         p = fusion(2, 2, 2)
