@@ -8,31 +8,31 @@ note. The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 [tickets](tickets/). The implementation plan for 07 is outside the
 repository; where it and the tickets differ, the tickets win.
 
-- `main` holds 07/01 in two commits, the first part of 07/02 in three (code,
-  glossary, this note). Nothing after `9c63457` is pushed: an agent's process
-  has no SSH agent, so the user pushes before pulling anywhere else. The
-  review range of 07 starts at `e567877`, the last commit before its first.
-- **07/01 is done** in `2178cb3` and `2c56fed`. `replay` takes
-  `recomputation=True`, `False` or a mapping, resolves it once in
-  `resolve_rule` and reports `Replay.updates`. Every value in the plan's
-  section 3.3 is reproduced, and under `False` the old and the new replay
-  agree on 156,892 traces. The ticket still reads `approved; blocked`.
+- `main` holds 07/01, the first part of 07/02 and this note in the commits
+  after `e567877`. Nothing after `9c63457` is pushed: an agent's process has
+  no SSH agent, so the user pushes before pulling anywhere else. The review
+  range of 07 starts at `e567877`, the last commit before its first.
+- **07/01 is done** in `2178cb3` and `2c56fed`, and its record is closed in
+  `dcf406a`. `replay` takes `recomputation=True`, `False` or a mapping,
+  resolves it once in `resolve_rule` and reports `Replay.updates`. Every
+  value in the plan's section 3.3 is reproduced, and under `False` the old
+  and the new replay agree on 156,892 traces.
 - **07/02 is measured, not finished**; its code is in `e8fe8b5`. The emitter
   releases at a group split by whether the next touch is a read or a fresh
   definition and consults `resolve_rule`:
   `emit_moves_for_grouped_updates(..., recomputation=True)`. Under `False`
   its trace is byte-identical to the old one on 376 traces. Added:
   `box_updates`, `replay_candidates`,
-  `remake_x_in_box(..., moves="hand" | "emitter")` and
+  `recompute_x_in_box(..., moves="hand" | "emitter")` and
   `store_x_then_tile_u`. Not built: dedicated tests beyond four doctests,
   the two named fusion traces, the printed tables, the README rows.
 - **Every value in the plan's section 4.4 is reproduced by the real code.**
-  Its remake sentence admits two readings. All products of a step first and
-  then the updates gives peaks of 11 and 23 words for the 2×2 box at 2⁴ and
-  the 1×2 box at 8⁴; one column at a time, the product and then that
+  Its recompute sentence admits two readings. All products of a step first
+  and then the updates gives peaks of 11 and 23 words for the 2×2 box at 2⁴
+  and the 1×2 box at 8⁴; one column at a time, the product and then that
   column's rows, gives 12 and 22, the plan's values and all its other peaks.
   The code takes the second reading, which is also the order of the hand
-  moves.
+  moves; the plan's section 8 records it.
 - Package, `src/deinsum/`: 96 tests pass from the repository root with
   `PYTHONPATH=src conda run -n deinsum-upstream-soap python -m unittest
   discover -s tests`; 79 before 07. A bare `python` is 2.7 and `conda run`
@@ -56,40 +56,44 @@ traces have no names yet.
 
 ### When making `x` again helps
 
-The `S=8` table alone reads as if remaking never helped at eight: storing
-`x` and tiling `u` moves 5,248 words and the two remakes that fit 6,464 and
-6,720. That holds for one capacity. The 06 record measured no traffic.
-Upstream's estimator selected the fused group by comparing, at the consumer's
-node, the consumer alone with the fused group: it puts `S` to 10000 and each
-extent to 100000 and keeps the larger group unless 1.2 times the smaller's
-cost is below the larger's (`compare_st` in the pinned `utils.py`, called
-from `calculate_IO_of_SDG`). At `S=8` its own leading terms rate the fused
-group slightly worse: `3N⁴/S^(2/3) = 3,072` against `N³/S + 2N⁴/√S = 2,960`
-for the two groups separately; they cross near `S = (3/2)⁶ ≈ 11.4`.
+The `S=8` table alone reads as if recomputing never helped at eight: storing
+`x` and tiling `u` moves 5,248 words and the two recomputing schedules that
+fit 6,464 and 6,720. That holds for one capacity. The 06 record measured no
+traffic. Upstream's estimator selected the fused group by comparing, at the
+consumer's node, the consumer alone with the fused group: it puts `S` to
+10000 and each extent to 100000 and keeps the larger group unless 1.2 times
+the smaller's cost is below the larger's (`compare_st` in the pinned
+`utils.py`, called from `calculate_IO_of_SDG`). At `S=8` its own leading
+terms rate the fused group slightly worse: `3N⁴/S^(2/3) = 3,072` against
+`N³/S + 2N⁴/√S = 2,960` for the two groups separately; they cross near
+`S = (3/2)⁶ ≈ 11.4`.
 
 The best fitting schedule of each kind at 8⁴ turns about there (`sweep.py`:
 8×8 boxes in both move policies, the stored-`x` tiles and the rank slabs;
 traffic, then the words it needs):
 
-| `S` | best that repeats nothing | best that remakes |
+| `S` | best that repeats nothing | best that recomputes `x` |
 |---|---|---|
-| 8 | store `x`, tile `u` 2×2: 5,248 (7) | remake 2×1, hand: 6,464 (7) |
-| 9 | tile `u` 3×2: 4,736 (9) | remake 3×1, hand: 5,888 (9) |
-| 10 | tile `u` 3×2: 4,736 (9) | remake 2×2, hand: 4,416 (10) |
-| 11–12 | tile `u` 4×2: 4,224 (11) | remake 2×2, hand: 4,416 (10) |
-| 13–14 | tile `u` 4×2: 4,224 (11) | remake 3×2, hand: 3,840 (13) |
-| 16–20 | tile `u` 4×3: 3,712 (16) | remake 4×2, hand: 3,264 (16) |
-| 22–24 | tile `u` 4×4: 3,200 (21) | remake 4×3, hand: 2,752 (21) |
-| 26 | tile `u` 4×4: 3,200 (21) | remake 4×4, hand: 2,240 (26) |
-| 28–32 | remake 8×2, hand: 2,688 (28) | remake 4×4, hand: 2,240 (26) |
-| 64 | remake 8×4, hand: 1,664 (46) | remake 4×4, emitter: 1,344 (57) |
-| 256 | rank slab 8: 704 (145) | remake 8×8: 704 (145) |
+| 8 | store `x`, tile `u` 2×2: 5,248 (7) | recompute in 2×1, hand: 6,464 (7) |
+| 9 | tile `u` 3×2: 4,736 (9) | recompute in 3×1, hand: 5,888 (9) |
+| 10 | tile `u` 3×2: 4,736 (9) | recompute in 2×2, hand: 4,416 (10) |
+| 11–12 | tile `u` 4×2: 4,224 (11) | recompute in 2×2, hand: 4,416 (10) |
+| 13–14 | tile `u` 4×2: 4,224 (11) | recompute in 3×2, hand: 3,840 (13) |
+| 16–20 | tile `u` 4×3: 3,712 (16) | recompute in 4×2, hand: 3,264 (16) |
+| 22–24 | tile `u` 4×4: 3,200 (21) | recompute in 4×3, hand: 2,752 (21) |
+| 26 | tile `u` 4×4: 3,200 (21) | recompute in 4×4, hand: 2,240 (26) |
+| 28–32 | recompute in 8×2, hand: 2,688 (28) | recompute in 4×4, hand: 2,240 (26) |
+| 64 | recompute in 8×4, hand: 1,664 (46) | recompute in 4×4, emitter: 1,344 (57) |
+| 256 | rank slab 8: 704 (145) | recompute in 8×8: 704 (145) |
 
-- A remake wins at `S=10` and at every capacity tried from 13 to 128, and at
-  none of 8, 9, 11 and 12; from 256 the two coincide at 704, the compulsory
-  traffic. It needs `rows·columns + rows + columns + 2` words where the
-  stored-`x` tile needs `rows·columns + columns + 1`, so at equal capacity
-  its box is smaller: 2×1 against 2×2 at `S=8`.
+- A schedule that recomputes `x` wins at `S=10` and at every capacity tried
+  from 13 to 128, and at none of 8, 9, 11 and 12; from 256 the two coincide
+  at 704, the compulsory traffic. It needs
+  `rows·columns + rows + columns + 2` words where the stored-`x` tile needs
+  `rows·columns + columns + 1`, so at equal capacity its box is smaller: 2×1
+  against 2×2 at `S=8`.
+- Decided: the 8⁴ table of the ticket shows `S = 8, 9, 10, 11, 12, 13, 16, 26`,
+  in each the best schedule of each kind that fits, with the box named.
 - From `S=28` the best schedule that repeats nothing is itself the fused
   order, each product made once for all rows. Fusion needs no repetition to
   beat storing `x`.
@@ -183,8 +187,8 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 1. Push, then pull on the development machine after removing its untracked
    `observed/` copies.
 2. Finish [07/02](tickets/07-recomputation/02-hand-schedules.md) from the
-   state above, once the questions below are answered: the tests, the named
-   fusion traces, the printed tables and the README rows.
+   state above: the tests, the named fusion traces, the printed tables and
+   the README rows. Each open question below has a default.
 3. [07/03](tickets/07-recomputation/03-phase-proofs.md), with bounds at the
    capacities of the sweep.
 4. Review the 07 commit range with `code-review`, from `e567877`. At that
@@ -193,72 +197,59 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 
 ## Questions for the user
 
-All open. Each gives the default I would take.
+Fourteen are open, each with the default I would take; the rest are decided
+below.
 
 **Finishing 07/02**
 
-1. Which capacities should the 8⁴ table show? The ticket names `S=8`; the
-   sweep turns at 10 and 13. Default: `S = 8, 9, 10, 11, 12, 13, 16, 26`.
-2. Should the 8⁴ rows be the best of each family over every box, as in the
-   sweep, or the fixed boxes the plan lists? Default: best of each family,
-   naming the box that won.
-3. "Remake" is a word of this session; the spec names its two strategies
-   `reuse` and `recompute`. Rename `remake_x_in_box` to
-   `recompute_x_in_box`, and the glossary entry to match? Default: rename.
-4. `replay_candidates` is not in the plan. Keep it public in `schedules.py`,
-   or keep that logic inside the kernels? Default: keep.
-5. `remake_x_in_box(..., moves="hand" | "emitter")` is one function with a
+1. `recompute_x_in_box(..., moves="hand" | "emitter")` is one function with a
    keyword and `hand` the default, or two functions? Default: keep.
-6. For the fusion rows to be reproducible by name, `kernels/fusion.py` gains
+2. For the fusion rows to be reproducible by name, `kernels/fusion.py` gains
    two traces: a redundant pass with the operands resident, and a split
-   followed by a remake. Default: add both.
-7. Is publishing the tables in `python -m deinsum mttkrp` and `fusion` and
-   in the README enough, or is a note under `papers/notes/` wanted before
-   note 4? Default: the command and the README; note 4 takes them in 07/03.
-8. The plan labels the 2×1 and 2×2 remake rows at 2⁴ "default rule", but one
-   row block covers all rows there, so they repeat nothing and replay
+   followed by a recompute. Default: add both.
+3. Is publishing the tables in `python -m deinsum mttkrp` and `fusion` and in
+   the README enough, or is a note under `papers/notes/` wanted before note
+   4? Default: the command and the README; note 4 takes them in 07/03.
+4. The plan labels the 2×1 and 2×2 recompute rows at 2⁴ "default rule", but
+   one row block covers all rows there, so they repeat nothing and replay
    accepts them under `False`. Report them as legal under either rule?
    Default: yes.
-9. Add the two rows the plan omits at 2⁴, hand 1×1 (44 words of traffic in
+5. Add the two rows the plan omits at 2⁴, hand 1×1 (44 words of traffic in
    5) and hand 2×2 (24 in 10)? Default: add.
-10. Beside the reference row, state that upstream's selection is made at
-    `S=10000` and extents `100000`, and that its 20-word budget holds only
-    with `i·l`? Default: state both.
+6. Beside the reference row, state that upstream's selection is made at
+   `S=10000` and extents `100000`, and that its 20-word budget holds only
+   with `i·l`? Default: state both.
 
-**The plan file**, outside the repository and corrected only on request
+**The plan file**, outside the repository. Its section 8 records what follows;
+the questions are whether to change the older sections themselves.
 
-11. Section 4.3: reword the remake sentence to one column at a time?
-12. Section 4.3 says "`k` cannot be tiled under the ordered reduction,
-    wherever the block is placed". A `k` block across all `j` is rejected;
-    nested inside `j` it is the declared order itself. Correct the sentence?
-13. Section 3 for 07/01: only the `dead` row was corrected. The snapshot
-    row, the drop-rule wording, the README `replay` row, `test_mttkrp.py`
-    and the `dead` row's capacity are still as first written. Bring them in
-    line?
+7. Section 4.3: reword its recompute sentence to one column at a time?
+8. Section 4.3 says "`k` cannot be tiled under the ordered reduction,
+   wherever the block is placed". A `k` block across all `j` is rejected;
+   nested inside `j` it is the declared order itself. Correct the sentence?
+9. Section 3 for 07/01: only the `dead` row was corrected. The snapshot
+   row, the drop-rule wording, the README `replay` row, `test_mttkrp.py`
+   and the `dead` row's capacity are still as first written. Bring them in
+   line?
 
 **Records and process**
 
-14. Ticket 07/01 is still `approved; blocked` with its boxes unticked, and
-    07/02 names it as a blocker. Close each ticket with its own small commit
-    as its work lands, or all three after the 07 review? Default: each as it
-    lands.
-15. Under `False`, 84 mutated traces whose producer point was deleted now
+10. Under `False`, 84 mutated traces whose producer point was deleted now
     say `nonresident operand` where before they said `out-of-order read of
-    unfinished`, as the plan's section 3.1 orders the checks. Keep?
-16. The plan names two subjects for a complete 07/02. Its code now sits in
-    one commit made halfway. Does the remainder take the plan's second
-    subject, `Compare hand schedules under both rules`? Default: yes.
-17. The plan's prototype script is not on this machine. Keep it somewhere a
-    session can read it, or retire it now that every value is reproduced?
-18. The rule is a fresh session per ticket; 07/02 was started in the 07/01
+    unfinished`, as the plan's section 3.1 orders the checks. The closure of
+    07/01 records it as a fact. Keep it? Default: keep.
+11. The plan names two subjects for a complete 07/02. Its code now sits in
+    commits made halfway. Does the remainder take the plan's second subject,
+    `Compare hand schedules under both rules`? Default: yes.
+12. The rule is a fresh session per ticket; 07/02 was started in the 07/01
     session. Resume its remainder in a fresh session? Default: yes.
 
 **For 07/03**
 
-19. Add bounds at the capacities of the sweep, so the measured turn can be
+13. Add bounds at the capacities of the sweep, so the measured turn can be
     compared with the bound's. At `S=8` both hand schedules are far above
     both bounds.
-20. Note 4's attained finite box against the continuous budget can use the
+14. Note 4's attained finite box against the continuous budget can use the
     upstream tile as a sequential trace: 4,416 words in 10 at 8⁴, against
     the continuous 3,072 at `S=8`. Use it?
 
@@ -326,9 +317,9 @@ tickets 01 to 04 against the records.
 
 ## Decisions taken on 2026-12-16 for 07/01 and 07/02
 
-Applied in the 07 commits. The first three were agreed in conversation; the
-remake order was identified against the plan's values on the user's
-suggestion, and the strict emitter is the plan's own requirement.
+Applied in the 07 commits. Most were agreed in conversation; the recompute
+order was identified against the plan's values on the user's suggestion, and
+the strict emitter is the plan's own requirement.
 
 - **Dead work.** For `x=a*b; y=x*c; dead=d*e` the plan expected
   `updates == 5` with `program.work == 4`; agreed: 4 and 3, and the plan's
@@ -339,10 +330,21 @@ suggestion, and the strict emitter is the plan's own requirement.
   order of checks, residency before version, was kept.
 - **Snapshot.** A rule mapping is read once, before the trace is consumed; a
   test edits it during consumption and sees no change in the decisions.
-- **Remake order.** One column at a time: the product, then that column's
+- **Recompute order.** One column at a time: the product, then that column's
   rows. It reproduces the plan's peaks and is the order of the hand moves.
 - **Strict emitter.** Under `False` the emitter's trace stays byte-identical
   to the one before 07.
+- **Capacities.** The 8⁴ table shows `S = 8, 9, 10, 11, 12, 13, 16, 26`, in
+  each the best schedule of each kind that fits.
+- **Recompute, not remake.** The spec names its two strategies `reuse` and
+  `recompute`, so the operation is `recompute_x_in_box` and the documents
+  say recompute.
+- **`replay_candidates`** stays public in `schedules.py`; section 4.2 of the
+  plan names it.
+- **Prototype.** Retired. Every value it gave is reproduced by the real
+  code, and it is not on this machine.
+- **Records.** A ticket closes as its work lands: 07/01 is closed, and the
+  status of 07/02 points here.
 
 ## Design notes carried into 08
 
