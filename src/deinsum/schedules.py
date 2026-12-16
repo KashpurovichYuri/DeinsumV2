@@ -1,6 +1,6 @@
 """Turn a proposed finite order into explicit loads, stores and releases."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from itertools import chain, product
 from typing import TypeVar
@@ -36,7 +36,7 @@ def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[
 
 def emit_moves_for_grouped_updates(
     program: Program, groups: Iterable[Iterable[Point]], preload: Iterable[Word] = (),
-    *, recomputation: Rule = True,
+    *, recomputation: Rule = True, hold: Mapping[str, str] | None = None,
 ) -> Iterator[Move | Point]:
     """Use each group's words from first to last touch; release them before the next group.
 
@@ -48,16 +48,33 @@ def emit_moves_for_grouped_updates(
     first-group input preloads can increase peak. Replay independently checks
     the generated moves, order and capacity.
 
+    ``hold`` narrows residency inside a group with one span per tensor: a
+    word of a named tensor is released after a use once its next use in the
+    group differs in an axis of the span, and loaded again there. A tensor
+    that is not named keeps the first-to-last-touch rule, so ``hold=None``
+    gives the same trace as before this keyword existed.
+
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
     >>> trace = list(emit_moves_for_grouped_updates(p, [p.points("h"), p.points("y")]))
     >>> [x.action for x in trace if isinstance(x, Move) and x.word.array == "h"]
     ['store', 'drop', 'load', 'drop']
+    >>> q = fusion(1, 2, 2)
+    >>> order = [point for name in ("h", "y") for point in q.points(name)]
+    >>> def v_moves(**options):
+    ...     return [(op.action, *op.word.indices) for op in emit_moves_for_grouped_updates(q, [order], **options)
+    ...             if isinstance(op, Move) and op.word.array == "v"]
+    >>> v_moves()  # v[0] is read at k=0 of both j, so it stays until the second.
+    [('load', 0), ('load', 1), ('drop', 0), ('drop', 1)]
+    >>> v_moves(hold={"v": "j"})  # The next use is at another j: release, then load again.
+    [('load', 0), ('drop', 0), ('load', 1), ('drop', 1), ('load', 0), ('drop', 0), ('load', 1), ('drop', 1)]
     """
     groups = [tuple(group) for group in groups]
     permitted = resolve_rule(program, recomputation)
+    spans = _check_hold(program, hold)
     touches = [Counter(w for point in group for w in program.words(point)) for group in groups]
     after = _touched_after(program, groups)
+    within = _uses_within(program, groups, spans) if spans else [None] * len(groups)
     resident = set()
     dirty = set()
     for w in preload:
@@ -65,8 +82,8 @@ def emit_moves_for_grouped_updates(
             raise ValueError("preload requires a distinct input used in the first group")
         yield Move("load", w)
         resident.add(w)
-    for group, remaining, later in zip(groups, touches, after):
-        for point in group:
+    for group, remaining, later, uses in zip(groups, touches, after, within):
+        for position, point in enumerate(group):
             left, right, dest = program.words(point)
             needs = [left, right]
             if point != program.producer(dest, 0):
@@ -88,6 +105,54 @@ def emit_moves_for_grouped_updates(
                     yield Move("drop", w)
                     resident.remove(w)
                     dirty.discard(w)
+            for w in dict.fromkeys((left, right, dest)):
+                if w in resident and w.array in spans and not _within_span(uses[w], position):
+                    if w in dirty and uses[w][_position(uses[w], position) + 1][2] == "read":
+                        yield Move("store", w)
+                    yield Move("drop", w)
+                    resident.remove(w)
+                    dirty.discard(w)
+
+
+def _check_hold(program: Program, hold: Mapping[str, str] | None) -> dict[str, str]:
+    """Check that each span names a declared tensor and axes of the declaration."""
+    if hold is None:
+        return {}
+    for name, axes in hold.items():
+        if name not in program.tensors or not isinstance(axes, str) or not set(axes) <= program.extents.keys():
+            raise ValueError(f"expected a span of declared axes for a declared tensor, not {name!r}: {axes!r}")
+    return dict(hold)
+
+
+def _uses_within(program: Program, groups: Sequence[Sequence[Point]], spans: Mapping[str, str]) -> list[dict[Word, list]]:
+    """List, per group, each use of a spanned word as its position, its span's coordinates and its kind."""
+    uses = []
+    for group in groups:
+        here = defaultdict(list)
+        for position, point in enumerate(group):
+            left, right, dest = program.words(point)
+            kinds = {left: "read", right: "read"}
+            kinds.setdefault(dest, "fresh" if program.reduction_step(point) == 0 else "read")
+            for word, kind in kinds.items():
+                axes = spans.get(word.array)
+                if axes:
+                    coordinates = dict(zip(program.axes[point.statement], point.indices, strict=True))
+                    if not set(axes) <= coordinates.keys():
+                        raise ValueError(f"span {axes!r} of {word.array} names an axis that statement {point.statement!r} does not have")
+                    here[word].append((position, {axis: coordinates[axis] for axis in axes}, kind))
+        uses.append(here)
+    return uses
+
+
+def _position(uses: Sequence[tuple], position: int) -> int:
+    """Find the index of the use at one position of the group."""
+    return [use[0] for use in uses].index(position)
+
+
+def _within_span(uses: Sequence[tuple], position: int) -> bool:
+    """Report whether the use after one position keeps every axis of the span."""
+    n = _position(uses, position) + 1
+    return n == len(uses) or uses[n][1] == uses[n - 1][1]
 
 
 def box_updates(

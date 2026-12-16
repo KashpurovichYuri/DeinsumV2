@@ -4,8 +4,7 @@ from itertools import chain, product
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, consume_each_h,
-    emit_moves_for_grouped_updates, fusion, mttkrp, replay, reuse_each_x_across_rows, schedule_in_statement_order,
+    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -17,6 +16,11 @@ def points(trace):
 def stores(trace):
     """Count the stores of a trace."""
     return sum(isinstance(op, Move) and op.action == "store" for op in trace)
+
+
+def stores_of(array, trace):
+    """Count the stores of one tensor's words in a trace."""
+    return sum(isinstance(op, Move) and op.action == "store" and op.word.array == array for op in trace)
 
 
 class ScheduleTests(unittest.TestCase):
@@ -40,23 +44,13 @@ class ScheduleTests(unittest.TestCase):
         p = fusion(2, 2, 2)
         data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
 
-        def redundant_pass():
-            """Repeat both steps of h(0,0) while their inputs are still resident, so nothing is read again."""
-            order = []
-            for i, j in product(range(2), repeat=2):
-                steps = [p.point("h", i=i, j=j, k=k) for k in range(2)]
-                order.extend(steps * 2 if (i, j) == (0, 0) else steps)
-                order.append(p.point("y", i=i, j=j))
-            vectors = (Word(name, (n,)) for name in ("v", "w") for n in range(2))
-            return emit_moves_for_grouped_updates(p, [order], preload=vectors)
-
-        self.assertEqual(replay(p, data, 7, redundant_pass()), Replay({"y": [-4, 0]}, 12, 2, 7, 14))
+        self.assertEqual(replay(p, data, 7, recompute_h_in_place(p)), Replay({"y": [-4, 0]}, 12, 2, 7, 14))
         self.assertEqual(replay(p, data, 7, consume_each_h(p)), Replay({"y": [-4, 0]}, 12, 2, 7, 12))
-        for candidates in [[("consume_each_h", consume_each_h(p)), ("redundant", redundant_pass())],
-                          [("redundant", redundant_pass()), ("consume_each_h", consume_each_h(p))]]:
+        for candidates in [[("consume", consume_each_h(p)), ("recompute", recompute_h_in_place(p))],
+                          [("recompute", recompute_h_in_place(p)), ("consume", consume_each_h(p))]]:
             with self.subTest(first=candidates[0][0]):
                 best = best_feasible_candidate_by_replay(p, data, 7, candidates)
-                self.assertEqual(best, ("consume_each_h", Replay({"y": [-4, 0]}, 12, 2, 7, 12)))
+                self.assertEqual(best, ("consume", Replay({"y": [-4, 0]}, 12, 2, 7, 12)))
 
     def test_named_schedules_ignore_extent_dictionary_order(self):
         for original, data, candidate, expected in [
@@ -64,6 +58,10 @@ class ScheduleTests(unittest.TestCase):
              consume_each_h, {"y": [-36]}),
             (mttkrp(1, 2, 3, 1), {"t": [[[1, 2, 3], [4, 5, 6]]], "v": [[2], [5]], "w": [[1], [-2], [0]]},
              lambda p: reuse_each_x_across_rows(p, 1), {"u": [[-36]]}),
+            (mttkrp(1, 2, 3, 1), {"t": [[[1, 2, 3], [4, 5, 6]]], "v": [[2], [5]], "w": [[1], [-2], [0]]},
+             lambda p: store_x_then_tile_u(p, 1, 1), {"u": [[-36]]}),
+            (mttkrp(1, 2, 3, 1), {"t": [[[1, 2, 3], [4, 5, 6]]], "v": [[2], [5]], "w": [[1], [-2], [0]]},
+             lambda p: recompute_x_in_box(p, 1, 1, hold={"w": "jk"}), {"u": [[-36]]}),
         ]:
             p = Program(dict(reversed(original.extents.items())), original.statements.values(), original.outputs)
             for schedule in (candidate, schedule_in_statement_order):
@@ -91,3 +89,39 @@ class ScheduleTests(unittest.TestCase):
                 self.assertGreater(stores(released), stores(retained))
                 capacity = sum(t.size for t in p.tensors.values())
                 self.assertEqual(replay(p, data, capacity, retained).outputs, replay(p, data, capacity, released).outputs)
+
+
+class SplitAndSpanTest(unittest.TestCase):
+    data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+
+    def test_split_stores_only_what_a_later_group_reads(self):
+        p = mttkrp(2, 2, 2, 2)
+        produced = list(p.points("x"))
+
+        def boxes():
+            """Yield each output's box of the order that makes x again inside it."""
+            for i in range(2):
+                for l in range(2):
+                    yield [q for j in range(2) for k in range(2)
+                           for q in (p.point("x", j=j, k=k, l=l), p.point("u", i=i, j=j, k=k, l=l))]
+
+        read = list(schedule_in_statement_order(p, release_between_statements=True))  # The next group loads x.
+        again = list(emit_moves_for_grouped_updates(p, [produced, *boxes()]))  # The next group defines x again.
+        self.assertEqual((stores_of("x", read), stores_of("x", again)), (8, 0))
+        self.assertFalse(any(isinstance(op, Move) and op.word.array == "x" and op.action != "drop" for op in again))
+        self.assertEqual((replay(p, self.data, 12, read).writes, replay(p, self.data, 12, again).writes), (12, 4))
+        strict = list(emit_moves_for_grouped_updates(p, [produced, *boxes()], recomputation=False))
+        self.assertEqual(stores_of("x", strict), 16)  # Protected: the split, and each box whose x a later box defines again.
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            replay(p, self.data, 12, strict, False)
+
+    def test_span_rejects_what_the_declaration_does_not_have(self):
+        p = mttkrp(2, 2, 2, 2)
+        for hold, message in [("zzz", "j"), ("w", "z"), ("w", 7)]:
+            with self.subTest(hold=hold), self.assertRaisesRegex(ValueError, "span of declared axes"):
+                list(emit_moves_for_grouped_updates(p, [p.points("x")], hold={hold: message}))
+        with self.assertRaisesRegex(ValueError, "span 'i' of w names an axis that statement 'x' does not have"):
+            list(emit_moves_for_grouped_updates(p, [p.points("x")], hold={"w": "i"}))
+        q = fusion(2, 2, 2)
+        with self.assertRaisesRegex(ValueError, "span 'k' of h names an axis that statement 'y' does not have"):
+            list(emit_moves_for_grouped_updates(q, [q.points("h"), q.points("y")], hold={"h": "k"}))

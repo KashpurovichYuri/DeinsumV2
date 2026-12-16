@@ -46,6 +46,59 @@ def consume_each_h(program: Program) -> Iterator[Move | Point]:
     return emit_moves_for_grouped_updates(program, [order], preload=vectors)
 
 
+def recompute_h_in_place(program: Program) -> Iterator[Move | Point]:
+    """Run the steps of one h twice while its operands are resident, then consume it.
+
+    The program must be the declaration that ``fusion`` builds. The order is
+    that of ``consume_each_h`` with the steps of h[0,0] run twice in a row.
+    The repeated pass is legal only under the default rule or one permitting
+    h, and it re-reads nothing: the trace has the reads and writes of
+    ``consume_each_h`` and one more update per step of k.
+
+    >>> from deinsum import replay
+    >>> p = fusion(2, 2, 2)
+    >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
+    >>> replay(p, data, 7, recompute_h_in_place(p))
+    Replay(outputs={'y': [-4, 0]}, reads=12, writes=2, peak=7, updates=14)
+    """
+    _check_fusion(program)
+    order = []
+    for i in range(program.extents["i"]):
+        for j in range(program.extents["j"]):
+            steps = [program.point("h", i=i, j=j, k=k) for k in range(program.extents["k"])]
+            order.extend(steps)
+            if (i, j) == (0, 0):
+                order.extend(steps)
+            order.append(program.point("y", i=i, j=j))
+    vectors = (Word(name, (n,)) for name in ("v", "w") for n in range(program.tensors[name].size))
+    return emit_moves_for_grouped_updates(program, [order], preload=vectors)
+
+
+def recompute_h_after_split(program: Program) -> Iterator[Move | Point]:
+    """Compute all of h in one group, then make each h again just before its consumer.
+
+    The program must be the declaration that ``fusion`` builds. The split
+    stores no h and the second group makes each h again from T and v, which
+    the split released and it reads again. Each h has one consumer, so making
+    it again costs more reads than storing it would. The order is accepted by
+    the default rule or one permitting h; under ``False`` the emitter stores
+    h at the split and replay rejects the repeated steps.
+
+    >>> from deinsum import replay
+    >>> p = fusion(2, 2, 2)
+    >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
+    >>> replay(p, data, 6, recompute_h_after_split(p))
+    Replay(outputs={'y': [-4, 0]}, reads=22, writes=2, peak=6, updates=20)
+    """
+    _check_fusion(program)
+    again = []
+    for i in range(program.extents["i"]):
+        for j in range(program.extents["j"]):
+            again.extend(program.point("h", i=i, j=j, k=k) for k in range(program.extents["k"]))
+            again.append(program.point("y", i=i, j=j))
+    return emit_moves_for_grouped_updates(program, [program.points("h"), again])
+
+
 # The order printed in research note 2. It can be replayed without the search.
 TINY_WITNESS = (
     Point("h", (0, 0, 0)), Point("h", (0, 0, 1)),
@@ -57,10 +110,10 @@ TINY_WITNESS = (
 
 
 def demonstrate() -> None:
-    """Print the two hand schedules and replay the retained threshold witness."""
+    """Print the hand schedules under both rules and replay the retained threshold witness."""
     from ..exact import min_capacity_at_compulsory_traffic
     from ..replay import replay
-    from ..schedules import schedule_in_statement_order
+    from ..schedules import emit_moves_for_grouped_updates, schedule_in_statement_order
 
     p = fusion(2, 2, 2)
     inputs = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
@@ -69,3 +122,13 @@ def demonstrate() -> None:
     result = min_capacity_at_compulsory_traffic(p)
     print(f"{result.legal_orders} legal orders; threshold {result.capacity} words")
     print("Retained witness:", replay(p, inputs, 6, emit_moves_for_grouped_updates(p, [TINY_WITNESS])))
+    print("2^3: schedule | legal under | reads, writes, peak words, updates")
+    for label, legal, trace in [
+        ("consume each h", "every rule", consume_each_h(p)),
+        ("recompute h in place", "the default rule, or one permitting h", recompute_h_in_place(p)),
+        ("split, store and reload h", "every rule", schedule_in_statement_order(p, release_between_statements=True)),
+        ("split, recompute h", "the default rule, or one permitting h", recompute_h_after_split(p)),
+        ("six-word witness", "every rule", emit_moves_for_grouped_updates(p, [TINY_WITNESS])),
+    ]:
+        run = replay(p, inputs, sum(tensor.size for tensor in p.tensors.values()), trace)
+        print(f"  {label} | {legal} | {run.reads}, {run.writes}, {run.peak}, {run.updates}")

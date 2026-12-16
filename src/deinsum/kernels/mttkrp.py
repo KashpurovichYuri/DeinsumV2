@@ -1,13 +1,15 @@
 """Sequential MTTKRP on the fixed binary path in Deinsum §IV-E, Fig. 4.
 
-Run ``python3 -m deinsum mttkrp`` to compare hand schedules, select a
-rank-slab width by replay, and check the tiny compulsory-traffic threshold.
+Run ``python -m deinsum mttkrp`` to compare hand schedules under both rules,
+select a rank-slab width by replay, and check the tiny compulsory-traffic
+threshold.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain, product
 
 from ..model import Access, Move, Point, Program, Statement, Word
+from ..replay import Replay
 from ..schedules import box_updates, emit_moves_for_grouped_updates, schedule_in_statement_order
 
 
@@ -115,59 +117,36 @@ def _recompute_group(program: Program, rows: range, columns: range) -> Iterator[
                 yield program.point("u", i=i, j=j, k=k, l=l)
 
 
-def _recompute_by_hand(program: Program, rows: range, columns: range) -> Iterator[Move | Point]:
-    """Own the moves of one box: its outputs stay resident and each product is made beside the row updates that read it."""
-    for j in range(program.extents["j"]):
-        for l in columns:
-            yield Move("load", Word("v", (j, l)))
-        for k in range(program.extents["k"]):
-            for i in rows:
-                yield Move("load", Word("t", (i, j, k)))
-            for l in columns:
-                yield Move("load", Word("w", (k, l)))
-                yield program.point("x", j=j, k=k, l=l)
-                for i in rows:
-                    yield program.point("u", i=i, j=j, k=k, l=l)
-                yield Move("drop", Word("x", (j, k, l)))
-                yield Move("drop", Word("w", (k, l)))
-            for i in rows:
-                yield Move("drop", Word("t", (i, j, k)))
-        for l in columns:
-            yield Move("drop", Word("v", (j, l)))
-    for i in rows:
-        for l in columns:
-            yield Move("store", Word("u", (i, l)))
-            yield Move("drop", Word("u", (i, l)))
-
-
-def recompute_x_in_box(program: Program, rows: int, columns: int, *, moves: str = "hand") -> Iterator[Move | Point]:
+def recompute_x_in_box(
+    program: Program, rows: int, columns: int, *, hold: Mapping[str, str] | None = None,
+) -> Iterator[Move | Point]:
     """Make each product again inside the box of outputs that consumes it.
 
     The program must be the declaration that ``mttkrp`` builds. One box covers
-    ``rows`` of i and ``columns`` of l, clipped at the edges. Both move
-    policies follow one order: at each (j,k) step and each column of the box,
-    make x[j,k,l] and then update that column's rows. No x is stored and each
-    is made once per row block, so only the default recomputation rule accepts
-    a trace with more than one row block. ``moves="hand"`` keeps the box's
-    outputs resident and reads v once per j and t, w once per step, fitting
-    ``rows*columns + rows + columns + 2`` words. ``moves="emitter"`` gives each
-    box to ``emit_moves_for_grouped_updates``, whose first-to-last-touch policy
-    keeps every w of the box from its first to its last j and so reads less.
+    ``rows`` of i and ``columns`` of l, clipped at the edges, and is one group
+    of ``emit_moves_for_grouped_updates``: at each (j,k) step and each column
+    of the box, x[j,k,l] is made and then that column's rows are updated. No x
+    is stored and each is made once per row block, so a box narrower than i
+    repeats work and is accepted by the default rule or one permitting x; a
+    box of all rows repeats nothing and every rule accepts it.
+
+    ``hold`` is the emitter's. ``{"w": "jk"}`` keeps the box's outputs
+    resident and reads v once per j and t, w once per step, which needs at
+    most ``rows*columns + rows + columns + 2`` words. The default keeps every
+    w of a box from its first to its last j: it reads less where that fits.
 
     >>> from deinsum import replay
     >>> p = mttkrp(2, 2, 2, 2)
     >>> data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
-    >>> replay(p, data, 7, recompute_x_in_box(p, 2, 1))
-    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=28, writes=4, peak=7, updates=24)
+    >>> replay(p, data, 6, recompute_x_in_box(p, 2, 1))
+    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=24, writes=4, peak=6, updates=24)
+    >>> replay(p, data, 5, recompute_x_in_box(p, 2, 1, hold={"w": "jk"}))
+    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=28, writes=4, peak=5, updates=24)
     """
     _check_mttkrp(program)
     _check_box(rows, columns)
     boxes = list(_output_boxes(program, rows, columns))
-    if moves == "hand":
-        return chain.from_iterable(_recompute_by_hand(program, r, c) for r, c in boxes)
-    if moves == "emitter":
-        return emit_moves_for_grouped_updates(program, (_recompute_group(program, r, c) for r, c in boxes))
-    raise ValueError('moves must be "hand" or "emitter"')
+    return emit_moves_for_grouped_updates(program, (_recompute_group(program, r, c) for r, c in boxes), hold=hold)
 
 
 def store_x_then_tile_u(program: Program, rows: int, columns: int) -> Iterator[Move | Point]:
@@ -192,12 +171,66 @@ def store_x_then_tile_u(program: Program, rows: int, columns: int) -> Iterator[M
     return emit_moves_for_grouped_updates(program, chain(pairs, tiles))
 
 
+# Largest side of the output boxes the candidate family tries, in either axis.
+BOX_SIDE = 4
+
+
+def candidate_schedules(program: Program) -> list[tuple[tuple[str, str], Iterator[Move | Point]]]:
+    """Name the hand schedules that are compared on an MTTKRP declaration.
+
+    The program must be the declaration that ``mttkrp`` builds. Each
+    candidate is ``((kind, label), trace)``, the form
+    ``replay_candidates`` and ``best_feasible_candidate_by_replay`` take. A
+    trace of kind ``"recomputes x"`` is accepted by the default rule or one
+    permitting x; one of kind ``"repeats nothing"`` by every rule. The family
+    holds statement order with and without release, every rank slab, every
+    output tile of at most ``BOX_SIDE`` by ``BOX_SIDE`` that stores x first,
+    every box of the same sizes that makes x again with w held for one (j,k)
+    step, and the boxes of those sizes with at most four words that make x
+    again with all words held to the end of the box. It is what was tried,
+    not all that is possible.
+
+    >>> p = mttkrp(2, 2, 2, 2)
+    >>> labels = [label for (kind, label), trace in candidate_schedules(p)]
+    >>> labels[:4], labels[-2:]
+    (['statement order, store and release', 'statement order, retain x', 'rank slab 1', 'rank slab 2'], ['recompute x in 2x1', 'recompute x in 2x2'])
+    >>> len(labels)
+    16
+    """
+    _check_mttkrp(program)
+    rank, rows = program.extents["l"], program.extents["i"]
+    boxes = [(r, c) for r in range(1, min(rows, BOX_SIDE) + 1)
+             for c in range(1, min(program.extents["l"], BOX_SIDE) + 1)]
+    settled = "repeats nothing"
+    return [
+        ((settled, "statement order, store and release"), schedule_in_statement_order(program, release_between_statements=True)),
+        ((settled, "statement order, retain x"), schedule_in_statement_order(program)),
+        *[((settled, f"rank slab {b}"), reuse_each_x_across_rows(program, b)) for b in range(1, rank + 1)],
+        *[((settled, f"store x, tile u {r}x{c}"), store_x_then_tile_u(program, r, c)) for r, c in boxes],
+        *[((("recomputes x" if r < rows else settled), f"recompute x in {r}x{c}, w per step"),
+           recompute_x_in_box(program, r, c, hold={"w": "jk"})) for r, c in boxes],
+        *[((("recomputes x" if r < rows else settled), f"recompute x in {r}x{c}"),
+           recompute_x_in_box(program, r, c)) for r, c in boxes if r * c <= 4],
+    ]
+
+
+def _best(measured: list[tuple[tuple[str, str], Replay | None]], capacity: int, kind: str):
+    """Pick the least-cost trace of one kind that fits one capacity."""
+    fitting = [(run.traffic, run.peak, run.updates, label) for (k, label), run in measured if k == kind and run.peak <= capacity]
+    return min(fitting) if fitting else None
+
+
+def _cost(run: Replay | None) -> str:
+    """Describe one replayed trace at the requested capacity."""
+    return "no fit" if run is None else f"{run.reads} reads, {run.writes} writes, peak {run.peak}, {run.updates} updates"
+
+
 def demonstrate() -> None:
-    """Print feasible costs, small exact witnesses and the joint phase bound."""
+    """Print the hand schedules of both rules beside each other, the tiny threshold and the bounds."""
     from ..bounds import three_projection_bound
     from ..exact import min_capacity_at_compulsory_traffic
     from ..replay import replay
-    from ..schedules import best_feasible_candidate_by_replay
+    from ..schedules import best_feasible_candidate_by_replay, emit_moves_for_grouped_updates, replay_candidates
 
     p = mttkrp(2, 2, 2, 2)
     data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]],
@@ -212,7 +245,25 @@ def demonstrate() -> None:
     tiny = min_capacity_at_compulsory_traffic(p)
     print(f"{tiny.legal_orders:,} legal orders; exact threshold {tiny.capacity}")
     print("Search witness:", replay(p, data, tiny.capacity, emit_moves_for_grouped_updates(p, [tiny.order])))
+    for capacity in (10, 11):
+        print(f"2^4 at S={capacity}: schedule | legal under | cost")
+        for (kind, label), run in replay_candidates(p, data, capacity, candidate_schedules(p)):
+            print(f"  {label} | {'every rule' if kind == 'repeats nothing' else 'the default rule, or one permitting x'} | {_cost(run)}")
     large = mttkrp(8, 8, 8, 8)
+    eight = {"t": [[[i + 2*j - k for k in range(8)] for j in range(8)] for i in range(8)],
+             "v": [[j - l for l in range(8)] for j in range(8)], "w": [[k + 2*l for l in range(8)] for k in range(8)]}
+    words = sum(tensor.size for tensor in large.tensors.values())
+    measured = replay_candidates(large, eight, words, candidate_schedules(large))
+    for capacity in (8, 9, 10, 11, 12, 13, 16, 26):
+        print(f"8^4 at S={capacity}: best that repeats nothing | best that recomputes x")
+        cells = []
+        for kind in ("repeats nothing", "recomputes x"):
+            best = _best(measured, capacity, kind)
+            cells.append("no fit" if best is None else f"{best[3]}: {best[0]} transfers, peak {best[1]}, {best[2]} updates")
+        print("  " + " | ".join(cells))
+    print("Reference, not a trace: upstream selects the fused group by comparing costs at S=10000 and extents 100000;")
+    print("its continuous box (2,2,2,2) does 16 updates on 20 budgeted words, 8 of them i*l;")
+    print("as a sequential trace that box moves 4416 words and needs 10, not the S=8 it was proposed for.")
     for budget in (20, 24):
         print(f"Joint phase lower bound (all extents 8, S=8, X={budget}):",
               three_projection_bound(large, "u", 8, budget=budget))

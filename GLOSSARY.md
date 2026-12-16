@@ -70,9 +70,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Group**: A run of an order within which words stay resident from first to last touch. Words are released only at a split between two groups. A group may contain several statements, and it is not a **phase**.
 
-**Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved.
+**Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved. A **span** narrows the residency inside a group.
 
-**Hand schedule**: A **schedule** whose moves are written for one declaration instead of coming from the emitter: the tiled GEMM, the one-extra-read witness and the box recompute with `moves="hand"`. Where the emitter keeps a word from first to last touch, a hand schedule can release it sooner and read it again, to need fewer words.
+**Span**: The axes of one tensor that must keep their values between one use of a word and the next for it to stay resident; `hold` gives the **emitter** one span per tensor. A word of a spanned tensor is released after a use once its next use in the group differs in an axis of the span, and loaded again there. A tensor without a span stays from first to last touch, so `hold=None` is the emitter's own policy. In MTTKRP `hold={"w": "jk"}` keeps each factor $w[k,l]$ for one $(j,k)$ step: more reads of $w$, and a peak lower by $r-1$ words in a box of $r$ rows and one column.
+
+**Hand schedule**: A **schedule** written for one declaration: its order, its preloads or its **spans** are chosen by hand, and two own their moves outright, the tiled GEMM and the one-extra-read witness. `candidate_schedules` names the hand schedules compared on the MTTKRP path; they are what was tried, not optima.
 
 **Statement order**: All updates of the first statement in its default loop order, then those of the next. Taken as one group it retains each intermediate in fast memory until its last use; taken as one group per statement it stores and releases each one, and the consumer loads it back.
 
@@ -104,7 +106,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Row block, column block**: The consecutive sets of $r$ rows $i$ and $c$ columns $l$ that tile a MTTKRP output, the last set clipped. Each product belongs to one column and is made once per row block.
 
-**Recompute**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission, which the **recomputation rule** grants. The MTTKRP box recompute makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`recompute_x_in_box`); no $x$ is stored or loaded.
+**Recompute**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission, which the **recomputation rule** grants. The MTTKRP box recompute makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`recompute_x_in_box`); no $x$ is stored or loaded. A box of all rows makes each product once, so every rule accepts it.
 
 **Product, factor, producer, consumer**: In MTTKRP the product is the intermediate $x[j,k,l]=v[j,l]\,w[k,l]$, made from the factors $v$ and $w$ in one update. The statement that writes a tensor is its producer; a statement that reads it is a consumer.
 
