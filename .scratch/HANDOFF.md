@@ -11,11 +11,13 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 - `main` holds specs 06–08, their tickets, this note and the
   [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
   with its [review draft](plans/deinsum-review-2026-12-15.md). Milestone 06 is
-  closed and reviewed three times: harness commit `45d3f28` produced the
-  three verified `host01` records, committed in `3513046` together with
+  closed and reviewed three times: harness commit `f1ae8da` produced the
+  three verified `host01` records, committed in `e53732c` together with
   `test_records.py`, which holds them to the spec's observations. The commits
   after `9c63457` are not pushed: an agent's process has no SSH agent, so the
-  user pushes them before pulling anywhere else.
+  user pushes them before pulling anywhere else. They were reworded to the
+  [commit message rules](../AGENTS.md) first, which changed their names, so
+  the records were recaptured from the new tip.
 - Implementation runs on the server, in the clone that has `build/` and the
   `deinsum-upstream-soap` environment. That clone is on the shared home: its
   records name `/mnt/beegfs/home/kashpur/DeinsumV2`, which `head-newest` sees
@@ -49,7 +51,7 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
   other than `astunparse` are unpinned; every record names their versions,
   which `test_records.py` checks.
 - Milestone 06: the records under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`
-  are verified captures from `45d3f28`, each attesting a clean harness tree and
+  are verified captures from `f1ae8da`, each attesting a clean harness tree and
   `build/dace` at the pin, naming the open solver as the responder of every
   exchange, the variables each reply assigned and hash seed 0, which `run.sh`
   fixes so that two captures of one commit differ only in `started`,
@@ -94,19 +96,18 @@ tickets 01 to 04 against the records.
   nothing that stays depends on them; then delete its line from
   `environment.yml`. Both scripts then need a Git on the host.
 - **Which directories.** The three `observed/NAME-open` directories already hold
-  the preliminary host01 records, committed in `e6d27a9`. Recapture into the
+  the preliminary host01 records, committed in `fa5163e`. Recapture into the
   same directories, so that one diff shows what the recorder fix and the
-  attestation changed. Done: compared key by key. Against `e6d27a9` the first
-  recapture, from `a88525b`, differs by what the recorder changes added to
+  attestation changed. Done: compared key by key. Against `fa5163e` the first
+  recapture, from `78ff0c0`, differs by what the recorder changes added to
   the solves, by the new `provenance` and `invocation` entries, by what
   `environment` and `dace_source` came to hold and by the timestamps, and in
   fusion and mttkrp besides in the order upstream prints sets. The second,
-  from `14c7589`, differed from the first in the harness commit, the seed,
+  from `2a9be02`, differed from the first in the harness commit, the seed,
   the timestamps, the staging directory's name and that order, which followed
-  Python's hash seed in the first; `run.sh` now fixes the seed. The third,
-  from `8dd6913`, and the fourth, from `45d3f28`, each differ from the one
-  before only in the harness commit, the timestamps and the staging
-  directory's name.
+  Python's hash seed in the first; `run.sh` now fixes the seed. The third, the
+  fourth and the fifth each differ from the one before only in the harness
+  commit, the timestamps and the staging directory's name.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
   a reader can judge. A record that fails this is incomplete and exits
@@ -116,18 +117,18 @@ tickets 01 to 04 against the records.
 - **Verification.** A repeatable check among the reproduction's tests compares
   the committed records with the observed controls of spec 06. Done:
   `repro/upstream-soap/test_records.py`; it fails on the preliminary records.
-- **Review of the closure.** `code-review` ran both axes on `9c63457..188d594`
+- **Review of the closure.** `code-review` ran both axes on `9c63457..c79ebf2`
   before the recapture. Its findings on test discipline, module shape and the
-  README are addressed in `14c7589`, its spec findings in the ticket set; one
+  README are addressed in `2a9be02`, its spec findings in the ticket set; one
   suggestion was declined, a stand-in shared between the doctest and the tests,
   because a doctest shows its own and the subprocess runner cannot import one.
-  A second `code-review` on `188d594..f13bf37` found no hard violation, seven
+  A second `code-review` on `c79ebf2..c059ab2` found no hard violation, seven
   judgement calls on the harness and three sentences in this note and the
-  tickets that were wrong or too strong. `8dd6913`, `1b592be` and the tickets
+  tickets that were wrong or too strong. `6dac762`, `f5f37c1` and the tickets
   address them; the second review accepted the reason for declining the
-  stand-in. A third, on `f13bf37..1177c4c`, found no hard violation either,
+  stand-in. A third, on `c059ab2..9d61ff1`, found no hard violation either,
   six judgement calls on the harness and its tests and five wording nits in
-  the README, this note and the tickets; `45d3f28`, `3513046` and the tickets
+  the README, this note and the tickets; `fc990ca`, `3a6af1e` and the tickets
   address them.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
