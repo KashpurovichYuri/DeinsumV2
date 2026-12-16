@@ -1,25 +1,52 @@
 """Turn a proposed finite order into explicit loads, stores and releases."""
 
 from collections import Counter
-from itertools import chain
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from itertools import chain, product
 from typing import TypeVar
 
 from .model import Move, Point, Program, Word
-from .replay import Replay, Rule, Values, replay
+from .replay import Replay, Rule, Values, replay, resolve_rule
 
 Parameter = TypeVar("Parameter")
 
 
+def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[dict[Word, str | None]]:
+    """Find how a word is first touched after the group in which it is released.
+
+    ``"read"`` is an operand or the accumulator of a later step, ``"fresh"``
+    the free zero of a first step and ``None`` no further touch.
+    """
+    following: dict[Word, str | None] = {}
+    after = []
+    for group in reversed(groups):
+        released: dict[Word, str | None] = {}
+        for point in reversed(group):
+            left, right, dest = program.words(point)
+            kinds = {left: "read", right: "read"}
+            kinds.setdefault(dest, "fresh" if program.reduction_step(point) == 0 else "read")
+            for word, kind in kinds.items():
+                if word not in released:
+                    released[word] = following.get(word)
+                following[word] = kind
+        after.append(released)
+    after.reverse()
+    return after
+
+
 def emit_moves_for_grouped_updates(
     program: Program, groups: Iterable[Iterable[Point]], preload: Iterable[Word] = (),
+    *, recomputation: Rule = True,
 ) -> Iterator[Move | Point]:
     """Use each group's words from first to last touch; release them before the next group.
 
     The caller supplies a complete legal order split into consecutive groups.
-    At a split, store dirty words still required later; a single group attains
-    compulsory traffic. Optional first-group input preloads can increase peak.
-    Replay independently checks the generated moves, order and capacity.
+    A word stays resident from its first to its last touch in a group. At a
+    split, store an output, a word that a later group reads, or a protected
+    word with any later touch; an intermediate that ``recomputation`` permits
+    and that a later group only defines again is dropped unsaved. Optional
+    first-group input preloads can increase peak. Replay independently checks
+    the generated moves, order and capacity.
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
@@ -28,10 +55,9 @@ def emit_moves_for_grouped_updates(
     ['store', 'drop', 'load', 'drop']
     """
     groups = [tuple(group) for group in groups]
+    permitted = resolve_rule(program, recomputation)
     touches = [Counter(w for point in group for w in program.words(point)) for group in groups]
-    future = Counter()
-    for group_touches in touches:
-        future.update(group_touches)
+    after = _touched_after(program, groups)
     resident = set()
     dirty = set()
     for w in preload:
@@ -39,7 +65,7 @@ def emit_moves_for_grouped_updates(
             raise ValueError("preload requires a distinct input used in the first group")
         yield Move("load", w)
         resident.add(w)
-    for group, remaining in zip(groups, touches):
+    for group, remaining, later in zip(groups, touches, after):
         for point in group:
             left, right, dest = program.words(point)
             needs = [left, right]
@@ -54,13 +80,57 @@ def emit_moves_for_grouped_updates(
             dirty.add(dest)
             for w in (left, right, dest):
                 remaining[w] -= 1
-                future[w] -= 1
                 if remaining[w] == 0:
-                    if w in dirty and (future[w] or w.array in program.outputs):
+                    wanted = (w.array in program.outputs or later[w] == "read"
+                              or (later[w] is not None and w.array not in permitted))
+                    if w in dirty and wanted:
                         yield Move("store", w)
                     yield Move("drop", w)
                     resident.remove(w)
                     dirty.discard(w)
+
+
+def box_updates(
+    program: Program, name: str, box: Mapping[str, Iterable[int]], *, within_step: str | None = None,
+) -> Iterator[Point]:
+    """Yield a statement's updates inside a clipped box of its free axes, one reduction step at a time.
+
+    ``box`` gives the indices of each free axis; those outside the extent are
+    dropped, so a box may start anywhere and overrun an edge. The steps follow
+    the declared reduction order, and within a step the free axes nest in
+    ``within_step``, outermost first (the declared order by default). Every
+    output word receives its steps in order, so the result is a legal order
+    wherever the box lies. Only points are yielded: pass them to
+    ``emit_moves_for_grouped_updates`` for the moves.
+
+    >>> from deinsum import mttkrp
+    >>> p = mttkrp(2, 2, 2, 2)
+    >>> [q.indices for q in box_updates(p, "u", {"i": range(1, 3), "l": range(0, 4)})]
+    [(1, 0, 0, 0), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 1, 1), (1, 1, 0, 0), (1, 1, 0, 1), (1, 1, 1, 0), (1, 1, 1, 1)]
+    """
+    if name not in program.statements:
+        raise ValueError(f"unknown statement {name!r}")
+    statement = program.statements[name]
+    free = [axis for axis in program.axes[name] if axis not in statement.reduction]
+    if set(box) != set(free):
+        raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {name}")
+    order = free if within_step is None else list(within_step)
+    if sorted(order) != sorted(free):
+        raise ValueError(f"expected a permutation of the free axes {''.join(free)!r} of {name}")
+    indices = [tuple(_inside(box[axis], program.extents[axis], axis)) for axis in order]
+    for step in range(program.reduction_lengths[name]):
+        for values in product(*indices):
+            coordinates = dict(zip(order, values, strict=True))
+            yield program.producer(Word(name, tuple(coordinates[axis] for axis in statement.output.axes)), step)
+
+
+def _inside(values: Iterable[int], extent: int, axis: str) -> Iterator[int]:
+    """Keep the integral indices of a box axis that lie inside an extent."""
+    for index in values:
+        if type(index) is not int:
+            raise ValueError(f"expected integer indices for axis {axis!r}")
+        if 0 <= index < extent:
+            yield index
 
 
 def schedule_in_statement_order(program: Program, *, release_between_statements: bool = False) -> Iterator[Move | Point]:
@@ -114,3 +184,28 @@ def best_feasible_candidate_by_replay(
         if result.peak <= capacity and (best_cost is None or cost < best_cost):
             best, best_cost = (parameter, result), cost
     return best
+
+
+def replay_candidates(
+    program: Program, inputs: Mapping[str, Values], capacity: int,
+    candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]], *, recomputation: Rule = True,
+) -> list[tuple[Parameter, Replay | None]]:
+    """Replay every named candidate at one capacity, reporting None where it does not fit.
+
+    A candidate whose peak exceeds ``capacity`` gives ``None`` beside its
+    parameter: replayed at a larger capacity, it has a cost, but not at this
+    one. An illegal trace raises ValueError as ``replay`` does.
+
+    >>> from deinsum import fusion, consume_each_h
+    >>> p = fusion(2, 2, 2)
+    >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
+    >>> stored = schedule_in_statement_order(p, release_between_statements=True)
+    >>> replay_candidates(p, data, 4, [("fused", consume_each_h(p)), ("stored", stored)])
+    [('fused', None), ('stored', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))]
+    """
+    results = []
+    for parameter, trace in candidates:
+        best = best_feasible_candidate_by_replay(program, inputs, capacity, [(parameter, trace)],
+                                                 recomputation=recomputation)
+        results.append((parameter, None if best is None else best[1]))
+    return results

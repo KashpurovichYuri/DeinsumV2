@@ -4,11 +4,11 @@ Run ``python3 -m deinsum mttkrp`` to compare hand schedules, select a
 rank-slab width by replay, and check the tiny compulsory-traffic threshold.
 """
 
-from collections.abc import Iterator
-from itertools import product
+from collections.abc import Iterable, Iterator
+from itertools import chain, product
 
 from ..model import Access, Move, Point, Program, Statement, Word
-from ..schedules import emit_moves_for_grouped_updates, schedule_in_statement_order
+from ..schedules import box_updates, emit_moves_for_grouped_updates, schedule_in_statement_order
 
 
 def mttkrp(i: int, j: int, k: int, l: int) -> Program:
@@ -91,6 +91,105 @@ def one_extra_read_witness(program: Program) -> Iterator[Move | Point]:
         yield op
         if op == first:
             yield Move("drop", factor)
+
+
+def _check_box(rows: int, columns: int) -> None:
+    """Check that a box is given by two positive side lengths."""
+    if any(type(side) is not int or side < 1 for side in (rows, columns)):
+        raise ValueError("box sides must be positive integers")
+
+
+def _output_boxes(program: Program, rows: int, columns: int) -> Iterable[tuple[range, range]]:
+    """Yield the clipped row and column ranges of each output box."""
+    for i0 in range(0, program.extents["i"], rows):
+        for l0 in range(0, program.extents["l"], columns):
+            yield range(i0, min(i0 + rows, program.extents["i"])), range(l0, min(l0 + columns, program.extents["l"]))
+
+
+def _remake_group(program: Program, rows: range, columns: range) -> Iterator[Point]:
+    """Yield one box's order: at each step and column, the product and then the updates of the box's rows."""
+    for j, k in product(range(program.extents["j"]), range(program.extents["k"])):
+        for l in columns:
+            yield program.point("x", j=j, k=k, l=l)
+            for i in rows:
+                yield program.point("u", i=i, j=j, k=k, l=l)
+
+
+def _remake_by_hand(program: Program, rows: range, columns: range) -> Iterator[Move | Point]:
+    """Own the moves of one box: its outputs stay resident and each product is made beside the row updates that read it."""
+    for j in range(program.extents["j"]):
+        for l in columns:
+            yield Move("load", Word("v", (j, l)))
+        for k in range(program.extents["k"]):
+            for i in rows:
+                yield Move("load", Word("t", (i, j, k)))
+            for l in columns:
+                yield Move("load", Word("w", (k, l)))
+                yield program.point("x", j=j, k=k, l=l)
+                for i in rows:
+                    yield program.point("u", i=i, j=j, k=k, l=l)
+                yield Move("drop", Word("x", (j, k, l)))
+                yield Move("drop", Word("w", (k, l)))
+            for i in rows:
+                yield Move("drop", Word("t", (i, j, k)))
+        for l in columns:
+            yield Move("drop", Word("v", (j, l)))
+    for i in rows:
+        for l in columns:
+            yield Move("store", Word("u", (i, l)))
+            yield Move("drop", Word("u", (i, l)))
+
+
+def remake_x_in_box(program: Program, rows: int, columns: int, *, moves: str = "hand") -> Iterator[Move | Point]:
+    """Make each product again inside the box of outputs that consumes it.
+
+    The program must be the declaration that ``mttkrp`` builds. One box covers
+    ``rows`` of i and ``columns`` of l, clipped at the edges. Both move
+    policies follow one order: at each (j,k) step and each column of the box,
+    make x[j,k,l] and then update that column's rows. No x is stored and each
+    is made once per row block, so only the default recomputation rule accepts
+    a trace with more than one row block. ``moves="hand"`` keeps the box's
+    outputs resident and reads v once per j and t, w once per step, fitting
+    ``rows*columns + rows + columns + 2`` words. ``moves="emitter"`` gives each
+    box to ``emit_moves_for_grouped_updates``, whose first-to-last-touch policy
+    keeps every w of the box from its first to its last j and so reads less.
+
+    >>> from deinsum import replay
+    >>> p = mttkrp(2, 2, 2, 2)
+    >>> data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+    >>> replay(p, data, 7, remake_x_in_box(p, 2, 1))
+    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=28, writes=4, peak=7, updates=24)
+    """
+    _check_mttkrp(program)
+    _check_box(rows, columns)
+    boxes = list(_output_boxes(program, rows, columns))
+    if moves == "hand":
+        return chain.from_iterable(_remake_by_hand(program, r, c) for r, c in boxes)
+    if moves == "emitter":
+        return emit_moves_for_grouped_updates(program, (_remake_group(program, r, c) for r, c in boxes))
+    raise ValueError('moves must be "hand" or "emitter"')
+
+
+def store_x_then_tile_u(program: Program, rows: int, columns: int) -> Iterator[Move | Point]:
+    """Store every x where it is made, then tile the consumer over output boxes.
+
+    The program must be the declaration that ``mttkrp`` builds. One group per
+    (k,l) pair makes x[j,k,l] for all j in three words and stores it; each
+    output box of ``rows`` by ``columns``, clipped at the edges, is then one
+    group of ``emit_moves_for_grouped_updates``, which loads the stored
+    products. No point repeats, so either recomputation rule accepts the trace.
+
+    >>> p = mttkrp(2, 2, 2, 2)
+    >>> trace = list(store_x_then_tile_u(p, 2, 2))
+    >>> sum(op == Move("store", Word("x", (0, 0, 0))) for op in trace), sum(isinstance(op, Point) for op in trace)
+    (1, 24)
+    """
+    _check_mttkrp(program)
+    _check_box(rows, columns)
+    J, K, L = (program.extents[a] for a in "jkl")
+    pairs = ([program.point("x", j=j, k=k, l=l) for j in range(J)] for k, l in product(range(K), range(L)))
+    tiles = (box_updates(program, "u", {"i": r, "l": c}) for r, c in _output_boxes(program, rows, columns))
+    return emit_moves_for_grouped_updates(program, chain(pairs, tiles))
 
 
 def demonstrate() -> None:
