@@ -96,6 +96,14 @@ def parse_solver(spec):
     raise ValueError(f"unknown solver {spec!r}; use open, upstream or cache=PATH")
 
 
+class Command(NamedTuple):
+    """Hold a command line and where it ran and wrote: what a record's ``invocation`` describes."""
+
+    argv: list
+    cwd: str
+    out: str
+
+
 @dataclass(frozen=True)
 class Example:
     """Describe one program upstream is asked to analyze.
@@ -352,20 +360,21 @@ def decomposition(statement, letters):
 def capture(name, spec, out_dir, command=None):
     """Analyze one example in the worker's scratch directory and write its record.
 
-    ``spec`` is a parsed ``SolverSpec``. ``command`` names the command that led here by its
-    ``argv``, ``cwd`` and ``out``; a worker receives its parent's, since its own only names the
-    staging directory. The record spells that command against the attested repository root.
+    ``spec`` is a parsed ``SolverSpec``. ``command`` is what the record's ``invocation``
+    describes: the parent's, handed on when a parent started this worker, since the worker's own
+    only names the staging directory; without one, a worker describes itself. The record spells
+    the command against the attested repository root.
     """
     example = EXAMPLES[name]
     if not (DACE / "dace" / "__init__.py").exists():
         raise SystemExit(f"the pinned DaCe source is not under {DACE}; run bootstrap.sh first")
     sys.path.insert(0, str(DACE))
     ran = attest_checkouts(HERE, DACE, PIN, allow_untracked_under=out_dir)
-    command = command if command is not None else {"argv": sys.argv, "cwd": Path.cwd(), "out": out_dir}
+    command = command if command is not None else Command(sys.argv, Path.cwd(), out_dir)
     record = {"example": name, "einsum": example.einsum, "requested_path": list(example.requested_path),
               "symbols": symbol_map(example.einsum), "pin": PIN, "solver": str(spec),
               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-              "invocation": ran.describe_invocation(command["argv"], command["cwd"], command["out"]),
+              "invocation": ran.describe_invocation(*command),
               "provenance": ran.provenance, "stages": {}}
     recorder = Recorder()
     try:
@@ -464,16 +473,19 @@ def _failures(record):
     return found + failures(record.get("provenance", {}), record.get("pin"))
 
 
-def run_worker(name, solver, staging, asked):
-    """Run one bounded child and retain a current failure record even if it writes no JSON."""
+def run_worker(name, solver, staging, command):
+    """Run one bounded child and retain a current failure record even if it writes no JSON.
+
+    The child is given ``command``, its parent's, to describe in its record.
+    """
     work = staging / name
     work.mkdir()
-    command = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", str(solver),
-               "--example", name, "--out", str(staging), "--command", json.dumps(asked)]
+    child = [sys.executable, str(HERE / "capture.py"), "--worker", "--solver", str(solver),
+             "--example", name, "--out", str(staging), "--command", json.dumps(command._asdict())]
     path = staging / f"{name}.json"
     with (staging / f"{name}.log").open("w") as log:
         try:
-            completed = subprocess.run(command, cwd=work, stdout=log, stderr=subprocess.STDOUT, timeout=TIME_LIMIT)
+            completed = subprocess.run(child, cwd=work, stdout=log, stderr=subprocess.STDOUT, timeout=TIME_LIMIT)
             try:
                 record = json.loads(path.read_text())
             except (OSError, ValueError) as exc:
@@ -521,14 +533,14 @@ def main(argv=None):
     spec = parse_solver(args.solver)
     out_dir = (HERE / args.out).resolve()
     if args.worker:
-        record = capture(args.example, spec, out_dir, json.loads(args.command) if args.command else None)
+        record = capture(args.example, spec, out_dir, Command(**json.loads(args.command)) if args.command else None)
         return 0 if record["ok"] else 1
     if spec.kind is SolverKind.CACHE:  # resolve the cache before handing it to workers in another directory
         spec = spec._replace(path=spec.path.resolve())
     names = list(EXAMPLES) if args.example == "all" else [args.example]
-    asked = {"argv": sys.argv if argv is None else [sys.argv[0], *argv], "cwd": str(Path.cwd()), "out": str(out_dir)}
+    command = Command(sys.argv if argv is None else [sys.argv[0], *argv], str(Path.cwd()), str(out_dir))
     with capture_directory(out_dir) as staging:
-        outcomes = [run_worker(name, spec, staging, asked) for name in names]
+        outcomes = [run_worker(name, spec, staging, command) for name in names]
         write_summary(staging, names)
         for name, ok in zip(names, outcomes):
             for suffix in ("json", "log"):

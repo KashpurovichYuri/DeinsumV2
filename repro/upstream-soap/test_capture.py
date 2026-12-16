@@ -125,7 +125,8 @@ def sdfg_gen(subscripts, arrays=None, inp_dim=10):
         names.append(result)
         axes[result] = string.split("->")[1]
         # like upstream: the pair contracted, the indices summed as a frozenset, whose printed order
-        # follows the hash seed of the process, the subscript string and the result's dimensions
+        # follows the hash seed of the process, and the subscript string; upstream's last two
+        # elements, the operands left and the BLAS class, are stand-in values here
         summed = frozenset(set(axes[left] + axes[right]) - set(axes[result]))
         contractions.append((positions, summed, string, (8, 8), "GEMM"))
         wiring.append((left, right, result))
@@ -451,6 +452,15 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("**failed:** harness checkout: not attested", fusion)
         self.assertIn("## mttkrp\n\nNo record was written", fusion)
 
+    def test_the_parent_hands_its_own_command_on_to_the_worker(self):
+        stopped = RuntimeError("stop at the worker")  # the call is recorded before its effect
+        with tempfile.TemporaryDirectory() as tmp, patch("capture.run_worker", side_effect=stopped) as run_worker:
+            with self.assertRaises(RuntimeError):
+                capture.main(["--example", "mttkrp", "--out", tmp])
+        command, = [call.args[3] for call in run_worker.call_args_list]
+        self.assertEqual(command, capture.Command([sys.argv[0], "--example", "mttkrp", "--out", tmp],
+                                                  str(Path.cwd()), str(Path(tmp).resolve())))
+
 
 def run_in_stand_in(script, cwd, *arguments, seed=None):
     """Run ``script`` in a fresh interpreter against the stand-in and return its stdout, or the failure."""
@@ -470,6 +480,11 @@ class TwoCaptures:
     SET_ORDER = r"frozenset\(\{'[jk]', '[jk]'\}\)"  # how a record spells a two-letter set upstream iterates
 
     def check(self, first, second, contraction):
+        """Assert the claim for two records of one commit under seed 0.
+
+        ``contraction`` picks from a record the entry that spells such a set, so the comparison
+        is known to meet an order the seed decides.
+        """
         self.assertEqual((first["invocation"]["PYTHONHASHSEED"], second["invocation"]["PYTHONHASHSEED"]), ("0", "0"))
         self.assertRegex(contraction(first), self.SET_ORDER)  # so the comparison meets an order the seed decides
         self.assertEqual(without_when_and_where(first), without_when_and_where(second))
@@ -612,24 +627,48 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         self.assertEqual(failures(wrong["provenance"], "0" * 40),
                          ["upstream checkout " + self.commit + " is not the pin " + "0" * 40])
 
-    def test_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
+    def test_against_the_stand_in_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
         first, second = self.again
         self.check(first, second, lambda record: record["stages"]["input"]["attempts"][0]["contraction_list"][1])
 
 
 @unittest.skipUnless((capture.DACE / "dace" / "__init__.py").exists(), "the pinned DaCe source is not under build/; run bootstrap.sh")
 class PinnedUpstreamTests(TwoCaptures, unittest.TestCase):
-    def test_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
+    """Capture the pinned upstream twice, as run.sh starts it, in separate processes under the fixed seed."""
+
+    @classmethod
+    def setUpClass(cls):
         # mttkrp: the example whose record holds the most that upstream iterates from sets
-        with tempfile.TemporaryDirectory() as tmp:
-            for letter in "ab":
-                completed = subprocess.run([sys.executable, capture.__file__, "--example", "mttkrp", "--solver", "open",
-                                            "--out", str(Path(tmp) / letter)], capture_output=True, text=True,
-                                           env={**os.environ, "PYTHONHASHSEED": "0"})
-                self.assertTrue((Path(tmp) / letter / "mttkrp.json").exists(), completed.stdout + completed.stderr)
-            first, second = (json.loads((Path(tmp) / letter / "mttkrp.json").read_text()) for letter in "ab")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls.temp.name).resolve()
+        cls.script = Path(capture.__file__).resolve()
+        cls.root = subprocess.run(["git", "-C", str(cls.script.parent), "rev-parse", "--show-toplevel"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        cls.records = []
+        for letter in "ab":
+            completed = subprocess.run([sys.executable, str(cls.script), "--example", "mttkrp", "--solver", "open",
+                                        "--out", str(cls.out / letter)], capture_output=True, text=True,
+                                       env={**os.environ, "PYTHONHASHSEED": "0"})
+            if not (cls.out / letter / "mttkrp.json").exists():
+                raise AssertionError(f"the capture into {cls.out / letter} wrote no record:\n{completed.stdout}{completed.stderr}")
+            cls.records.append(json.loads((cls.out / letter / "mttkrp.json").read_text()))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_against_the_pinned_upstream_two_captures_in_separate_processes_under_one_hash_seed_agree_but_for_when_and_where(self):
+        first, second = self.records
         self.assertTrue(first["stages"]["analysis"]["ok"] and second["stages"]["analysis"]["ok"])
         self.check(first, second, lambda record: record["stages"]["input"]["attempts"][0]["contraction_list"][1])
+
+    def test_a_workers_record_describes_the_command_of_its_parent(self):
+        # the worker's own command line names only the staging directory and the handed-on command
+        given = Path.cwd()
+        self.assertEqual(self.records[0]["invocation"], {
+            "argv": [str(self.script.relative_to(self.root)), "--example", "mttkrp", "--solver", "open", "--out", str(self.out / "a")],
+            "cwd": os.path.relpath(given, self.root) if given.is_relative_to(self.root) else str(given),
+            "python": sys.executable, "PYTHONHASHSEED": "0", "out": str(self.out / "a")})
 
 
 if __name__ == "__main__":

@@ -169,10 +169,14 @@ class CheckoutPairTests(unittest.TestCase):
                          ["harness checkout: git is not on PATH", "upstream checkout: not attested"])
         self.assertEqual(failures({"upstream": {"clean": True, "commit": "abc", "matches_pin": False}}, "0" * 40),
                          ["harness checkout: not attested", "upstream checkout abc is not the pin " + "0" * 40])
-        # the lists decide, whatever the writer concluded
+
+    def test_the_lists_of_differences_decide_over_the_clean_bit(self):
         claimed_clean = {"commit": "abc", "clean": True, "modified_or_staged": [" M x"], "stray": ["y"]}
         self.assertEqual(failures({"harness": claimed_clean}, "0" * 40),
                          ["harness tree differs from abc:  M x; untracked y", "upstream checkout: not attested"])
+        claimed_dirty = {"commit": "abc", "clean": False, "modified_or_staged": [], "stray": []}
+        self.assertEqual(failures({"harness": claimed_dirty}, "0" * 40),
+                         ["harness tree differs from abc: not clean", "upstream checkout: not attested"])
 
 
 if __name__ == "__main__":

@@ -25,9 +25,9 @@ The submodules are not fetched: they are not needed to import DaCe or to analyze
 Git is in the environment so that a host without Git of its own can still run `bootstrap.sh`,
 which fetches the pinned source, and capture, which attests both checkouts. Should it ever be in
 the way, `conda remove -n deinsum-upstream-soap git` takes it out again together with the nineteen
-packages only it needed: twenty in all, none of them pinned, as a dry run shows. Then delete its
-line from [`environment.yml`](environment.yml). Both then use a Git on the host, should there be
-one; a capture without one leaves its records incomplete.
+packages only it needed: twenty in all, none of the other pinned packages, as a dry run shows.
+Then delete its line from [`environment.yml`](environment.yml). Both then use a Git on the host,
+should there be one; a capture without one leaves its records incomplete.
 
 ## Run it on a remote server
 
@@ -155,9 +155,10 @@ return has no reply, no variables and empty tile fields.
   keeps and to that commit with a clean tree, and fails when a record attests nothing or
   disagrees; recapturing restates the commit there. Upstream iterates sets, and Python's
   per-process hash seed decides their order, so `run.sh` fixes that seed. Two captures of one
-  commit then differ only in `started`, in `finished`, in the output directory and, when that lies
-  inside the repository, in the name of the capture's own staging directory. A capture
-  started without `run.sh` names the seed it ran under, which may be none.
+  commit then differ only in `started`, `finished` and the output directory. A capture into a
+  directory inside the repository also lists its own staging directory in
+  `provenance.harness.untracked`, under a name that is new each time. A capture started without
+  `run.sh` names the seed it ran under, which may be none.
 - [`test_capture.py`](test_capture.py) checks that agreement twice: against the stand-in, and, when
   `build/dace` is present, against the pinned upstream itself, each as two captures in separate
   processes under the fixed seed. It also checks this plumbing against a stand-in that speaks the

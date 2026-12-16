@@ -87,9 +87,11 @@ class RecordTests(unittest.TestCase):
                 self.assertEqual((harness["commit"], harness["clean"], harness["error"]),
                                  (HARNESS_COMMIT, True, None))
                 self.assertEqual((harness["modified_or_staged"], harness["stray"]), ([], []))
-                # the capture's own files in the making are listed but tolerated
-                self.assertTrue(all(path.startswith(f"repro/upstream-soap/observed/{name}-open/") for path in harness["untracked"]),
-                                harness["untracked"])
+                # the capture's own staging directory, inside the repository, is listed but tolerated:
+                # its open log is the one untracked file while the record is being written
+                self.assertEqual(len(harness["untracked"]), 1)
+                for path in harness["untracked"]:
+                    self.assertRegex(path, rf"repro/upstream-soap/observed/{name}-open/\.capture-[^/]+/{name}\.log")
                 self.assertEqual((upstream["path"], upstream["commit"], upstream["matches_pin"], upstream["clean"], upstream["error"]),
                                  ("repro/upstream-soap/build/dace", PIN, True, True, None))
                 self.assertEqual((upstream["modified_or_staged"], upstream["untracked"], upstream["stray"]), ([], [], []))
