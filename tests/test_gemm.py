@@ -26,7 +26,7 @@ class GemmTests(unittest.TestCase):
 
     def test_supplied_transpose_relabels_each_tile_load_without_changing_traffic(self):
         reference = [[sum(x*y for x, y in zip(row, col)) for col in zip(*self.b)] for row in self.a]
-        expected = Replay({"C": reference}, reads=35, writes=6, peak=8)
+        expected = Replay({"C": reference}, reads=35, writes=6, peak=8, updates=30)
         normal, transposed = gemm(2, 3, 5), gemm(2, 3, 5, right=self.right)
         self.assertEqual(transposed.tensors["T"].shape, (3, 5))
         trace, other = tuple(tile_gemm_output(normal, 2)), tuple(tile_gemm_output(transposed, 2))
@@ -42,7 +42,7 @@ class GemmTests(unittest.TestCase):
         p = gemm(2, 3, 5, left=Access("U", "ki"), right=Access("V", "jk"), output=Access("R", "ji"))
         reference = [[sum(x*y for x, y in zip(row, col)) for row in self.a] for col in zip(*self.b)]
         data = {"U": list(zip(*self.a)), "V": list(zip(*self.b))}
-        self.assertEqual(replay(p, data, 8, tile_gemm_output(p, 2)), Replay({"R": reference}, 35, 6, 8))
+        self.assertEqual(replay(p, data, 8, tile_gemm_output(p, 2)), Replay({"R": reference}, 35, 6, 8, 30))
 
     def test_tile_width_controls_reloads_and_the_last_tile_uses_only_remaining_rows(self):
         left = [[1, 2], [3, 4], [-1, 0]]
@@ -52,7 +52,7 @@ class GemmTests(unittest.TestCase):
             data = {"A": left[:rows], "B": [[5, 6], [7, 8]]}
             with self.subTest(rows=rows, tile_width=width):
                 result = replay(p, data, capacity, tile_gemm_output(p, width))
-                self.assertEqual(result, Replay({"C": product[:rows]}, reads, 2 * rows, capacity))
+                self.assertEqual(result, Replay({"C": product[:rows]}, reads, 2 * rows, capacity, 4 * rows))
 
     def test_unsupported_gemm_maps_are_rejected_before_analysis(self):
         for right in (Access("A", "kj"), Access("T", "kk"), Access("T", "ij")):

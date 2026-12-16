@@ -1,30 +1,40 @@
 """Independently execute an addressed trace, checking values, dependencies and memory.
 
 Inputs are nested sequences in tensor-axis order (a scalar for a rank-zero
-tensor). Results use the same order. A store preserves the fast copy; a
-subsequent update invalidates the slow copy. There is no implicit spilling.
+tensor). Results use the same order. Every produced word has a version in
+each slot it occupies: the number of ordered steps of its current pass that
+are complete there. A store copies value and version into the slow slot and a
+load restores both. The recomputation rule decides which intermediates may be
+discarded unsaved or made again. There is no implicit spilling.
 """
 
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import product
 
 from .model import Move, Point, Program, Word
 
 Values = int | Sequence["Values"]
+
+Rule = bool | Mapping[str, bool]
 
 
 @dataclass(frozen=True)
 class Replay:
     """Report outputs in declared tensor axis order and memory counts in scalar words.
 
-    >>> Replay({"dot": -7}, reads=4, writes=1, peak=3).traffic
+    ``updates`` counts executed points where ``program.work`` counts prescribed
+    points; passes beyond the first make the difference.
+
+    >>> Replay({"dot": -7}, reads=4, writes=1, peak=3, updates=2).traffic
     5
     """
+
     outputs: dict[str, Values]
     reads: int
     writes: int
     peak: int
+    updates: int
 
     @property
     def traffic(self) -> int:
@@ -45,84 +55,198 @@ def _input_words(name, shape, values, prefix=()):
         yield from _input_words(name, shape, part, (*prefix, i))
 
 
-def _output_values(name, shape, slow, prefix=()):
-    """Reconstruct a final tensor from its stored words."""
+def _output_values(name, shape, slow, versions, final, prefix=()):
+    """Reconstruct a final tensor from the words stored at their final version."""
     if len(prefix) == len(shape):
         word = Word(name, prefix)
-        if word not in slow:
+        if versions.get(word) != final:
             raise ValueError(f"unfinished or unstored output {word}")
         return slow[word]
-    return [_output_values(name, shape, slow, (*prefix, i)) for i in range(shape[len(prefix)])]
+    return [_output_values(name, shape, slow, versions, final, (*prefix, i)) for i in range(shape[len(prefix)])]
 
 
-def replay(program: Program, inputs: Mapping[str, Values], capacity: int, trace: Iterable[Point | Move]) -> Replay:
-    """Replay one schedule in scalar words or raise ValueError on its first illegality.
+def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
+    """Resolve a recomputation rule into the produced tensors whose points may repeat.
+
+    ``True`` permits every intermediate, ``False`` none, and a mapping exactly
+    the intermediates it maps to ``True``. Unknown names, inputs, final outputs
+    and non-Boolean values are rejected, so equal spellings give one decision.
+    """
+    if type(supplied) is bool:
+        intermediates = program.statements.keys() - program.outputs
+        return frozenset(intermediates) if supplied else frozenset()
+    if not isinstance(supplied, Mapping):
+        raise ValueError(f"recomputation rule must be True, False or a mapping, not {supplied!r}")
+    for name, allowed in supplied.items():
+        if name not in program.tensors:
+            raise ValueError(f"recomputation rule names unknown tensor {name!r}")
+        if name in program.inputs:
+            raise ValueError(f"recomputation rule names input {name!r}")
+        if name in program.outputs:
+            raise ValueError(f"recomputation rule names final output {name!r}")
+        if type(allowed) is not bool:
+            raise ValueError(f"recomputation rule for {name!r} must be True or False, not {allowed!r}")
+    return frozenset(name for name, allowed in supplied.items() if allowed)
+
+
+class _Engine:
+    """Hold the fast and slow slots, their value versions and the history of every chain for one trace."""
+
+    def __init__(self, program: Program, inputs: Mapping[str, Values], permitted: frozenset[str], capacity: int):
+        self.program = program
+        self.permitted = permitted
+        self.capacity = capacity
+        self.slow = {}
+        for name, values in inputs.items():
+            self.slow.update(_input_words(name, program.tensors[name].shape, values))
+        self.fast = {}
+        self.slow_version = {}
+        self.fast_version = {}
+        self.reached = {}
+        self.readers = {}
+        self.reads = self.writes = self.peak = self.updates = 0
+        self.handlers = {"load": self.load, "store": self.store, "drop": self.drop}
+
+    def _permitted(self, word: Word) -> bool:
+        """Tell whether the rule lets this word's chain run more than once."""
+        return word.array in self.permitted
+
+    def run(self, trace: Iterable[Point | Move]) -> None:
+        """Apply each operation in order, refusing the first that exceeds the capacity."""
+        for op in trace:
+            if isinstance(op, Move):
+                self.program.validate_word(op.word)
+            if isinstance(op, Point):
+                self.update(op)
+            else:
+                handler = self.handlers.get(op.action)
+                if handler is None:
+                    raise ValueError(f"unknown move: {op}")
+                handler(op.word)
+            self.peak = max(self.peak, len(self.fast))
+            if self.peak > self.capacity:
+                raise ValueError(f"capacity {self.capacity} exceeded at {op}")
+
+    def update(self, point: Point) -> None:
+        """Execute one multiply–accumulate once its accumulator and operands hold the right versions."""
+        program = self.program
+        left, right, dest = program.words(point)
+        step = program.reduction_step(point)
+        # A permitted word restarts at step 0 or continues its resident pass; a protected
+        # word must follow its chain, which only ever advances.
+        if self._permitted(dest):
+            if step and self.fast_version.get(dest) != step:
+                raise ValueError(f"out-of-order update: {point}")
+        elif step != self.reached.get(dest, 0):
+            raise ValueError(f"out-of-order or repeated update: {point}")
+        for operand in (left, right):
+            if operand not in self.fast:
+                raise ValueError(f"nonresident operand: {point}")
+            if operand.array in program.statements:
+                if self.fast_version[operand] != program.reduction_lengths[operand.array]:
+                    raise ValueError(f"out-of-order read of unfinished {operand}: {point}")
+                self.readers.setdefault(operand, set()).add(point)
+        if step and dest not in self.fast:
+            raise ValueError(f"nonresident accumulator: {point}")
+        self.fast[dest] = (0 if step == 0 else self.fast[dest]) + self.fast[left] * self.fast[right]
+        self.fast_version[dest] = step + 1
+        self.updates += 1
+        # An update invalidates the slow checkpoint of a protected word only: a permitted
+        # word keeps its saved prefix for a later pass.
+        if self._permitted(dest):
+            self.reached[dest] = max(step + 1, self.reached.get(dest, 0))
+        else:
+            self.reached[dest] = step + 1
+            self.slow.pop(dest, None)
+            self.slow_version.pop(dest, None)
+
+    def load(self, word: Word) -> None:
+        """Restore a saved value with its version into a free fast slot."""
+        if word not in self.slow or word in self.fast:
+            raise ValueError(f"invalid load: {word}")
+        self.fast[word] = self.slow[word]
+        if word in self.slow_version:
+            self.fast_version[word] = self.slow_version[word]
+        self.reads += 1
+
+    def store(self, word: Word) -> None:
+        """Copy the resident value and its version into the slow slot."""
+        if word not in self.fast:
+            raise ValueError(f"cannot store absent word: {word}")
+        self.slow[word] = self.fast[word]
+        if word in self.fast_version:
+            self.slow_version[word] = self.fast_version[word]
+        self.writes += 1
+
+    def drop(self, word: Word) -> None:
+        """Release a fast slot, refusing to lose a protected value that is still needed."""
+        if word not in self.fast:
+            raise ValueError(f"cannot drop absent word: {word}")
+        program = self.program
+        if (word.array in program.statements and not self._permitted(word) and word not in self.slow
+                and (word.array in program.outputs
+                     or self.fast_version[word] != program.reduction_lengths[word.array]
+                     or len(self.readers.get(word, ())) != program.uses_per_word.get(word.array, 0))):
+            raise ValueError(f"cannot drop unsaved live word: {word}")
+        del self.fast[word]
+        self.fast_version.pop(word, None)
+
+    def finish(self) -> Replay:
+        """Check that every chain reached its final version once and each output is stored there."""
+        program = self.program
+        for name in program.statements:
+            tensor = program.tensors[name]
+            for indices in product(*(range(n) for n in tensor.shape)):
+                word = Word(name, indices)
+                if self.reached.get(word, 0) != program.reduction_lengths[name]:
+                    raise ValueError(f"unfinished program: {word}")
+        outputs = {name: _output_values(name, program.tensors[name].shape, self.slow, self.slow_version,
+                                        program.reduction_lengths[name]) for name in program.outputs}
+        return Replay(outputs, self.reads, self.writes, self.peak, self.updates)
+
+
+def replay(
+    program: Program, inputs: Mapping[str, Values], capacity: int, trace: Iterable[Point | Move],
+    recomputation: Rule = True,
+) -> Replay:
+    """Replay one schedule under a recomputation rule or raise ValueError at its first illegality.
+
+    The rule is a permission, not an instruction. ``True`` lets every
+    intermediate be discarded unsaved or made again, ``False`` keeps
+    compute-once execution, and a mapping permits only the intermediates it
+    maps to ``True``. A final output is always computed once.
 
     >>> from deinsum import fusion
+    >>> from .model import Access, Statement
     >>> from .schedules import emit_moves_for_grouped_updates
     >>> p = fusion(1, 1, 1)
     >>> order = [Point("h", (0, 0, 0)), Point("y", (0, 0))]
     >>> replay(p, {"T": [[[2]]], "v": [-3], "w": [5]}, 3, emit_moves_for_grouped_updates(p, [order]))
-    Replay(outputs={'y': [-30]}, reads=3, writes=1, peak=3)
+    Replay(outputs={'y': [-30]}, reads=3, writes=1, peak=3, updates=2)
+
+    A discarded intermediate is then made again rather than reloaded: five
+    points execute where the program prescribes four.
+
+    >>> square = Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")
+    >>> cube = Statement(Access("x", ""), Access("a", ""), Access("u", ""), "")
+    >>> fourth = Statement(Access("u", ""), Access("a", ""), Access("t", ""), "")
+    >>> power = Statement(Access("x", ""), Access("t", ""), Access("y", ""), "")
+    >>> p = Program({}, [square, cube, fourth, power], outputs=("y",))
+    >>> a, x, u, y = (Word(n, ()) for n in "axuy")
+    >>> trace = [Move("load", a), Point("x", ()), Point("u", ()), Move("drop", x), Point("t", ()),
+    ...          Move("drop", u), Point("x", ()), Move("drop", a), Point("y", ()), Move("store", y)]
+    >>> replay(p, {"a": 2}, 3, trace, recomputation={"x": True})
+    Replay(outputs={'y': 64}, reads=1, writes=1, peak=3, updates=5)
+    >>> replay(p, {"a": 2}, 3, trace, recomputation=False)
+    Traceback (most recent call last):
+    ...
+    ValueError: cannot drop unsaved live word: Word(array='x', indices=())
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
+    permitted = resolve_rule(program, recomputation)
     if set(inputs) != set(program.inputs):
         raise ValueError(f"expected inputs {program.inputs}")
-    slow = {}
-    for name, values in inputs.items():
-        slow.update(_input_words(name, program.tensors[name].shape, values))
-    fast = {}
-    progress = Counter()
-    consumed = Counter()
-    updates = reads = writes = peak = 0
-    for op in trace:
-        if isinstance(op, Move):
-            program.validate_word(op.word)
-        if isinstance(op, Point):
-            left, right, dest = program.words(op)
-            step = program.reduction_step(op)
-            if progress[dest] != step:
-                raise ValueError(f"out-of-order or repeated update: {op}")
-            for operand in (left, right):
-                if operand.array in program.statements:
-                    if progress[operand] != program.reduction_lengths[operand.array]:
-                        raise ValueError(f"out-of-order read of unfinished {operand}: {op}")
-                    consumed[operand] += 1
-            if left not in fast or right not in fast:
-                raise ValueError(f"nonresident operand: {op}")
-            if step == 0:
-                fast[dest] = 0
-            elif dest not in fast:
-                raise ValueError(f"nonresident accumulator: {op}")
-            fast[dest] += fast[left] * fast[right]
-            slow.pop(dest, None)
-            progress[dest] += 1
-            updates += 1
-        elif op.action == "load":
-            if op.word not in slow or op.word in fast:
-                raise ValueError(f"invalid load: {op.word}")
-            fast[op.word] = slow[op.word]
-            reads += 1
-        elif op.action == "store":
-            if op.word not in fast:
-                raise ValueError(f"cannot store absent word: {op.word}")
-            slow[op.word] = fast[op.word]
-            writes += 1
-        elif op.action == "drop":
-            w = op.word
-            if w not in fast:
-                raise ValueError(f"cannot drop absent word: {w}")
-            if w not in slow and (w.array in program.outputs or progress[w] != program.reduction_lengths[w.array]
-                                  or consumed[w] != program.uses_per_word.get(w.array, 0)):
-                raise ValueError(f"cannot drop unsaved live word: {w}")
-            del fast[w]
-        else:
-            raise ValueError(f"unknown move: {op}")
-        peak = max(peak, len(fast))
-        if peak > capacity:
-            raise ValueError(f"capacity {capacity} exceeded at {op}")
-    if updates != program.work:
-        raise ValueError("unfinished program")
-    outputs = {n: _output_values(n, program.tensors[n].shape, slow) for n in program.outputs}
-    return Replay(outputs, reads, writes, peak)
+    engine = _Engine(program, inputs, permitted, capacity)
+    engine.run(trace)
+    return engine.finish()

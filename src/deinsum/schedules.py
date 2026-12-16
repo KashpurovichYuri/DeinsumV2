@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import TypeVar
 
 from .model import Move, Point, Program, Word
-from .replay import Replay, Values, replay
+from .replay import Replay, Rule, Values, replay
 
 Parameter = TypeVar("Parameter")
 
@@ -85,20 +85,23 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
 def best_feasible_candidate_by_replay(
     program: Program, inputs: Mapping[str, Values], capacity: int,
     candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]],
+    *, recomputation: Rule = True,
 ) -> tuple[Parameter, Replay] | None:
     """Choose the least-traffic feasible trace among the supplied finite candidates.
 
-    Capacity and traffic are in scalar words. Replay each entire trace: an
-    illegal trace raises ValueError even when it would exceed the requested
-    capacity. Prefer lower peak on a traffic tie, then the first candidate.
-    Return None if none fits. The parameter identifies the reproducible trace.
+    Capacity and traffic are in scalar words. Replay each entire trace under
+    ``recomputation``, the rule ``replay`` accepts: an illegal trace raises
+    ValueError even when it would exceed the requested capacity. Prefer lower
+    peak on a traffic tie and fewer executed updates on a peak tie, which
+    permission to repeat work makes possible; then the first candidate. Return
+    None if none fits. The parameter identifies the reproducible trace.
 
     >>> from deinsum import fusion, consume_each_h
     >>> p = fusion(2, 2, 2)
     >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
     >>> separate = schedule_in_statement_order(p, release_between_statements=True)
     >>> best_feasible_candidate_by_replay(p, data, 4, [("materialized", separate), ("fused", consume_each_h(p))])
-    ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4))
+    ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
@@ -106,8 +109,8 @@ def best_feasible_candidate_by_replay(
     best = None
     best_cost = None
     for parameter, trace in candidates:
-        result = replay(program, inputs, all_words, trace)
-        cost = (result.traffic, result.peak)
+        result = replay(program, inputs, all_words, trace, recomputation=recomputation)
+        cost = (result.traffic, result.peak, result.updates)
         if result.peak <= capacity and (best_cost is None or cost < best_cost):
             best, best_cost = (parameter, result), cost
     return best

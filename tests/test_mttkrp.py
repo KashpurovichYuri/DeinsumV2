@@ -60,7 +60,7 @@ class MttkrpTest(unittest.TestCase):
         trace = list(reuse_each_x_across_rows(p, 2))
         end = trace.index(Point("u", (0, 0, 0, 0))) + 1
         with self.assertRaisesRegex(ValueError, "unsaved live"):
-            replay(p, data, 12, [*trace[:end], Move("drop", Word("x", (0, 0, 0)))])
+            replay(p, data, 12, [*trace[:end], Move("drop", Word("x", (0, 0, 0)))], recomputation=False)
 
     def test_retaining_x_matches_the_eleven_word_threshold_without_materialization(self):
         p = mttkrp(2, 2, 2, 2)

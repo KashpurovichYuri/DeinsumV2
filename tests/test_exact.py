@@ -19,7 +19,7 @@ class ExactThresholdTest(unittest.TestCase):
                 result = min_capacity_at_compulsory_traffic(p)
                 self.assertEqual((result.capacity, result.legal_orders), (6, 2520))
                 trace = tuple(emit_moves_for_grouped_updates(p, [result.order]))
-                self.assertEqual(replay(p, data, 6, trace), Replay({"C": [[19, 22], [43, 50]]}, 8, 4, 6))
+                self.assertEqual(replay(p, data, 6, trace), Replay({"C": [[19, 22], [43, 50]]}, 8, 4, 6, 8))
                 with self.assertRaisesRegex(ValueError, "capacity"):
                     replay(p, data, 5, trace)
 
@@ -27,4 +27,4 @@ class ExactThresholdTest(unittest.TestCase):
         order = tuple(self.program.points("C"))
         self.assertEqual(live_counts(self.program, order), (3, 5, 6, 6, 6, 6, 5, 3))
         trace = emit_moves_for_grouped_updates(self.program, [order])
-        self.assertEqual(replay(self.program, self.inputs, 6, trace), Replay({"C": [[19, 22], [43, 50]]}, 8, 4, 6))
+        self.assertEqual(replay(self.program, self.inputs, 6, trace), Replay({"C": [[19, 22], [43, 50]]}, 8, 4, 6, 8))
