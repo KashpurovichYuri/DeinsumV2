@@ -1,6 +1,6 @@
 # Reproduce upstream SOAP before generalizing the sequential bound
 
-**Status:** closed 2026-12-15 and reviewed twice on 2026-12-16. The three `host01` records are verified captures from harness commit `8dd6913`, made by [04](../tickets/06-upstream-soap/04-close-remote-evidence.md) with the open solver; upstream's own MATLAB solver was never observed. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md) · [04 — Close the remote evidence](../tickets/06-upstream-soap/04-close-remote-evidence.md).
+**Status:** closed 2026-12-15 and reviewed three times on 2026-12-16. The three `host01` records are verified captures from harness commit `45d3f28`, made by [04](../tickets/06-upstream-soap/04-close-remote-evidence.md) with the open solver; upstream's own MATLAB solver was never observed. **Tickets:** [01 — GEMM](../tickets/06-upstream-soap/01-gemm.md) · [02 — Fusion](../tickets/06-upstream-soap/02-fusion.md) · [03 — MTTKRP](../tickets/06-upstream-soap/03-mttkrp.md) · [04 — Close the remote evidence](../tickets/06-upstream-soap/04-close-remote-evidence.md).
 
 ## Problem statement
 

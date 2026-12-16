@@ -11,8 +11,8 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 - `main` holds specs 06–08, their tickets, this note and the
   [agreed plan](plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md)
   with its [review draft](plans/deinsum-review-2026-12-15.md). Milestone 06 is
-  closed and reviewed twice: harness commit `8dd6913` produced the three
-  verified `host01` records, committed in `1b592be` together with
+  closed and reviewed three times: harness commit `45d3f28` produced the
+  three verified `host01` records, committed in `3513046` together with
   `test_records.py`, which holds them to the spec's observations. The commits
   after `9c63457` are not pushed: an agent's process has no SSH agent, so the
   user pushes them before pulling anywhere else.
@@ -31,22 +31,25 @@ The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
   `PYTHONPATH=src conda run -n deinsum-upstream-soap python -m unittest discover -s tests`,
   or with any Python 3.10 or later after `python -m pip install -e .`.
 - Reproduction, [`repro/upstream-soap/`](../repro/upstream-soap/README.md):
-  64 tests pass with `conda run -n deinsum-upstream-soap python -m unittest
+  67 tests pass with `conda run -n deinsum-upstream-soap python -m unittest
   discover -s . -t . -p 'test_*.py'` from that directory, in about half a
   minute, on `head-newest` and on `host01`. They need SymPy, SciPy and Git,
-  all in the pinned environment; one of them captures the pinned upstream
-  twice and is skipped without `build/dace`. `environment.yml` builds that
-  environment from nothing: on this server, on 2026-12-16, a throwaway build
-  reproduced the live one package for package, the same 66 at the same builds,
-  and passed the tests. Three of them (`libcurl`, `libkrb5`, `libnghttp2`)
-  come from `pkgs/main`, which this server's `~/.condarc` lists beside
-  conda-forge under `channel_priority: flexible` although `environment.yml`
-  names conda-forge alone, so `conda list` prints them without a channel;
-  another server may solve them elsewhere. The pip entries other than
-  `astunparse` are unpinned; every record names their versions, which
-  `test_records.py` checks.
+  all in the pinned environment; one class of them captures the pinned
+  upstream twice and is skipped without `build/dace`. `environment.yml`
+  builds that environment from nothing: on this server, on 2026-12-16, a
+  throwaway build reproduced the live one package for package, the same 66
+  at the same builds, and passed the tests. Three of them (`libcurl`,
+  `libkrb5`, `libnghttp2`) come from `pkgs/main`: `conda env create` adds the
+  channels of this server's condarc files, `pkgs/main` and `pkgs/r`, to the
+  conda-forge that `environment.yml` names, and conda's default
+  `channel_priority: flexible` lets it choose from either, so `conda list`
+  prints them without a channel. Under strict channel priority a dry run of
+  the same file takes `libcurl` and `libnghttp2` from conda-forge and needs
+  no `libkrb5`; another server may solve it so as well. The pip entries
+  other than `astunparse` are unpinned; every record names their versions,
+  which `test_records.py` checks.
 - Milestone 06: the records under `repro/upstream-soap/observed/{gemm,fusion,mttkrp}-open/`
-  are verified captures from `8dd6913`, each attesting a clean harness tree and
+  are verified captures from `45d3f28`, each attesting a clean harness tree and
   `build/dace` at the pin, naming the open solver as the responder of every
   exchange, the variables each reply assigned and hash seed 0, which `run.sh`
   fixes so that two captures of one commit differ only in `started`,
@@ -92,13 +95,17 @@ tickets 01 to 04 against the records.
   `environment.yml`. Both scripts then need a Git on the host.
 - **Which directories.** The three `observed/NAME-open` directories already hold
   the preliminary host01 records, committed in `e6d27a9`. Recapture into the
-  same directories; the diff against that commit is the recorder fix and the
-  provenance, nothing else. Done: compared key by key. The second recapture,
-  from `14c7589`, differed from the first in the harness commit, the seed, the
-  timestamps, the staging directory's name and the order upstream prints sets,
-  which followed Python's hash seed in the first; `run.sh` now fixes the seed.
-  The third, from `8dd6913`, differs from the second only in the harness
-  commit, the timestamps and the staging directory's name.
+  same directories, so that one diff shows what the recorder fix and the
+  attestation changed. Done: compared key by key. Against `e6d27a9` the first
+  recapture, from `a88525b`, differs by what the recorder changes added to the
+  solves, by the new `provenance`, `invocation`, `environment` and
+  `dace_source` entries and by the timestamps, and in fusion and mttkrp
+  besides in the order upstream prints sets. The second, from `14c7589`,
+  differed from the first in the harness commit, the seed, the timestamps,
+  the staging directory's name and that order, which followed Python's hash
+  seed in the first; `run.sh` now fixes the seed. The third, from `8dd6913`,
+  and the fourth, from `45d3f28`, each differ from the one before only in the
+  harness commit, the timestamps and the staging directory's name.
 - **Clean tree.** No modified or staged tracked file, and no untracked file
   outside the capture's own output directory. Record both lists either way, so
   a reader can judge. A record that fails this is incomplete and exits
@@ -117,7 +124,9 @@ tickets 01 to 04 against the records.
   judgement calls on the harness and three sentences in this note and the
   tickets that were wrong or too strong. `8dd6913`, `1b592be` and the tickets
   address them; the second review accepted the reason for declining the
-  stand-in.
+  stand-in. A third, on `f13bf37..1177c4c`, found no hard violation either,
+  six judgement calls on the harness and its tests and five wording nits in
+  this note and the tickets; `45d3f28`, `3513046` and the tickets address them.
 - **Note 4.** Written in source only; no PDF and no TeX installation now.
 - **Seams to test in 07.** `replay` under the rule; one normalized permission
   value that replay, the bound and the move generator all consult;
