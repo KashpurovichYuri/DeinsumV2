@@ -1,4 +1,4 @@
-"""The fixed two-statement example and the two hand schedules in research note 2."""
+"""The fixed two-statement example and its three hand schedules, in research notes 2 and 4."""
 
 from collections.abc import Iterator
 

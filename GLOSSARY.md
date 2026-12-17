@@ -68,11 +68,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order; `replay` rejects any other.
 
-**Group**: A run of an order within which words stay resident from first to last touch. Words are released only at a split between two groups. A group may contain several statements, and it is not a **phase**.
+**Group**: A run of an order within which a word stays resident from its first to its last touch, where the **emitter** releases it. A group may contain several statements, and it is not a **phase**.
 
 **Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved. A **span** narrows the residency inside a group.
 
-**Span**: The axes of one tensor that must keep their values between one use of a word and the next for it to stay resident; `hold` gives the **emitter** one span per tensor. A word of a spanned tensor is released after a use once its next use in the group differs in an axis of the span, and loaded again there. A tensor without a span stays from first to last touch, so `hold=None` is the emitter's own policy. In MTTKRP `hold={"w": "jk"}` keeps each factor $w[k,l]$ for one $(j,k)$ step: more reads of $w$, and a peak lower by $r-1$ words in a box of $r$ rows and one column.
+**Span**: The axes of one tensor that must keep their values between one use of a word and the next for it to stay resident; `hold` gives the **emitter** one span per tensor. A word of a spanned tensor is released after a use once its next use in the group differs in an axis of the span, and loaded again there. A tensor without a span stays from first to last touch, so `hold=None` is the emitter's own policy. In MTTKRP `hold={"w": "jk"}` keeps each factor $w[k,l]$ for one $(j,k)$ step: more reads of $w$, and a peak of $r+3$ words in a box of $r$ rows and one column where keeping every $w$ of the column needs $r+N_k+3$ at all extents eight: seven against fifteen at $r=4$.
 
 **Hand schedule**: A **schedule** written for one declaration: its order, its preloads or its **spans** are chosen by hand, and two own their moves outright, the tiled GEMM and the one-extra-read witness. `candidate_schedules` names the hand schedules compared on the MTTKRP path; they are what was tried, not optima.
 
@@ -88,7 +88,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Compulsory-traffic threshold** ($S_0$): The least **capacity** attaining **compulsory traffic**. At a smaller feasible capacity the unavoidable additional traffic is $\Delta(S)=Q_{\min}(S)-Q_0>0$; knowing $S_0$ alone does not determine it.
 
-**Phase**, or counting phase: A contiguous segment of a **trace** chosen by a counting proof, not by the **schedule**: a new phase starts just before each (X−S)th **mark** since the previous cut, counted from the start of the trace. A schedule tile or slab is instead chosen to execute the work, and a **group** is chosen for the **emitter**. The proof bounds the updates one phase can hold and relates its charges back to physical **traffic**.
+**Phase**, or counting phase: A contiguous segment of a **trace** chosen by a counting proof, not by the **schedule**: counting marks from the start of the trace, a new phase starts just before each (X−S+1)th **mark** since the previous cut, so that every phase but the last holds exactly X−S marks. A schedule tile or slab is instead chosen to execute the work, and a **group** is chosen for the **emitter**. The proof bounds the updates one phase can hold and relates its charges back to physical **traffic**.
 
 **Mark**: An event a **phase** count charges: a load, or the first creation of an output word, whose final store pays for it. Every mark is a transfer unless it is an **artificial charge**.
 

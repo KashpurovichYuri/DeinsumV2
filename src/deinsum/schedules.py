@@ -1,4 +1,4 @@
-"""Turn a proposed finite order into explicit loads, stores and releases."""
+"""Turn proposed orders into explicit memory moves, and replay named candidates under a recomputation rule."""
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
