@@ -266,7 +266,7 @@ def demonstrate() -> None:
         cells.append(f"{mixed.value} for every trace, {once.value} for each x made once")
         print("  " + " | ".join(cells))
     print("Reference, not a trace: upstream selects the fused group by comparing costs at S=10000 and extents 100000;")
-    print("its continuous box (2,2,2,2) does 16 updates on 20 budgeted words, 8 of them i*l;")
+    print("its continuous box (2,2,2,2) does 16 updates on 20 budgeted words, 4 of them i*l;")
     print("as a sequential trace that box moves 4416 words and needs 10, not the S=8 it was proposed for.")
     for budget in (None, 20):
         for bound in phase_bounds(large, "u", 8, budget=budget):

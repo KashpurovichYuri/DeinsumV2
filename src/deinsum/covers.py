@@ -44,7 +44,7 @@ class WorkCap:
 
     @classmethod
     def from_weights(cls, weights: Iterable[Fraction | int | str]) -> "WorkCap":
-        """Build a work cap from one exact rational weight per projection."""
+        """Build a work cap from one exact rational weight per projection, not all zero."""
         exact = []
         for weight in weights:
             if isinstance(weight, (float, bool)):
@@ -55,6 +55,8 @@ class WorkCap:
             exact.append(fraction)
         if not exact:
             raise ValueError("a cover has at least one projection")
+        if not any(exact):
+            raise ValueError("a cover gives positive weight to some projection: weights all zero cover no axis")
         return cls(tuple(exact))
 
     @property

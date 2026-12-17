@@ -50,9 +50,10 @@ def phase_bound(
     is a transfer except for the ``artificial`` ones. So the ``work`` updates
     need ``(X - S) * (ceil(work / cap(X)) - 1) - artificial`` transfers, and
     no estimate lowers the compulsory ``floor``. Without a ``budget`` every
-    integer above the capacity is tried, up to the first whose cap covers all
+    integer above the capacity is tried, up to the first whose cap reaches all
     the work: past it one phase suffices and the count adds nothing. ``cap``
-    must never fall as the budget rises; a budget whose cap is zero gives no
+    must never fall as the budget rises and must reach the work at some
+    budget, or this search never ends; a budget whose cap is zero gives no
     count.
 
     >>> from fractions import Fraction

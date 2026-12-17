@@ -42,9 +42,17 @@ class WorkCapTests(unittest.TestCase):
                          [Fraction(5, 3), Fraction(3, 2), Fraction(1)])
 
     def test_weights_are_exact_and_not_negative(self):
-        for weights in [(0.5, 0.5), (Fraction(-1, 2), Fraction(3, 2)), (), (True, False)]:
+        for weights in [(0.5, 0.5), (Fraction(-1, 2), Fraction(3, 2)), (), (True, False), (0, 0)]:  # All zero covers no axis.
             with self.subTest(weights=weights), self.assertRaises(ValueError):
                 WorkCap.from_weights(weights)
+
+    def test_cap_bounds_but_is_not_attained_when_a_zero_weight_term_does_not_fit(self):
+        # The most i*j with i*j + i + j <= 8 and i, j >= 1 is the request of fusion's second statement (note 4,
+        # Theorem 2). The cover (1, 0, 0) gives the cap X, but i and j receive no share: the lengths 2 and 2
+        # that fit beside i*j reach four, not eight.
+        cap = WorkCap.from_weights((1, 0, 0))
+        largest = max(i * j for i in range(1, 9) for j in range(1, 9) if i * j + i + j <= 8)
+        self.assertEqual((cap.exponent, cap.floor(8), largest), (Fraction(1), 8, 4))
 
     def test_cover_is_checked_against_the_projected_axes(self):
         x, u = mttkrp(2, 2, 2, 2).statements.values()
