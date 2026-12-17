@@ -1,10 +1,10 @@
 """Check schedule construction, candidate comparison and replay when domain and reduction orders differ."""
 
-from itertools import chain, product
+from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -39,6 +39,9 @@ class ScheduleTests(unittest.TestCase):
                          ("recompute", Replay({"u": [[58, 39], [67, 49]]}, 26, 12, 10, 25)))
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):
             best_feasible_candidate_by_replay(p, data, 10, [("recompute", recompute())], recomputation=False)
+        with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):  # Not a candidate that fails to fit.
+            replay_candidates(p, data, 12, [("stored", schedule_in_statement_order(p, release_between_statements=True)),
+                                            ("recompute", recompute())], recomputation=False)
 
     def test_traffic_and_peak_tie_is_broken_by_fewer_updates(self):
         p = fusion(2, 2, 2)
@@ -89,6 +92,34 @@ class ScheduleTests(unittest.TestCase):
                 self.assertGreater(stores(released), stores(retained))
                 capacity = sum(t.size for t in p.tensors.values())
                 self.assertEqual(replay(p, data, capacity, retained).outputs, replay(p, data, capacity, released).outputs)
+
+
+class BoxUpdatesTest(unittest.TestCase):
+    def test_box_overrunning_an_edge_is_clipped_and_stays_a_legal_order(self):
+        p = mttkrp(3, 2, 2, 2)  # u[i,l]: three rows, two columns and four (j,k) steps each; all ones give 4 everywhere.
+        ones = [[1] * 2 for _ in range(2)]
+        data = {"t": [[[1] * 2 for _ in range(2)] for _ in range(3)], "v": ones, "w": ones}
+        corner = list(box_updates(p, "u", {"i": range(2, 5), "l": range(1, 4)}))  # Past both edges: only u[2,1].
+        self.assertEqual([(q.indices[0], q.indices[3]) for q in corner], [(2, 1)] * 4)
+        self.assertEqual([p.reduction_step(q) for q in corner], [0, 1, 2, 3])
+        rest = [q for q in p.points("u") if (q.indices[0], q.indices[3]) != (2, 1)]
+        for rule in (True, False):
+            with self.subTest(rule=rule):
+                trace = emit_moves_for_grouped_updates(p, [p.points("x"), rest, corner])  # Fresh for each replay.
+                self.assertEqual(replay(p, data, 64, trace, rule).outputs, {"u": [[4, 4]] * 3})
+        self.assertEqual([(q.indices[0], q.indices[3]) for q in box_updates(p, "u", {"i": (0, 1), "l": (0, 1)}, within_step="li")],
+                         [(0, 0), (1, 0), (0, 1), (1, 1)] * 4)  # Columns nest outside rows within a step.
+
+    def test_box_refuses_what_the_declaration_does_not_have(self):
+        p = mttkrp(2, 2, 2, 2)
+        for name, box, within, message in [
+            ("v", {"i": (0,), "l": (0,)}, None, "unknown statement 'v'"),
+            ("u", {"i": (0,)}, None, "expected a box over the free axes 'il' of u"),
+            ("u", {"i": (0,), "l": (0,)}, "i", "expected a permutation of the free axes 'il' of u"),
+            ("u", {"i": (0.0,), "l": (0,)}, None, "expected integer indices for axis 'i'"),
+        ]:
+            with self.subTest(statement=name, box=box, within_step=within), self.assertRaisesRegex(ValueError, message):
+                list(box_updates(p, name, box, within_step=within))
 
 
 class SplitAndSpanTest(unittest.TestCase):

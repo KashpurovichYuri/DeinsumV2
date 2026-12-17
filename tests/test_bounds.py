@@ -5,7 +5,7 @@ from math import isqrt
 import unittest
 
 from deinsum import (
-    Access, Move, PhaseBound, Point, Program, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
+    Access, Move, Point, Program, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
 
 

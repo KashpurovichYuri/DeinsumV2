@@ -4,7 +4,7 @@ from dataclasses import replace
 import unittest
 
 from deinsum import (
-    Access, Point, Program, consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic, recompute_h_after_split, recompute_h_in_place, replay, schedule_in_statement_order,
+    Access, Point, Program, Replay, consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic, recompute_h_after_split, recompute_h_in_place, replay, schedule_in_statement_order,
 )
 from deinsum.kernels.fusion import TINY_WITNESS
 
@@ -52,12 +52,13 @@ class FusionTests(unittest.TestCase):
         p = fusion(2, 2, 2)
         data, expected = fusion_reference(2, 2, 2)
         result = min_capacity_at_compulsory_traffic(p)
-        for order in [result.order, TINY_WITNESS]:
+        for label, order in [("searched", result.order), ("hand", TINY_WITNESS)]:
             trace = list(emit_moves_for_grouped_updates(p, [order]))
-            run = replay(p, data, 6, trace)
-            self.assertEqual((run.outputs["y"], run.reads, run.writes, run.peak), (expected, 12, 2, 6))
-            with self.assertRaisesRegex(ValueError, "capacity"):
-                replay(p, data, 5, trace)
+            for rule in (True, False):  # One group, each point once: the rule changes nothing.
+                with self.subTest(order=label, rule=rule):
+                    self.assertEqual(replay(p, data, 6, trace, rule), Replay({"y": expected}, 12, 2, 6, 12))
+                    with self.assertRaisesRegex(ValueError, "capacity"):
+                        replay(p, data, 5, trace, rule)
 
 
 class RecomputeFusionTest(unittest.TestCase):
@@ -91,9 +92,3 @@ class RecomputeFusionTest(unittest.TestCase):
         self.assertEqual((stored.reads, stored.writes), (22, 6))
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):
             replay(p, inputs, 6, strict(), False)
-
-    def test_six_word_witness_stays_at_fourteen_under_the_default_rule(self):
-        p = fusion(2, 2, 2)
-        inputs, expected = fusion_reference(2, 2, 2)
-        run = replay(p, inputs, 6, emit_moves_for_grouped_updates(p, [TINY_WITNESS]))
-        self.assertEqual((run.outputs, run.reads, run.writes, run.peak, run.updates), ({"y": expected}, 12, 2, 6, 12))

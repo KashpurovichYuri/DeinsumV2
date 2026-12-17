@@ -110,7 +110,7 @@ class RecomputeBoxTest(unittest.TestCase):
         order = [q for k0 in range(2) for j in range(2) for k in [k0] for l in range(2)
                  for q in (p.point("x", j=j, k=k, l=l), *(p.point("u", i=i, j=j, k=k, l=l) for i in range(2)))]
         for rule in (True, False):  # Steps 0, 2, 1, 3 of each output: the second j comes before the second k.
-            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "out-of-order.*\(0, 1, 0, 0\)"):
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, r"out-of-order.*\(0, 1, 0, 0\)"):
                 replay(p, self.data, 12, emit_moves_for_grouped_updates(p, [order]), rule)
 
     def test_tiny_schedules_at_ten_and_eleven_words(self):
@@ -160,6 +160,13 @@ class RecomputeBoxTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "unsaved live"):
                         replay(p, self.data, capacity, trace(), False)
+
+    def test_box_sides_must_be_positive_integers(self):
+        p = mttkrp(2, 2, 2, 2)
+        for sides in [(0, 1), (2, -1), (1.0, 1), (True, 1)]:
+            for schedule in (recompute_x_in_box, store_x_then_tile_u):
+                with self.subTest(sides=sides, schedule=schedule.__name__), self.assertRaisesRegex(ValueError, "box sides must be positive integers"):
+                    list(schedule(p, *sides))
 
     def test_holding_w_for_one_step_lowers_the_peak_of_a_narrow_box(self):
         p = mttkrp(8, 8, 8, 8)

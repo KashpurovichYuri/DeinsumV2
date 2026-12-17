@@ -6,7 +6,7 @@ from fractions import Fraction
 from math import prod
 
 from .covers import WorkCap, uncovered_axes
-from .model import Access, Move, Point, Program, Word
+from .model import Access, Move, Point, Program, Word  # Word and Move are named by the doctests below.
 
 # A cover weights the three projections of a statement equally. The other adds the two factors of a
 # product the statement reads and weights its direct operand twice.
