@@ -21,7 +21,7 @@ class CommandTests(unittest.TestCase):
                         "recompute x in 2x1 | every rule | 24 reads, 4 writes, peak 6, 24 updates",
                         "store x, tile u 2x2: 5248 transfers, peak 7, 4608 updates | recompute x in 4x1, w per step: 5312 transfers, peak 7, 5120 updates",
                         "store x, tile u 4x2: 4224 transfers, peak 11, 4608 updates | recompute x in 2x2, w per step: 4416 transfers, peak 10, 6144 updates",
-                        "store x, tile u 4x4: 3200 transfers, peak 21, 4608 updates | recompute x in 4x4, w per step: 2240 transfers, peak 26, 5120 updates"]),
+                        "store x, tile u 4x4: 3200 transfers, peak 21, 4608 updates | recompute x in 4x4, w per step: 2240 transfers, peak 26, 5120 updates | 742 for every trace, 1100 for each x made once"]),
         ]:
             with self.subTest(example=example):
                 output = check_output([sys.executable, "-m", "deinsum", example], text=True)

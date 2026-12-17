@@ -164,3 +164,17 @@ class PhaseLocalPremiseTests(unittest.TestCase):
         self.assertGreaterEqual(again.traffic, mixed.value)  # It makes x again: only the count for every trace covers it.
         for schedule in (lambda: store_x_then_tile_u(p, 2, 2), lambda: recompute_x_in_box(p, 4, 1, hold={"w": "jk"})):
             self.assertEqual([phase_local_holds(p, "u", schedule(), 8, x) for x in (19, 20, 22)], [False, False, False])
+
+    def test_every_swept_capacity_bounds_the_schedules_that_fit_it(self):
+        p = mttkrp(8, 8, 8, 8)
+        ones = [[1] * 8 for _ in range(8)]
+        inputs = {"t": [[[1] * 8 for _ in range(8)] for _ in range(8)], "v": ones, "w": ones}
+        stored = replay(p, inputs, 8, store_x_then_tile_u(p, 2, 2))  # Fits every capacity from seven; makes each x once.
+        again = replay(p, inputs, 8, recompute_x_in_box(p, 4, 1, hold={"w": "jk"}))  # Makes x again.
+        for capacity, bounds in {8: (2498, 1551), 9: (2283, 1430), 10: (2128, 1330), 11: (2008, 1254),
+                                 12: (1903, 1188), 13: (1802, 1128), 16: (1535, 1000), 26: (1100, 742)}.items():
+            with self.subTest(capacity=capacity):
+                once, mixed = phase_bounds(p, "u", capacity)[:2]
+                self.assertEqual((once.value, mixed.value), bounds)
+                self.assertGreaterEqual(stored.traffic, max(once.value, mixed.value))
+                self.assertGreaterEqual(again.traffic, mixed.value)

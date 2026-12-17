@@ -255,11 +255,13 @@ def demonstrate() -> None:
     words = sum(tensor.size for tensor in large.tensors.values())
     measured = replay_candidates(large, eight, words, candidate_schedules(large))
     for capacity in (8, 9, 10, 11, 12, 13, 16, 26):
-        print(f"8^4 at S={capacity}: best that repeats nothing | best that recomputes x")
+        print(f"8^4 at S={capacity}: best that repeats nothing | best that recomputes x | bounds of research note 4")
         cells = []
         for kind in ("repeats nothing", "recomputes x"):
             best = _best(measured, capacity, kind)
             cells.append("no fit" if best is None else f"{best[3]}: {best[0]} transfers, peak {best[1]}, {best[2]} updates")
+        once, mixed, _ = phase_bounds(large, "u", capacity)
+        cells.append(f"{mixed.value} for every trace, {once.value} for each x made once")
         print("  " + " | ".join(cells))
     print("Reference, not a trace: upstream selects the fused group by comparing costs at S=10000 and extents 100000;")
     print("its continuous box (2,2,2,2) does 16 updates on 20 budgeted words, 8 of them i*l;")

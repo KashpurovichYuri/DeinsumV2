@@ -256,8 +256,8 @@ schedule here.
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
 \begin{center}{\Large Part C. Measured schedules against these bounds}\end{center}
 
-\textbf{MTTKRP, all extents eight, $S=8$.} The two schedules that fit are far
-above the bounds: storing $x$ and tiling $u$ in $2\times2$ boxes moves 5248
+\textbf{MTTKRP, all extents eight.} At $S=8$ the two schedules that fit are
+far above the bounds: storing $x$ and tiling $u$ in $2\times2$ boxes moves 5248
 words and makes each product once, so both 2498 and 1551 hold for it; making
 $x$ again in a $4\times1$ box with each $w$ held for one step moves 5312 and
 executes 5120 updates, so 1551 holds for it and the first row does not as
@@ -272,21 +272,27 @@ it reads $w$ once per step instead of once per box, and a box of $r$ rows and
 one column then needs $r+3$ words instead of $r+N_k+3$. A $4\times1$ box so
 fits seven words with 5248 reads, where it needs fifteen with 4352.
 
-\begin{center}\small
-\begin{tabular}{lll}\toprule
-$S$ & Best that repeats nothing & Best that makes $x$ again\\\midrule
-8 & store $x$, tile $u$ $2\times2$: 5248 (7) & recompute in $4\times1$: 5312 (7)\\
-9 & tile $u$ $3\times2$: 4736 (9) & recompute in $4\times1$: 5312 (7)\\
-10 & tile $u$ $3\times2$: 4736 (9) & recompute in $2\times2$: 4416 (10)\\
-11, 12 & tile $u$ $4\times2$: 4224 (11) & recompute in $2\times2$: 4416 (10)\\
-13 & tile $u$ $4\times2$: 4224 (11) & recompute in $3\times2$: 3840 (13)\\
-16 & tile $u$ $4\times3$: 3712 (16) & recompute in $4\times2$: 3264 (16)\\
-26 & tile $u$ $4\times4$: 3200 (21) & recompute in $4\times4$: 2240 (26)\\\bottomrule
+\begin{center}\footnotesize
+\begin{tabular}{lllrr}\toprule
+$S$ & Best that repeats nothing & Best that makes $x$ again & Bound, every trace & Bound, each $x$ once\\\midrule
+8 & store $x$, tile $u$ $2\times2$: 5248 (7) & recompute in $4\times1$: 5312 (7) & 1551 & 2498\\
+9 & tile $u$ $3\times2$: 4736 (9) & recompute in $4\times1$: 5312 (7) & 1430 & 2283\\
+10 & tile $u$ $3\times2$: 4736 (9) & recompute in $2\times2$: 4416 (10) & 1330 & 2128\\
+11 & tile $u$ $4\times2$: 4224 (11) & recompute in $2\times2$: 4416 (10) & 1254 & 2008\\
+12 & tile $u$ $4\times2$: 4224 (11) & recompute in $2\times2$: 4416 (10) & 1188 & 1903\\
+13 & tile $u$ $4\times2$: 4224 (11) & recompute in $3\times2$: 3840 (13) & 1128 & 1802\\
+16 & tile $u$ $4\times3$: 3712 (16) & recompute in $4\times2$: 3264 (16) & 1000 & 1535\\
+26 & tile $u$ $4\times4$: 3200 (21) & recompute in $4\times4$: 2240 (26) & 742 & 1100\\\bottomrule
 \end{tabular}\end{center}
 
 Prescribed work is 4608 updates. The recomputing column executes more: 5120
 to 6144. The family is what was tried, boxes of at most four to a side, not
-all that is possible, and a winner is best in that family.
+all that is possible, and a winner is best in that family. The two last
+columns are the first two counts of Part B at each capacity, at their
+strongest integer budgets; the conditional count is left out, since no
+schedule here meets its premise. At every capacity the best measured traffic
+is about three times the bound for every trace, and a schedule that stores
+$x$ is two to three times the count for traces that make each product once.
 
 \textbf{Fusion, all extents two: one consumer gains nothing.} Reads, writes,
 peak words and updates at each trace's own least capacity:
