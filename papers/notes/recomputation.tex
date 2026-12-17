@@ -366,6 +366,25 @@ six words under both rules, and the retained witness replays at six under
 either. The tiny exact search of note 2 therefore describes both rules at
 compulsory traffic.
 
+\textbf{MTTKRP, all extents two: the same threshold by exhaustion.} Each
+$x_{jk\ell}$ is read once per row, so the theorem does not reach this
+program. An exhaustive search of the permitted traces at compulsory traffic
+$Q_0=20$ settles the instance. Such a trace loads each of the sixteen input
+words once and keeps each output from its first update to its store; a word
+is dropped only just before an operation that lacks room, and a product may
+be made again while its factors are resident. Every permitted trace of that
+traffic has a trace of this form with no higher peak: load each input at the
+first operation that reads it, store each output at the update that completes
+it, omit a creation whose product is still resident, and before each
+operation drop only as many words as it lacks, among those the trace has
+already dropped. They always suffice, since the trace holds none of them
+there and fits. A state is the progress of the four ordered reductions of
+$u$, the inputs loaded and dropped, and the products resident. The search
+visits 291{,}784 states at ten words and finds no trace; at eleven words it
+returns one that replays under the default rule with traffic 20 and peak 11.
+The threshold is eleven under both rules at these extents, by exhaustion and
+not by proof.
+
 \textbf{A least traffic at another capacity does not carry over.} Below
 $Q_0$ an intermediate may be discarded and made again, and Part C shows a
 recomputing schedule moving fewer words at some capacities. The search's
@@ -378,6 +397,8 @@ capacity, the three counts at their strongest budgets and at $X=20$, and the
 premise tested on the schedules; \texttt{python -m deinsum fusion} for the
 fusion table; \texttt{python -m deinsum gemm} for 368 at $X=24$ and 374 at
 $X=19$. The tests \texttt{tests/test\_covers.py} and
-\texttt{tests/test\_bounds.py} check every floor, budget and bound above
-against integer arithmetic written independently of the package.
+\texttt{tests/test\_bounds.py} check floors, budgets and the counts of Parts A
+and B against integer arithmetic written independently of the package.
+\texttt{tests/test\_exact.py} replays the traces retained in this part and
+runs the exhaustive search, written without the package.
 \end{document}
