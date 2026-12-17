@@ -19,7 +19,10 @@ The first statement has domain $(j,k,\ell)$ and no reduction; the second has
 domain $(i,j,k,\ell)$ and reduces in increasing $(j,k)$, $k$ faster. This
 order is our choice. Each result address starts as a fresh zero, initially
 free of I/O. Both operands and the distinct result must coexist. Fast memory
-starts empty and holds $S$ scalar words. No reassociation or recomputation.
+starts empty and holds $S$ scalar words. No reassociation; every result of
+this note assumes the strict recomputation rule, each point running once
+(\texttt{recomputation=False}), and research note 4 restates the counts of
+pp.~3--4 with the traces each one covers once permission is granted.
 With full extents $N_i,N_j,N_k,N_\ell$, write $P=N_jN_kN_\ell$ for the
 product updates and $W=N_iP$ for the consumer updates.
 

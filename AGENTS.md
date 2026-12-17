@@ -20,8 +20,9 @@ integrals and the inverse metric (Eq. 6) is a different program.
   its public imports and the [runnable example](README.md#use-your-own-declaration).
   `model.py` owns domains, accesses and value sources; `graphs.py` queries them.
   `schedules.py` constructs traces or compares supplied candidates; `replay.py`
-  checks the trace independently. `bounds.py` implements justified phase
-  bounds; `exact.py` searches tiny scalar orders.
+  checks the trace independently. `covers.py` caps the work of a tile from a
+  fractional cover; `bounds.py` implements phase bounds, each with the traces
+  it covers; `exact.py` searches tiny scalar orders.
 - [`kernels/`](src/deinsum/kernels/) holds the three declarations, specialized
   loop orders and retained witnesses. They use the shared `Program`, `Point`,
   `Word`, `Move` and replay result. Put a rule in the shared package when its
@@ -46,21 +47,24 @@ integrals and the inverse metric (Eq. 6) is a different program.
   each contraction. For \(C=AB\), inputs start in slow memory, accumulators start
   at zero without a read, and the completed output must be stored in slow memory.
 - The verified model optimizes over all legal interleavings of the prescribed
-  updates. Each reduction keeps its stated order, with neither reassociation
-  nor recomputation. Both operands and a distinct, in-place accumulator must
-  fit simultaneously, including on its first update. These are the assumptions
-  of the current mode, not permanent restrictions. A relaxed mode, such as
-  choosing a contraction path with opt_einsum, may be added as an option once
-  its own accounting and replay rules are stated.
+  updates. Each reduction keeps its stated order, without reassociation, and
+  both operands and a distinct, in-place accumulator fit simultaneously,
+  including on a first update. Recomputation is an option of `replay`, and its
+  default follows SOAP and Deinsum: an intermediate may run more than one pass,
+  a final output is computed once under every rule, and `False` computes each
+  point once. State the rule a result assumes. A relaxed mode, such as choosing
+  a contraction path with opt_einsum, may be added as an option once its own
+  accounting and replay rules are stated.
 - Prototype in Python. For a claimed optimum, give both a lower bound and a
   schedule that attains it under the same assumptions. For a tiny exact search,
   explain why its search space is exhaustive and retain a witness that can be
   replayed independently to check dependencies, capacity, traffic, and output.
-- Compare four distinct results: a SOAP-style bound for every order; an
-  executable schedule as in COSMA; the lowest replayed traffic over a supplied
-  family; and the tiny global threshold at compulsory traffic. Compare bounds
-  against replay at the **same capacity** and keep independent tiny counts.
-  Deinsum's statement-grouping analysis does not enumerate scalar orders.
+- Compare four distinct results: a SOAP-style bound, with the traces it
+  covers; an executable schedule as in COSMA; the lowest replayed traffic over
+  a supplied family; and the tiny global threshold at compulsory traffic.
+  Compare a bound with replay at the **same capacity** and on a trace inside
+  its scope, and keep independent tiny counts. Deinsum's statement-grouping
+  analysis does not enumerate scalar orders.
 - Use [GLOSSARY.md](GLOSSARY.md) for the meanings of indices, graph edges, and
   I/O quantities. Start function docstrings with an imperative verb and its
   object (e.g. “Count consumer updates”). Give small helpers a purpose line;

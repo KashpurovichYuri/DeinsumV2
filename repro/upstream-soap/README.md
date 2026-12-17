@@ -148,6 +148,11 @@ return has no reply, no variables and empty tile fields.
   `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
+- The proof of SOAP's Lemma 5 permits a vertex to be computed again inside a subcomputation, and
+  the records do not say how often the product of the fused MTTKRP group is computed. Read as a
+  sequential order on our path, which is an interpretation and not an observation, its recorded tile
+  is tiled in `i` and would make `x` again in each row block; [research note
+  4](../../papers/notes/recomputation.tex) replays that schedule.
 - The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01`, each
   by `./run.sh --example NAME --solver open --out observed/NAME-open`; each names its day, its host
   and the harness commit it ran from. [`test_records.py`](test_records.py) holds them to the

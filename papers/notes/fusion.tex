@@ -22,7 +22,9 @@ For positive extents $I,J,K$, compute
 Only $y$ must finish in slow memory. A scalar update is a multiply--accumulate
 with both operands and a distinct accumulator in initially empty fast memory
 of capacity $S$ words. The first accumulator version is zero without a read.
-Reductions advance in the indicated order; no reassociation or recomputation.
+Reductions advance in the indicated order, without reassociation; every
+result of this note assumes the strict recomputation rule, in which each point
+runs once (\texttt{recomputation=False}).
 
 \textbf{From statements to access sets.} Write $[I]=\{0,\ldots,I-1\}$.
 Statement $H$ has domain $[I]\times[J]\times[K]$ and maps $(i,j,k)$ to

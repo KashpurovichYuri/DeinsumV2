@@ -18,8 +18,9 @@ $k$ for each $(i,j)$. One update counts as one unit of work. Fast memory starts
 empty, holds $S$ scalar words, and must contain both inputs and a distinct
 accumulator during each update. A fresh accumulator is zero without a load.
 Inputs reside in slow memory; all final outputs must be stored there. Each
-load or store costs one. Independent updates can interleave; recomputation
-and reassociation are excluded.
+load or store costs one. Independent updates can interleave. Reassociation is
+excluded, and every result of this note assumes the strict recomputation rule,
+in which each point runs once (\texttt{recomputation=False}).
 
 For two values of each index, four $A$ reads, four $B$
 reads and four $C$ writes are compulsory. \textbf{Twelve transfers are
