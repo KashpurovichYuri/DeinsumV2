@@ -1,0 +1,359 @@
+\documentclass[10pt]{article}
+\pdfminorversion=7
+\usepackage[a4paper,margin=21mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\begin{document}
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\LARGE Covers, counting phases and making an intermediate again}\end{center}
+
+\textbf{The rule.} Notes 1--3 assume that every scalar update runs once. Here
+a \emph{recomputation rule} permits named intermediates to run a second
+\emph{pass}: the strict rule (\texttt{False}) permits none, the default rule
+(\texttt{True}) every intermediate, and a mapping only those it maps to
+\texttt{True}. A final output is computed once under every rule. Each address
+has one fast and one slow slot, a reduction keeps its declared order, and the
+consumer of a word always reads its final version. This is a choice. SOAP
+(Kwasniewski et al., 2021), \S2, executes a CDAG by a red--blue pebbling in
+which every version of an element is a vertex of its own, loaded, stored,
+computed again or discarded; \S6.1 proves Lemma 5 for an $X$-partition and
+notes that a vertex computed again in a subcomputation has its array in the
+subgraph. There slow memory may hold every version; here an address has one
+slow slot, and which intermediates may run again is decided per tensor by a
+rule. All numbers below are replayed with \texttt{python -m deinsum} from
+the repository root.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\Large Part A. A cover bounds the work of a tile, and when the bound is tight}\end{center}
+
+\textbf{Tiles and budgets.} A tile of a statement's domain has integer lengths
+$v_a\ge1$, one per axis $a$. Its work is $H(v)=\prod_a v_a^{h_a}$ with
+$h_a=1$ for a dense contraction. Its $m$-th access reads
+$y_m=\prod_a v_a^{E_{ma}}$ distinct addresses, where $E_{ma}=1$ when the
+access depends on axis $a$. A budget is a number $X$ with $\sum_m y_m\le X$.
+This is the optimization that upstream's \texttt{SoapStatement.solve} poses to
+its solver as the request \texttt{"<Dom>;<H>"}.
+
+\textbf{Cover.} A \emph{cover} is a vector $w\ge0$ with $\sum_m w_mE_{ma}\ge h_a$
+for every axis; its weight is $\alpha=\sum_m w_m$.
+
+\textbf{Theorem 1 (every cover bounds every tile).} For every tile within a
+budget $X$,
+\[
+ H(v)\ \le\ \chi_w(X):=\prod_m\Bigl(\frac{w_mX}{\alpha}\Bigr)^{w_m}.
+\]
+\emph{Proof.} Since $v_a\ge1$ and the axes are covered,
+$\prod_m y_m^{w_m}=\prod_a v_a^{\sum_m w_mE_{ma}}\ge\prod_a v_a^{h_a}=H(v)$.
+Weighted AM--GM on the numbers $y_m/w_m$, with weights $w_m/\alpha$ summing
+to one, gives $\bigl(\prod_m(y_m/w_m)^{w_m}\bigr)^{1/\alpha}\le\alpha^{-1}\sum_m y_m\le X/\alpha$.
+Raise the second inequality to the power $\alpha$ and multiply by the first.
+\hfill$\square$
+
+Equality in the first inequality needs every axis with $v_a>1$ to be covered
+exactly; an axis covered with slack costs nothing only while its length is
+one. Equality in the second needs $y_m/w_m$ to be one common value, so
+$y_m=w_mX/\alpha$ and a tight budget. A projection of weight zero receives no
+share: the cap leaves its size free, and the tile is feasible only if that
+size stays within $X$ on its own. An exponent $\alpha=1$ is the case in which
+work grows like the budget.
+
+\textbf{Theorem 2 (the cover's own tile).} If lengths $v_a\ge1$ solve
+$y_m=w_mX/\alpha$ for every $m$ with $w_m>0$, their projections sum to at
+most $X$, and every axis with $v_a>1$ is covered exactly, that tile attains
+$H=\chi_w(X)$; then $\chi_w(X)=CX^{\alpha}$ with $C=\prod_m(w_m/\alpha)^{w_m}$
+is the exact maximum work. Otherwise the maximum over lengths $\ge1$ is
+smaller than the cap: a share that wants a length below one, or a projection
+of weight zero that does not fit in what the others leave, breaks attainment.
+
+\emph{Example.} Maximize $ij$ subject to $ij+i+j\le X$ and $i,j\ge1$, the
+request of fusion's second statement. The cover $(1,0,0)$ has weight one and
+gives $\chi=X$. Its terms $i$ and $j$ receive no share, which would need
+$i=j=0$, and with $i,j\ge1$ they do not fit beside $ij=X$. At $X=8$ the true
+maximum is four, at $i=j=2$: the cap is not attained.
+
+\textbf{The multiplier is a cover.} At a maximizer with a tight budget and
+$v_a>1$, stationarity of $\log H-\lambda(\sum_my_m-X)$ in $v_a$ gives
+$h_a=\lambda\sum_m y_mE_{ma}$. So $w_m:=\lambda y_m$ is a cover that is tight
+on such axes, with $\lambda=\alpha/X$ and $y_m=w_mX/\alpha$: the KKT point is
+Theorem 2's tile. Upstream's \texttt{MaxRho.m} forms the Lagrangian of
+the same problem, with one multiplier for the budget and one per lower bound
+$v_a\ge1$, and solves the KKT system symbolically. That is read from the
+pinned source; the recorded runs used the open solver, and nothing observed
+shows what the proprietary solver replied.
+
+\textbf{The budget.} With $H^*(X)=CX^{\alpha}$ the intensity $H^*(X)/(X-S)$
+is least at
+\[
+ X^*=\frac{\alpha S}{\alpha-1}\quad(\alpha>1),
+\]
+the zero of its log derivative $\alpha/X-1/(X-S)$. For $\alpha=1$ it falls
+towards $C$ as $X$ grows and no budget is best: upstream returns there without
+a solver, from its branch for a leading term of the same degree in domain and
+work. Upstream's own sample puts $S$ to 10000 and each extent to 100000 when
+it compares two statement groups, and keeps the larger unless 1.2 times the
+smaller's cost is below the larger's. The budget is a continuous reference. A
+finite instance has an integer budget, and the strongest one is found by
+trying them (Part B).
+
+\textbf{Exact floors.} For MTTKRP's consumer (note 3) two caps matter:
+\[
+ g(X)^2=X^3/27\quad\text{and}\quad f(X)^3=4X^5/3125 .
+\]
+Their covers are $(\tfrac12,\tfrac12,\tfrac12)$ and
+$(\tfrac23,\tfrac13,\tfrac13,\tfrac13)$. A floor taken in floating point is
+wrong at $X=20$: $f(20)=15.999999999999998$ there, while exactly
+$3125\cdot16^3=4\cdot20^5$, so $\lfloor f(20)\rfloor=16$ and $17$ is too
+large. With the least common denominator $n$ of the weights, write
+$w_m=p_m/n$ and $A=\sum p_m$; then $\chi(X)^n$ is the integer ratio
+$X^A\prod_m p_m^{p_m}/A^A$, and its floor comes from integer powers alone.
+
+\textbf{Every recorded answer follows from its cover.} The requests below are
+those the records preserve; the work, budget and intensity are ours.
+
+\begin{center}\footnotesize
+\begin{tabular}{llrlll}\toprule
+Request & Cover & $\alpha$ & Maximum work & Budget & Intensity\\\midrule
+\texttt{i*j + i*k + j*k; i*j*k} (GEMM) & $(\tfrac12,\tfrac12,\tfrac12)$ & $3/2$ & $(X/3)^{3/2}$ & $3S$ & $\sqrt S/2$\\
+\texttt{i*j*k + i*j; i*j*k} (fusion, $h$) & $(1,0)$ & $1$ & $X$ & none & $1$\\
+\texttt{i*j + i + j; i*j} (fusion, $y$) & $(1,0,0)$ & $1$ & $X$ & none & $1$\\
+\texttt{j*l + k*l; j*k*l} (MTTKRP, $x$) & $(1,1)$ & $2$ & $(X/2)^2$ & $2S$ & $S$\\
+\texttt{i*j*k + j*k*l + i*l; i*j*k*l} (MTTKRP, $u$) & $(\tfrac12,\tfrac12,\tfrac12)$ & $3/2$ & $(X/3)^{3/2}$ & $3S$ & $\sqrt S/2$\\
+\texttt{i*j*k + i*l + j*l + k*l; i*j*k*l} (fused) & $(\tfrac23,\tfrac13,\tfrac13,\tfrac13)$ & $5/3$ & $(2X/5)^{2/3}(X/5)$ & $5S/2$ & $S^{2/3}/3$\\\bottomrule
+\end{tabular}\end{center}
+
+The fusion requests returned with intensity one and no tile, as exponent one
+predicts; the three MTTKRP requests drew the intensities in the last column.
+At $S=8$ the recorded costs rate the fused group at
+$3N^4/S^{2/3}=3072$ against $N^3/S+2N^4/\sqrt S=2960$ for the two statements
+apart. In the leading terms they cross at $S=(3/2)^6\approx11.4$; with all
+terms at $N=8$, near $S=10$, where the first recomputing winner of Part C
+appears. This compares formulas, not the solver's method.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\Large Part B. Which addresses a counting phase can use}\end{center}
+
+The bound on traffic counts phases in \emph{any} trace. The projection
+inequality comes only after the budget of a phase is proved.
+
+\textbf{Marks and phases.} Fix integers $S$ and $X>S$. A \emph{mark} is a
+load, or the first creation of an output word of the statement; its final
+store pays for that creation. A new phase starts just before each
+$(X-S+1)$-st mark since the last cut, counting from the start of the trace.
+All phases but the last hold exactly $X-S$ marks; the last holds fewer and is
+not counted. Call an address \emph{charged} in a phase if it was resident at
+the phase's entry, or was loaded in the phase, or was first created there.
+
+\textbf{Lemma 1 (charged budget).} In every phase at most $X$ distinct
+addresses are charged.
+\emph{Proof.} At entry at most $S$ words are resident. Each mark charges at
+most one address not charged before it, and a phase has at most $X-S$ marks.
+\hfill$\square$
+
+\textbf{Lemma 2 (which addresses are charged).} Take the MTTKRP consumer
+$u_{i\ell}=\sum_{j,k}t_{ijk}x_{jk\ell}$, where $x_{jk\ell}=v_{j\ell}w_{k\ell}$
+is made in one step from two inputs. In a phase, every $t$, $u$ and $x$
+address that an update of $u$ uses is charged, unless that $x$ was made in the
+phase; and for every $x$ made in the phase, its $v$ and $w$ are charged.
+\emph{Proof.} An operand is resident at its update, so it entered fast memory
+at entry, by a load, or by an update of the phase; for $t$ the last is
+impossible, and for $x$ it is the case excluded. A destination at step zero is
+a mark; at a later step it was already resident. A product is made from its
+two factors in one update, and they are inputs. \hfill$\square$
+
+The last sentence is where a one-step product differs from a general producer.
+An intermediate reduced over several steps and completed in a phase may have
+loaded a saved prefix instead of reading its inputs there, so its inputs need
+not be charged. Fusion's $h$ is such a producer, and the count below that
+uses the factors applies to MTTKRP alone.
+
+\textbf{Lemma 3 (projection inequality).} Let $D$ be any finite set of points
+and $\pi_m$ maps of its coordinates to addresses. If weights $w$ cover every
+coordinate with total weight at least one,
+\[
+ |D|\ \le\ \prod_m |\pi_m(D)|^{w_m}.
+\]
+This is Theorem 1 without the tile: for a point uniform in $D$,
+$\log|D|$ is the sum over coordinates of the entropy given the earlier ones,
+the cover splits that sum among the maps, and a map's entropy is at most
+$\log|\pi_m(D)|$ (note 3, p.~3). With $\sum_m|\pi_m(D)|\le X$, AM--GM gives
+$|D|\le\chi_w(X)$.
+
+\textbf{Three counts of one phase.} Write $W=N_iN_jN_kN_\ell$ for the
+consumer updates and $P=N_jN_kN_\ell$ for the products.
+
+\begin{itemize}\setlength\itemsep{2pt}
+\item \emph{Each product made once.} Mark also every creation of a product;
+under that hypothesis there are exactly $P$. By Lemmas 1 and 3 with the
+projections onto $t,x,u$, a phase holds at most $g(X)$ consumer updates. Total
+marks are at most $Q+P$, so
+\[ Q\ \ge\ (X-S)\Bigl(\bigl\lceil W/\lfloor g(X)\rfloor\bigr\rceil-1\Bigr)-P .\]
+It holds for every strict trace, and under permission only for a trace that
+makes each product once.
+\item \emph{Made here or brought in.} A consumer update whose product was
+made in the phase is \emph{local}; one whose product came from an earlier
+phase is \emph{incoming}, whether it stayed resident or was loaded back.
+Local updates project onto $t,v,w,u$, all charged by Lemma 2, so there are at
+most $f(X)$ of them; incoming ones onto $t,x,u$, at most $g(X)$. Each class is
+granted the whole budget, which can only weaken the bound. Every mark is a
+transfer, and
+\[ Q\ \ge\ (X-S)\Bigl(\bigl\lceil W/(\lfloor f(X)\rfloor+\lfloor g(X)\rfloor)\bigr\rceil-1\Bigr). \]
+This holds for every legal trace under every rule.
+\item \emph{Every product made in its consumer's phase.} Then no update is
+incoming and a phase holds at most $f(X)$:
+\[ Q\ \ge\ (X-S)\Bigl(\bigl\lceil W/\lfloor f(X)\rfloor\bigr\rceil-1\Bigr). \]
+This is a \emph{conditional bound}: it holds for a trace only while the
+premise holds at that budget.
+\end{itemize}
+
+In each, $Q_0$ is a floor as well and the bound is the larger of the two.
+The subtracted $P$ returns the count to physical reads plus writes; the other
+two mark nothing that a transfer does not pay for.
+
+\textbf{The strongest integer budget.} For $\chi(X)=CX^\alpha$ the intensity
+rises up to $X^*$ and falls after it, but the floor of the cap moves in steps,
+so the integer budget is tried from $S+1$ upward. The search stops at the
+first budget whose cap covers all $W$: one phase suffices there and at every
+larger budget. All extents eight, $S=8$, $W=4096$, $P=512$, $Q_0=704$:
+
+\begin{center}\small
+\begin{tabular}{llrrr}\toprule
+Count & Scope & Best $X$ & Updates per phase & Lower bound on $Q$\\\midrule
+Each product made once & strict traces & 22 & 19 & $215\cdot14-512=2498$\\
+Made here or brought in & every trace & 19 & $14+15=29$ & $141\cdot11=1551$\\
+Each product made in its phase & conditional & 19 & 14 & $292\cdot11=3212$\\\bottomrule
+\end{tabular}\end{center}
+
+At one budget the three are compared before it is changed:
+
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+$X$ & 19 & 20 & 22 & 24\\\midrule
+Each product made once & 2491 & 2368 & 2498 & 2464\\
+Made here or brought in & 1551 & 1488 & 1540 & 1520\\
+Each product made in its phase & 3212 & 3060 & 3178 & 3120\\\bottomrule
+\end{tabular}\end{center}
+
+The former count of notes 1 and 3 is the first row at $X=3S$ (368 for GEMM,
+2464 here); its strongest integer budget gives 374 and 2498.
+
+\textbf{A strategy label cannot certify the third row.} Take eight rows and
+one $(j,k,\ell)$: keep $v,w$; for each row load $t$, make $x$, update a fresh
+$u$, store it and release $u,t$. The marks are the two loads, then for row
+$r$ the load of $t$ at $3+2r$ and the creation of $u$ at $4+2r$. At $X=19$ a
+phase holds eleven marks. Row four loads $t$ on mark 11 and its update of $u$
+is mark 12, which opens the next phase: the product made just before it
+belongs to the first phase. So this trace does not meet the premise at 19,
+while it meets it at 20 and 22; \texttt{phase\_local\_holds} reports exactly
+that. On the two schedules of Part C that fit eight words the premise fails at
+19, 20 and 22. Adjacent producer and consumer updates in one box straddle a
+cut. The bound 3212 is therefore kept conditional: it is attached to no
+schedule here.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\Large Part C. Measured schedules against these bounds}\end{center}
+
+\textbf{MTTKRP, all extents eight, $S=8$.} The two schedules that fit are far
+above the bounds: storing $x$ and tiling $u$ in $2\times2$ boxes moves 5248
+words and makes each product once, so both 2498 and 1551 hold for it; making
+$x$ again in a $4\times1$ box with each $w$ held for one step moves 5312 and
+executes 5120 updates, so 1551 holds for it and the first row does not as
+stated. No schedule is known to attain either bound. If all $P+R$ creations
+are marked, the first count gives the trace-dependent $Q\ge2498-R$.
+
+Each column names the best schedule of its kind among those that
+\texttt{python -m deinsum mttkrp} compares, with the words it needs. A
+recomputing schedule first wins at $S=10$, loses at 11 and 12, and wins at
+every capacity tried from 13 up. Holding $w$ for one $(j,k)$ step is a trade:
+it reads $w$ once per step instead of once per box, and a box of $r$ rows and
+one column then needs $r+3$ words instead of $r+N_k+3$. A $4\times1$ box so
+fits seven words with 5248 reads, where it needs fifteen with 4352.
+
+\begin{center}\small
+\begin{tabular}{lll}\toprule
+$S$ & Best that repeats nothing & Best that makes $x$ again\\\midrule
+8 & store $x$, tile $u$ $2\times2$: 5248 (7) & recompute in $4\times1$: 5312 (7)\\
+9 & tile $u$ $3\times2$: 4736 (9) & recompute in $4\times1$: 5312 (7)\\
+10 & tile $u$ $3\times2$: 4736 (9) & recompute in $2\times2$: 4416 (10)\\
+11, 12 & tile $u$ $4\times2$: 4224 (11) & recompute in $2\times2$: 4416 (10)\\
+13 & tile $u$ $4\times2$: 4224 (11) & recompute in $3\times2$: 3840 (13)\\
+16 & tile $u$ $4\times3$: 3712 (16) & recompute in $4\times2$: 3264 (16)\\
+26 & tile $u$ $4\times4$: 3200 (21) & recompute in $4\times4$: 2240 (26)\\\bottomrule
+\end{tabular}\end{center}
+
+Prescribed work is 4608 updates. The recomputing column executes more: 5120
+to 6144. The family is what was tried, boxes of at most four to a side, not
+all that is possible, and a winner is best in that family.
+
+\textbf{Fusion, all extents two: one consumer gains nothing.} Reads, writes,
+peak words and updates at each trace's own least capacity:
+
+\begin{center}\small
+\begin{tabular}{llrrrr}\toprule
+Trace & Accepted by & Reads & Writes & Peak & Updates\\\midrule
+Consume each $h$ & every rule & 12 & 2 & 7 & 12\\
+Recompute $h$ in place & default, or one permitting $h$ & 12 & 2 & 7 & 14\\
+Split, store and reload $h$ & every rule & 16 & 6 & 4 & 12\\
+Split, recompute $h$ & default, or one permitting $h$ & 22 & 2 & 6 & 20\\
+Six-word witness & every rule & 12 & 2 & 6 & 12\\\bottomrule
+\end{tabular}\end{center}
+
+A repeated pass with the operands resident adds work and no read. Each $h$ has
+one consumer, so making it again after the split re-reads $T$ and $v$ where
+storing it would have cost two transfers: 24 against 22.
+
+\textbf{The upstream tile as a sequential trace.} The pinned estimator fixes
+the inner tile of the fused group at $S^{1/3}$, streaming $j$, $S^{1/3}$ and
+$S^{2/3}/2$, and chooses the streamed dimension among the reduction
+dimensions by largest tile; it generates no loop nest. Under the ordered
+reduction a legal phase is limited in $j$ and exhausts $k$, so the recorded
+stream of $j$ over the whole extent is out of reach. By count its box at
+$S=8$ is $(2,2,2,2)$: 16 updates on 20 budgeted words, a budget that holds
+only with the $i\ell$ output projection. As a sequential trace the nearest
+legal order is the $2\times2$ box that makes each product inside it: 4416
+transfers at peak 10 and 6144 updates. It does not fit the $S=8$ it was
+proposed for, and a slower legal trace is the result.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\Large Part D. What carries over from the strict rule}\end{center}
+
+\textbf{The compulsory-traffic threshold is the same under both rules.} Let
+$Q_0$ be the compulsory traffic of a program and $S_0$ the least capacity at
+which some legal trace attains it, under the strict rule.
+
+\textbf{Theorem 3.} Under any rule, a trace that attains $Q_0$ at capacity
+$S$ yields a strict trace of traffic $Q_0$ at a capacity at most $S$. Hence
+the least capacity at compulsory traffic does not depend on the rule.
+\emph{Proof.} A trace of traffic $Q_0$ reads each input once, stores each
+output once, and transfers nothing else; in particular no intermediate is
+stored or loaded. A consumer reads the final version of a word, so for each
+intermediate word keep only the run of steps from its last step zero to the
+consumer's read, and delete every earlier pass with the drops that end such a
+pass. The kept steps are consecutive and in order, their input operands were
+loaded once and are still resident, and at every remaining operation the
+resident set is what it was, less perhaps that word. So the peak does not rise
+and the traffic is unchanged. \hfill$\square$
+
+For fusion with all extents two the threshold is six words under both rules,
+and the retained witness replays at six under either. The tiny exact search
+of note 2 therefore describes both rules at compulsory traffic.
+
+\textbf{A least traffic at another capacity does not carry over.} Below
+$Q_0$ an intermediate may be discarded and made again, and Part C shows a
+recomputing schedule moving fewer words at some capacities. The search's
+minima at such capacities are minima under the strict rule only, and a witness
+valid under both rules is an upper bound under both.
+
+\textbf{Replay.} From the repository root, run
+\texttt{python -m deinsum mttkrp} for the schedules of both rules at each
+capacity, the three counts at their strongest budgets and at $X=20$, and the
+premise tested on the schedules; \texttt{python -m deinsum fusion} for the
+fusion table; \texttt{python -m deinsum gemm} for 368 at $X=24$ and 374 at
+$X=19$. The tests \texttt{tests/test\_covers.py} and
+\texttt{tests/test\_bounds.py} check every floor, budget and bound above
+against integer arithmetic written independently of the package.
+\end{document}
