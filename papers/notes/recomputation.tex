@@ -167,7 +167,12 @@ The last sentence is where a one-step product differs from a general producer.
 An intermediate reduced over several steps and completed in a phase may have
 loaded a saved prefix instead of reading its inputs there, so its inputs need
 not be charged. Fusion's $h$ is such a producer, and the count below that
-uses the factors applies to MTTKRP alone.
+uses the factors applies to MTTKRP alone. The proof also uses that $u$ is a
+final output: a destination first created at step zero is a mark, and its
+final store pays for it. A destination that is an intermediate is created
+there without a transfer, so for a consumer writing one the two counts that
+use the factors are not formed: \texttt{phase\_bounds} returns the
+three-projection count alone and \texttt{phase\_local\_holds} gives no verdict.
 
 \textbf{Lemma 3 (projection inequality).} Let $D$ be any finite set of points
 and $\pi_m$ maps of its coordinates to addresses. If weights $w$ cover every

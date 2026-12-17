@@ -58,6 +58,13 @@ def g(budget):
     return isqrt(budget**3 // 27)
 
 
+def mttkrp_then_dot(outputs):
+    """Return MTTKRP followed by a statement reading u, which is a final output only when ``outputs`` names it."""
+    x, u = mttkrp(8, 8, 8, 8).statements.values()
+    dot = Statement(Access("u", "il"), Access("s", "il"), Access("z", ""), "il")
+    return Program(dict(i=8, j=8, k=8, l=8), (x, u, dot), outputs=outputs)
+
+
 def f(budget):
     """Return floor((2·budget/5)^(2/3)(budget/5)), the fused cap, by integer bisection."""
     low, high = 0, budget * budget + 1
@@ -129,6 +136,12 @@ class PhaseCountTests(unittest.TestCase):
         x, u = mttkrp(8, 8, 8, 8).statements.values()
         once = phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), outputs=("u", "x")), "u", 8)[0]
         self.assertEqual((once.value, once.budget, once.artificial, once.scope), (3010, 22, 0, "every legal trace under every rule"))
+        # A destination created at step zero is a mark only when its final store pays for it: an intermediate destination
+        # is created without a transfer, so the counts that use the factors are not formed for it.
+        (three,) = phase_bounds(mttkrp_then_dot(outputs=("z",)), "u", 8)
+        self.assertEqual((three.value, three.artificial), (2434, 576))  # Both x and u are made once, 3010 - 512 - 64.
+        self.assertIn("makes each x, u once", three.scope)
+        self.assertEqual([b.value for b in phase_bounds(mttkrp_then_dot(outputs=("u", "z")), "u", 8)], [2498, 1551, 3212])
 
     def test_a_stated_budget_must_exceed_the_capacity(self):
         with self.assertRaisesRegex(ValueError, "greater than capacity"):
@@ -151,6 +164,15 @@ class PhaseLocalPremiseTests(unittest.TestCase):
         self.assertEqual(run.traffic, phase_bounds(p, "u", 8, budget=20)[2].value)  # Covered there: 18 is its bound.
         with self.assertRaisesRegex(ValueError, "exactly one product"):
             phase_local_holds(gemm(2, 2, 2), "C", [], 8, 19)
+
+    def test_no_verdict_where_no_conditional_count_exists(self):
+        # A verdict could certify a trace only against a count that exists: h is reduced over steps, and u here
+        # writes an intermediate. Neither statement has the conditional count.
+        for program, statement in [(fusion(2, 2, 2), "y"), (mttkrp_then_dot(outputs=("z",)), "u")]:
+            with self.subTest(statement=statement):
+                self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
+                with self.assertRaisesRegex(ValueError, "has no phase-local count"):
+                    phase_local_holds(program, statement, [], 8, 19)
 
     def test_the_compared_schedules_do_not_satisfy_the_premise(self):
         p = mttkrp(8, 8, 8, 8)

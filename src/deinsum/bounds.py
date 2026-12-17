@@ -6,7 +6,7 @@ from fractions import Fraction
 from math import prod
 
 from .covers import WorkCap, uncovered_axes
-from .model import Move, Point, Program, Word
+from .model import Access, Move, Point, Program, Word
 
 # A cover weights the three projections of a statement equally. The other adds the two factors of a
 # product the statement reads and weights its direct operand twice.
@@ -98,9 +98,12 @@ def phase_bounds(
       weights. This counts every creation of a projected intermediate, so
       under permission it covers only a trace that makes each one once.
     - If the statement reads exactly one produced tensor, made in one step
-      from two inputs, its updates split into those whose product was made in
-      the phase and those whose product came from an earlier one. The two
-      counts add, and the bound covers every legal trace.
+      from two inputs, and writes a final output, its updates split into
+      those whose product was made in the phase and those whose product came
+      from an earlier one. The two counts add, and the bound covers every
+      legal trace. A destination created at step zero is a mark only when
+      its final store pays for it, so a statement writing an intermediate has
+      the three-projection count alone.
     - The same structure gives a stronger count that holds only while every
       consumed product is made in its consumer's phase at that budget;
       ``phase_local_holds`` checks a trace for it.
@@ -115,22 +118,38 @@ def phase_bounds(
     """
     bounds = [_three_projections(program, statement, capacity, budget)]
     work = prod(program.extents[axis] for axis in program.axes[statement])
+    product = _one_step_product(program, statement)
+    if product is not None:
+        local, incoming = WorkCap.from_weights(WITH_FACTORS), WorkCap.from_weights(THREE_PROJECTIONS)
+        conditional = (f"only a trace whose every consumed {product.name} is made in its consumer's counting phase "
+                       "at this budget, as phase_local_holds checks")
+        bounds.append(phase_bound(capacity, work, lambda x: local.floor(x) + incoming.floor(x), budget=budget,
+                                  floor=program.compulsory, scope=EVERY_TRACE))
+        bounds.append(phase_bound(capacity, work, local.floor, budget=budget, floor=program.compulsory, scope=conditional))
+    return tuple(bounds)
+
+
+def _one_step_product(program: Program, statement: str) -> Access | None:
+    """Return the product of a consumer that the two product counts apply to, or None when they do not.
+
+    The consumer reads exactly one produced tensor, made in one step from two
+    inputs, and writes a final output: a destination created at step zero is
+    then a mark that its final store pays for. The direct operand, the two
+    factors and the destination cover each axis of the consumer's domain.
+    """
     consumer = program.statements[statement]
     read = [access for access in (consumer.left, consumer.right) if access.name in program.statements]
-    if len(read) == 1:
-        product = read[0]
-        maker = program.statements[product.name]
-        factors = (maker.left, maker.right)
-        direct = consumer.right if product == consumer.left else consumer.left
-        if (not maker.reduction and all(factor.name in program.inputs for factor in factors)
-                and not uncovered_axes(program.axes[statement], (direct, *factors, consumer.output), WITH_FACTORS)):
-            local, incoming = WorkCap.from_weights(WITH_FACTORS), WorkCap.from_weights(THREE_PROJECTIONS)
-            conditional = (f"only a trace whose every consumed {product.name} is made in its consumer's counting phase "
-                           "at this budget, as phase_local_holds checks")
-            bounds.append(phase_bound(capacity, work, lambda x: local.floor(x) + incoming.floor(x), budget=budget,
-                                      floor=program.compulsory, scope=EVERY_TRACE))
-            bounds.append(phase_bound(capacity, work, local.floor, budget=budget, floor=program.compulsory, scope=conditional))
-    return tuple(bounds)
+    if len(read) != 1:
+        return None
+    product = read[0]
+    maker = program.statements[product.name]
+    factors = (maker.left, maker.right)
+    direct = consumer.right if product == consumer.left else consumer.left
+    if (consumer.output.name not in program.outputs or maker.reduction
+            or not all(factor.name in program.inputs for factor in factors)
+            or uncovered_axes(program.axes[statement], (direct, *factors, consumer.output), WITH_FACTORS)):
+        return None
+    return product
 
 
 def three_projection_bound(program: Program, statement: str, capacity: int, *, budget: int | None = None) -> int:
@@ -182,11 +201,13 @@ def phase_local_holds(
 
     Cut the trace before each ``(budget - capacity + 1)``th mark since phase
     entry, counting from the start of the trace, where a mark is a load or the
-    first creation of an output word of ``statement``. The statement must read
-    exactly one produced tensor, its product. Report whether every update of
-    the statement finds its product made in the update's own phase. If so, the
-    conditional bound of ``phase_bounds`` at this budget covers the trace. The
-    trace itself is checked only by ``replay``.
+    first creation of an output word of ``statement``. The statement must be
+    one for which ``phase_bounds`` forms the conditional count: it reads
+    exactly one produced tensor, a product made in one step from two inputs,
+    and writes a final output. Report whether every update of the statement
+    finds its product made in the update's own phase. If so, the conditional
+    bound of ``phase_bounds`` at this budget covers the trace. The trace
+    itself is checked only by ``replay``.
 
     >>> from deinsum import mttkrp
     >>> eight = mttkrp(8, 1, 1, 1)
@@ -206,7 +227,11 @@ def phase_local_holds(
     read = {access.name for access in (consumer.left, consumer.right) if access.name in program.statements}
     if len(read) != 1:
         raise ValueError(f"{statement} reads {len(read)} produced tensors; the phase-local count needs exactly one product")
-    product = read.pop()
+    product = _one_step_product(program, statement)
+    if product is None:  # No conditional count exists, so no verdict could certify this trace.
+        raise ValueError(f"{statement} has no phase-local count: it needs a product made in one step from two inputs, "
+                         "a destination that is a final output, and four projections covering its axes")
+    product = product.name
     phase, marks, made = 0, 0, {}
     for op in trace:
         words = program.words(op) if isinstance(op, Point) else None
