@@ -146,6 +146,21 @@ class RecomputeBoxTest(unittest.TestCase):
         for rule in (False, {}):
             self.assertEqual(replay(p, self.data, 6, wide(), rule).updates, 24)
 
+    def test_each_candidate_is_named_for_the_strategy_its_trace_needs(self):
+        p = mttkrp(2, 2, 2, 2)
+        capacity = sum(t.size for t in p.tensors.values())  # Every candidate fits; only its rule is in question.
+        names = [(kind, label) for (kind, label), trace in candidate_schedules(p)]
+        self.assertEqual(sorted({kind for kind, label in names}), ["recompute", "reuse"])
+        for index, (kind, label) in enumerate(names):
+            with self.subTest(strategy=kind, schedule=label):
+                trace = lambda: candidate_schedules(p)[index][1]  # A fresh iterator for each replay.
+                replay(p, self.data, capacity, trace(), {"x": True})
+                if kind == "reuse":
+                    replay(p, self.data, capacity, trace(), False)
+                else:
+                    with self.assertRaisesRegex(ValueError, "unsaved live"):
+                        replay(p, self.data, capacity, trace(), False)
+
     def test_holding_w_for_one_step_lowers_the_peak_of_a_narrow_box(self):
         p = mttkrp(8, 8, 8, 8)
         ones = [[1] * 8 for _ in range(8)]

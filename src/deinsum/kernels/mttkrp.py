@@ -181,35 +181,35 @@ def candidate_schedules(program: Program) -> list[tuple[tuple[str, str], Iterato
     The program must be the declaration that ``mttkrp`` builds. Each
     candidate is ``((kind, label), trace)``, the form
     ``replay_candidates`` and ``best_feasible_candidate_by_replay`` take. A
-    trace of kind ``"recomputes x"`` is accepted by the default rule or one
-    permitting x; one of kind ``"repeats nothing"`` by every rule. The family
-    holds statement order with and without release, every rank slab, every
-    output tile of at most ``BOX_SIDE`` by ``BOX_SIDE`` that stores x first,
-    every box of the same sizes that makes x again with w held for one (j,k)
-    step, and the boxes of those sizes with at most four words that make x
-    again with all words held to the end of the box. It is what was tried,
-    not all that is possible.
+    trace of kind ``"recompute"`` makes x again and is accepted by the
+    default rule or one permitting x; one of kind ``"reuse"`` makes each x
+    once and is accepted by every rule. The family holds statement order with
+    and without release, every rank slab, every output tile of at most
+    ``BOX_SIDE`` by ``BOX_SIDE`` that stores x first, every box of the same
+    sizes that makes x again with w held for one (j,k) step, and the boxes of
+    those sizes with at most four words that make x again with all words held
+    to the end of the box. It is what was tried, not all that is possible.
 
     >>> p = mttkrp(2, 2, 2, 2)
     >>> labels = [label for (kind, label), trace in candidate_schedules(p)]
     >>> labels[:4], labels[-2:]
     (['statement order, store and release', 'statement order, retain x', 'rank slab 1', 'rank slab 2'], ['recompute x in 2x1', 'recompute x in 2x2'])
-    >>> len(labels)
-    16
+    >>> sorted({kind for (kind, label), trace in candidate_schedules(p)}), len(labels)
+    (['recompute', 'reuse'], 16)
     """
     _check_mttkrp(program)
     rank, rows = program.extents["l"], program.extents["i"]
     boxes = [(r, c) for r in range(1, min(rows, BOX_SIDE) + 1)
              for c in range(1, min(program.extents["l"], BOX_SIDE) + 1)]
-    settled = "repeats nothing"
+    once, again = "reuse", "recompute"  # Each x once, so every rule accepts the trace; x made again.
     return [
-        ((settled, "statement order, store and release"), schedule_in_statement_order(program, release_between_statements=True)),
-        ((settled, "statement order, retain x"), schedule_in_statement_order(program)),
-        *[((settled, f"rank slab {b}"), reuse_each_x_across_rows(program, b)) for b in range(1, rank + 1)],
-        *[((settled, f"store x, tile u {r}x{c}"), store_x_then_tile_u(program, r, c)) for r, c in boxes],
-        *[((("recomputes x" if r < rows else settled), f"recompute x in {r}x{c}, w per step"),
+        ((once, "statement order, store and release"), schedule_in_statement_order(program, release_between_statements=True)),
+        ((once, "statement order, retain x"), schedule_in_statement_order(program)),
+        *[((once, f"rank slab {b}"), reuse_each_x_across_rows(program, b)) for b in range(1, rank + 1)],
+        *[((once, f"store x, tile u {r}x{c}"), store_x_then_tile_u(program, r, c)) for r, c in boxes],
+        *[((again if r < rows else once, f"recompute x in {r}x{c}, w per step"),
            recompute_x_in_box(program, r, c, hold={"w": "jk"})) for r, c in boxes],
-        *[((("recomputes x" if r < rows else settled), f"recompute x in {r}x{c}"),
+        *[((again if r < rows else once, f"recompute x in {r}x{c}"),
            recompute_x_in_box(program, r, c)) for r, c in boxes if r * c <= 4],
     ]
 
@@ -250,7 +250,7 @@ def demonstrate() -> None:
     for capacity in (10, 11):
         print(f"2^4 at S={capacity}: schedule | legal under | cost")
         for (kind, label), run in replay_candidates(p, data, capacity, candidate_schedules(p)):
-            print(f"  {label} | {'every rule' if kind == 'repeats nothing' else 'the default rule, or one permitting x'} | {_cost(run)}")
+            print(f"  {label} | {'every rule' if kind == 'reuse' else 'the default rule, or one permitting x'} | {_cost(run)}")
     large = mttkrp(8, 8, 8, 8)
     eight = {"t": [[[i + 2*j - k for k in range(8)] for j in range(8)] for i in range(8)],
              "v": [[j - l for l in range(8)] for j in range(8)], "w": [[k + 2*l for l in range(8)] for k in range(8)]}
@@ -259,7 +259,7 @@ def demonstrate() -> None:
     for capacity in (8, 9, 10, 11, 12, 13, 16, 26):
         print(f"8^4 at S={capacity}: best that repeats nothing | best that recomputes x | bounds of research note 4")
         cells = []
-        for kind in ("repeats nothing", "recomputes x"):
+        for kind in ("reuse", "recompute"):
             best = _best(measured, capacity, kind)
             cells.append("no fit" if best is None else f"{best[3]}: {best[0]} transfers, peak {best[1]}, {best[2]} updates")
         once, mixed, _ = phase_bounds(large, "u", capacity)
