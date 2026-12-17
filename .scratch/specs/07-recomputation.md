@@ -1,6 +1,6 @@
 # Replay and bound a fixed contraction with selective recomputation
 
-**Status:** built on 2026-12-17; the commit range from `e567877` awaits review. It was planned after [06 — close the upstream reproduction](../tickets/06-upstream-soap/04-close-remote-evidence.md). **Tickets:** [01 — Replay value versions](../tickets/07-recomputation/01-replay-value-versions.md) · [02 — Compare hand schedules](../tickets/07-recomputation/02-hand-schedules.md) · [03 — Prove rule-qualified bounds](../tickets/07-recomputation/03-phase-proofs.md).
+**Status:** built on 2026-12-17 and reviewed the same day; the review's fixes are the seven commits from `a527576` to `0b460a5`, and the milestone is closed. It was planned after [06 — close the upstream reproduction](../tickets/06-upstream-soap/04-close-remote-evidence.md). **Tickets:** [01 — Replay value versions](../tickets/07-recomputation/01-replay-value-versions.md) · [02 — Compare hand schedules](../tickets/07-recomputation/02-hand-schedules.md) · [03 — Prove rule-qualified bounds](../tickets/07-recomputation/03-phase-proofs.md).
 
 ## Problem and user stories
 

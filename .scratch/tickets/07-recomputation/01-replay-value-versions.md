@@ -6,7 +6,7 @@
 
 **Blocked by:** [06/04 — Close the remote evidence](../06-upstream-soap/04-close-remote-evidence.md) (milestone sequence).
 
-**Status:** done on 2026-12-16 in `2178cb3` and `2c56fed`; not yet reviewed.
+**Status:** done on 2026-12-16 in `2178cb3` and `2c56fed`, closed at `dcf406a`; reviewed on 2026-12-17 with no change to its cases.
 
 **Evidence:** the cases are in [`tests/test_replay.py`](../../../tests/test_replay.py) and, for the candidate comparison, [`tests/test_schedules.py`](../../../tests/test_schedules.py); 92 tests passed at `2c56fed`, 13 more than before, and every value expected for these cases was reproduced. In the session the replay before 07 and the one after were compared under `False` on 156,892 traces: the same acceptance and counts throughout, and two changes of message only. `unfinished program` now names its first unfinished word, and 84 traces whose producer point was deleted report `nonresident operand` instead of `out-of-order read of unfinished`, because residency is now checked before version. The README table, the glossary and the docstrings of `exact.py` state the default rule, the output-once rule and the strict scope of the exact counts.
 

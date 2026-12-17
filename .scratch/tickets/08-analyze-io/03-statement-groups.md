@@ -6,7 +6,7 @@
 
 **Blocked by:** [02 — Derive a phase bound and tile](02-projections-and-tile.md).
 
-**Status:** blocked
+**Status:** blocked by [02 — Derive a phase bound and tile](02-projections-and-tile.md).
 
 - [ ] Explain which projected words are incoming, created, or needed later. Justify the reported whole-program bound for any legal interleaving, including schedules outside the chosen grouping.
 - [ ] Analyze both the published fusion example and the unfamiliar weighted sum through the same call. Replay each candidate, allowing a completed intermediate to be consumed without a round trip when it fits. Check the tiny fusion bound against the independent six-word, 14-transfer witness.
