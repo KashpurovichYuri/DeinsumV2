@@ -2,7 +2,10 @@
 
 import unittest
 
-from deinsum import Access, Dependency, Point, Word, dependency_excerpt, gemm, mttkrp
+from deinsum import (
+    Access, Dependency, Point, Program, Statement, Word, dependency_excerpt, each_intermediate_feeds_one_consumer,
+    fusion, gemm, mttkrp,
+)
 
 
 def output(i, j, k):
@@ -38,6 +41,22 @@ class IndexedGraphTests(unittest.TestCase):
         self.assertEqual(program.address_groups(program.points("C")), expected)
         operand = Word("T", (2, 4))
         self.assertIn(Dependency(operand, target, operand), dependency_excerpt(program, [target]).edges)
+
+    def test_a_word_read_by_several_updates_fails_the_premise_of_the_threshold_theorem(self):
+        unread = Program(
+            {"j": 2},
+            [Statement(Access("v", "j"), Access("w", "j"), Access("x", "j"), ""),
+             Statement(Access("a", "j"), Access("b", "j"), Access("q", "j"), "")],
+            outputs=("q",),
+        )
+        for program, expected in [
+            (gemm(2, 2, 2), True),  # No intermediate.
+            (fusion(2, 3, 5), True),  # Each h[i,j] is read by one update of y.
+            (unread, True),  # An intermediate that nothing reads.
+            (mttkrp(2, 3, 4, 5), False),  # Each x[j,k,l] is read by one update per row i.
+        ]:
+            with self.subTest(outputs=program.outputs):
+                self.assertEqual(each_intermediate_feeds_one_consumer(program), expected)
 
     def test_excerpt_distinguishes_fanout_from_value_flow(self):
         first, independent, next_k = output(0, 0, 0), output(0, 1, 0), output(0, 0, 1)

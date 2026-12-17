@@ -57,3 +57,19 @@ def dependency_excerpt(program: Program, points: Iterable[Point]) -> DagExcerpt:
         for consumer in _consumers(program, point, words[-1]):
             edges.add(Dependency(point, consumer, words[-1]))
     return DagExcerpt(selected, frozenset(edges))
+
+
+def each_intermediate_feeds_one_consumer(program: Program) -> bool:
+    """Test whether every intermediate word feeds at most one consumer update.
+
+    The compulsory-traffic threshold is then the same under every rule
+    (research note 4, Theorem 3). A word that several updates read may have
+    to stay resident between two reads that no strict trace can bring
+    together, so under permission the threshold can drop.
+
+    >>> from deinsum import fusion, gemm, mttkrp
+    >>> without_a_shared_word = (gemm(2, 2, 2), fusion(2, 3, 5))  # No intermediate; each h read once.
+    >>> [each_intermediate_feeds_one_consumer(p) for p in (*without_a_shared_word, mttkrp(2, 3, 4, 5))]
+    [True, True, False]
+    """
+    return all(program.uses_per_word.get(name, 0) <= 1 for name in program.statements if name not in program.outputs)

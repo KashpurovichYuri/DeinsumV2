@@ -327,26 +327,44 @@ proposed for, and a slower legal trace is the result.
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
 \begin{center}{\Large Part D. What carries over from the strict rule}\end{center}
 
-\textbf{The compulsory-traffic threshold is the same under both rules.} Let
-$Q_0$ be the compulsory traffic of a program and $S_0$ the least capacity at
-which some legal trace attains it, under the strict rule.
+\textbf{When the compulsory-traffic threshold is the same under both rules.}
+Let $Q_0$ be the compulsory traffic of a program and $S_0$ the least capacity
+at which some legal trace attains it, under the strict rule.
 
-\textbf{Theorem 3.} Under any rule, a trace that attains $Q_0$ at capacity
-$S$ yields a strict trace of traffic $Q_0$ at a capacity at most $S$. Hence
-the least capacity at compulsory traffic does not depend on the rule.
+\textbf{Theorem 3.} Suppose each intermediate word is read by at most one
+update of the program. Under any rule, a trace that attains $Q_0$ at capacity
+$S$ yields a strict trace of traffic $Q_0$ at a capacity at most $S$. So for
+such a program the least capacity at compulsory traffic does not depend on the
+rule.
 \emph{Proof.} A trace of traffic $Q_0$ reads each input once, stores each
 output once, and transfers nothing else; in particular no intermediate is
-stored or loaded. A consumer reads the final version of a word, so for each
-intermediate word keep only the run of steps from its last step zero to the
-consumer's read, and delete every earlier pass with the drops that end such a
-pass. The kept steps are consecutive and in order, their input operands were
-loaded once and are still resident, and at every remaining operation the
-resident set is what it was, less perhaps that word. So the peak does not rise
-and the traffic is unchanged. \hfill$\square$
+stored or loaded. A consumer reads the final version of a word, and by
+hypothesis each intermediate word has at most one reader. For each
+intermediate word keep only the run of steps from its last step zero to that
+read, or to its last step when nothing reads it, and delete every earlier
+pass with the drops that end such a pass. The kept steps are consecutive and
+in order. Their input operands were loaded once and are still resident. An
+intermediate operand that a kept step reads has that step for its only reader,
+so its own kept run comes just before. At every remaining operation the
+resident set is what it was, less perhaps the words whose passes were deleted.
+So the peak does not rise and the traffic is unchanged. \hfill$\square$
 
-For fusion with all extents two the threshold is six words under both rules,
-and the retained witness replays at six under either. The tiny exact search
-of note 2 therefore describes both rules at compulsory traffic.
+\textbf{The hypothesis is needed.} Let $x_{jk}=v_jw_k$,
+$y=\sum_{jk}x_{jk}c_{jk}$, $z_{jk}=yE_{jk}$ and $q=\sum_{jk}x_{jk}z_{jk}$,
+with $y$ and $q$ the outputs. Each $x_{jk}$ is read by $y$ and by $q$, and no
+step of $q$ can precede the first creation of $z$, which needs $y$ complete.
+Under permission a trace drops each $x$ after its first read and makes it
+again for $q$ from $v$ and $w$, which stay resident: it attains $Q_0$ in
+$N_j+N_k+4$ words, ten at $N_j=4$ and $N_k=2$. A strict trace of that traffic
+cannot store an $x$, so all $N_jN_k$ of them are resident and still owed a
+step of $q$ when the first $z$ is created, beside $y$, $E$ and $z$: eleven
+words. The exact search returns eleven under the strict rule, and
+\texttt{tests/test\_exact.py} retains the permitted trace.
+
+For fusion with all extents two each $h$ has one consumer, so the threshold is
+six words under both rules, and the retained witness replays at six under
+either. The tiny exact search of note 2 therefore describes both rules at
+compulsory traffic.
 
 \textbf{A least traffic at another capacity does not carry over.} Below
 $Q_0$ an intermediate may be discarded and made again, and Part C shows a

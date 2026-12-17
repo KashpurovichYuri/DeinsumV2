@@ -229,6 +229,7 @@ def demonstrate() -> None:
     """Print the hand schedules of both rules beside each other, the tiny threshold and the bounds."""
     from ..bounds import phase_bounds, phase_local_holds
     from ..exact import min_capacity_at_compulsory_traffic
+    from ..graphs import each_intermediate_feeds_one_consumer
     from ..replay import replay
     from ..schedules import best_feasible_candidate_by_replay, emit_moves_for_grouped_updates, replay_candidates
 
@@ -243,7 +244,8 @@ def demonstrate() -> None:
         widths = ((b, reuse_each_x_across_rows(p, b)) for b in range(1, p.extents["l"] + 1))
         print(f"Best rank slab at S={capacity}:", best_feasible_candidate_by_replay(p, data, capacity, widths))
     tiny = min_capacity_at_compulsory_traffic(p)
-    print(f"{tiny.legal_orders:,} legal orders; exact threshold {tiny.capacity}")
+    rules = "every rule" if each_intermediate_feeds_one_consumer(p) else "the strict rule"  # Each x is read once per row.
+    print(f"{tiny.legal_orders:,} legal orders; exact threshold {tiny.capacity} under {rules}")
     print("Search witness:", replay(p, data, tiny.capacity, emit_moves_for_grouped_updates(p, [tiny.order])))
     for capacity in (10, 11):
         print(f"2^4 at S={capacity}: schedule | legal under | cost")

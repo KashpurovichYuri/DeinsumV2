@@ -8,12 +8,15 @@ crossing words and all ready successors, irrespective of prefix order.
 
 Every order here is strict: each point runs once, as under
 ``recomputation=False``. Its trace is also legal under the default rule. The
-compulsory-traffic threshold is the same under both rules: at that traffic no
+compulsory-traffic threshold is the same under both rules when every
+intermediate word feeds at most one consumer update, which
+``each_intermediate_feeds_one_consumer`` tests: at that traffic no
 intermediate is stored or loaded, and deleting every pass before the last
 complete one leaves a strict trace of the same traffic and no larger peak
-(research note 4). A least traffic at any other capacity is not necessarily a
-minimum under the default rule, where a permitted intermediate may be made
-again.
+(research note 4, Theorem 3). A word that several updates read can be made
+again between them, and permission then lowers the threshold; a least traffic
+at any other capacity is not necessarily a minimum under the default rule
+either.
 """
 
 from collections import Counter
@@ -50,7 +53,8 @@ def min_capacity_at_compulsory_traffic(program: Program) -> Threshold:
 
     Enumerates reachable sets, exponential in the scalar work; tiny domains only.
     The witness uses a single group with no preloads in ``emit_moves_for_grouped_updates``.
-    The threshold is the same under the default rule, as the module docstring explains.
+    The threshold is the same under the default rule when ``each_intermediate_feeds_one_consumer``
+    holds for the program, as the module docstring explains.
 
     >>> from deinsum import fusion
     >>> result = min_capacity_at_compulsory_traffic(fusion(1, 1, 1))

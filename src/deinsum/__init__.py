@@ -9,7 +9,7 @@
 from .bounds import PhaseBound, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
 from .covers import WorkCap, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
-from .graphs import DagExcerpt, Dependency, dependency_excerpt
+from .graphs import DagExcerpt, Dependency, dependency_excerpt, each_intermediate_feeds_one_consumer
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
 from .kernels.gemm import gemm, tile_gemm_output
 from .kernels.mttkrp import (
@@ -31,4 +31,5 @@ __all__ = [
     "phase_bounds", "phase_local_holds", "recompute_h_after_split", "recompute_h_in_place", "recompute_x_in_box",
     "replay", "replay_candidates", "reuse_each_x_across_rows", "schedule_in_statement_order",
     "store_x_then_tile_u", "three_projection_bound", "tile_gemm_output", "uncovered_axes", "WorkCap",
+    "each_intermediate_feeds_one_consumer",
 ]

@@ -52,9 +52,11 @@ integrals and the inverse metric (Eq. 6) is a different program.
   including on a first update. Recomputation is an option of `replay`, and its
   default follows SOAP and Deinsum: an intermediate may run more than one pass,
   a final output is computed once under every rule, and `False` computes each
-  point once. State the rule a result assumes. A relaxed mode, such as choosing
-  a contraction path with opt_einsum, may be added as an option once its own
-  accounting and replay rules are stated.
+  point once. State the rule a result assumes, and the premise it needs to
+  carry over from one rule or one declaration to another, checked on the
+  declaration. A relaxed mode, such as choosing a contraction path with
+  opt_einsum, may be added as an option once its own accounting and replay
+  rules are stated.
 - Prototype in Python. For a claimed optimum, give both a lower bound and a
   schedule that attains it under the same assumptions. For a tiny exact search,
   explain why its search space is exhaustive and retain a witness that can be

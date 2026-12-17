@@ -112,6 +112,7 @@ TINY_WITNESS = (
 def demonstrate() -> None:
     """Print the hand schedules under both rules and replay the retained threshold witness."""
     from ..exact import min_capacity_at_compulsory_traffic
+    from ..graphs import each_intermediate_feeds_one_consumer
     from ..replay import replay
     from ..schedules import emit_moves_for_grouped_updates, schedule_in_statement_order
 
@@ -120,7 +121,8 @@ def demonstrate() -> None:
     print("Materialized:", replay(p, inputs, 4, schedule_in_statement_order(p, release_between_statements=True)))
     print("Preloaded vectors:", replay(p, inputs, 7, consume_each_h(p)))
     result = min_capacity_at_compulsory_traffic(p)
-    print(f"{result.legal_orders} legal orders; threshold {result.capacity} words")
+    rules = "every rule" if each_intermediate_feeds_one_consumer(p) else "the strict rule"  # Each h has one consumer.
+    print(f"{result.legal_orders} legal orders; threshold {result.capacity} words under {rules}")
     print("Retained witness:", replay(p, inputs, 6, emit_moves_for_grouped_updates(p, [TINY_WITNESS])))
     print("2^3: schedule | legal under | reads, writes, peak words, updates")
     for label, legal, trace in [
