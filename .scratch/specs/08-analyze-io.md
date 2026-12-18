@@ -1,6 +1,6 @@
 # Analyze a declared program and replay a candidate at the same capacity
 
-**Status:** approved on 2026-12-16; ready to start. [06 — Upstream SOAP](06-upstream-soap.md) is closed and the [pre-08 corrections to 07](../HANDOFF.md#review-of-the-pre-08-corrections) have been reviewed. The [handoff](../HANDOFF.md#queue) gives the first acceptance case and the [remaining implementation choices](../HANDOFF.md#decisions-to-accept-for-08). **Tickets:** [01 — Report and fallback](../tickets/08-analyze-io/01-report-and-fallback.md) · [02 — Derive a phase bound and tile](../tickets/08-analyze-io/02-projections-and-tile.md) · [03 — Compare statement groups](../tickets/08-analyze-io/03-statement-groups.md) · [04 — Account for shared products](../tickets/08-analyze-io/04-shared-products.md).
+**Status:** approved on 2026-12-16; in progress. [01 — Report and fallback](../tickets/08-analyze-io/01-report-and-fallback.md) is closed with its review; [02](../tickets/08-analyze-io/02-projections-and-tile.md) is next. [06 — Upstream SOAP](06-upstream-soap.md) is closed and the [pre-08 corrections to 07](../HANDOFF.md#review-of-the-pre-08-corrections) have been reviewed. The [handoff](../HANDOFF.md#queue) gives the state the remaining tickets build on and the [remaining implementation choices](../HANDOFF.md#decisions-to-accept-for-08). **Tickets:** [01 — Report and fallback](../tickets/08-analyze-io/01-report-and-fallback.md) · [02 — Derive a phase bound and tile](../tickets/08-analyze-io/02-projections-and-tile.md) · [03 — Compare statement groups](../tickets/08-analyze-io/03-statement-groups.md) · [04 — Account for shared products](../tickets/08-analyze-io/04-shared-products.md).
 
 ## Problem statement
 
@@ -27,7 +27,7 @@ A researcher can declare a new contraction today but must choose a proof, statem
 | `report.candidate_trace(strategy=None)` | Only on request, choose from the documented finite set of candidates allowed by the rule (or of the requested strategy). Count them by running the replay engine without numerical values: least traffic, then least peak, then fewest executed updates, then stable candidate order. On success return a fresh iterable of `Point` and `Move`; identify the actual integer box/order and measured cost separately from the reference. On failure distinguish **no fitting candidate generated** (identify limiting update and words when known) from **proved infeasible** (a required update's own distinct words cannot coexist). An invalid trace is not a no-fit result. |
 | `replay(program, inputs, capacity=S, trace=…, recomputation=…)` | Independently check the chosen trace at the report's capacity and rule; return outputs, reads, writes, peak and executed updates. Expose the report's effective rule in a form usable by replay. Only numerical replay needs user data. An attainable cost bounds the minimum from above. |
 
-The [planned usage example](../../README.md#planned-automatic-io-analysis) shows the whole interaction. No caller-supplied SDG or new trace format is needed.
+The [usage example](../../README.md#analyze-a-declaration) shows the whole interaction. No caller-supplied SDG or new trace format is needed.
 
 ## Implementation decisions
 

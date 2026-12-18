@@ -4,9 +4,9 @@
 
 **Spec:** [08 — Analyze I/O](../../specs/08-analyze-io.md)
 
-**Blocked by:** [01 — Report and fallback](01-report-and-fallback.md).
+**Blocked by:** [01 — Report and fallback](01-report-and-fallback.md), which is closed.
 
-**Status:** blocked by [01 — Report and fallback](01-report-and-fallback.md).
+**Status:** ready for implementation; not started.
 
 - [ ] Derive GEMM's half-weight cover and continuous budget `X=3S` from incidence, including after relabeling indices or transposing a supplied input. At size eight and `S=8`, recover at least the known bound of 368, and take the strongest integer budget, which gives 374 at `X=19`; the independent 576-transfer schedule bounds it from above.
 - [ ] Turn a derived tile into ordered updates and moves, including a clipped rectangular edge; verify the numerical result, traffic and peak by replay. No example-specific tiler is selected by the caller or by matching a kernel name.
