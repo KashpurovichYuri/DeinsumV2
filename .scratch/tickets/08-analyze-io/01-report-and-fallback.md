@@ -4,9 +4,9 @@
 
 **Spec:** [08 — Analyze I/O](../../specs/08-analyze-io.md)
 
-**Blocked by:** [06/04 — Verified upstream records](../06-upstream-soap/04-close-remote-evidence.md) (done) and the review of the pre-08 corrections to [07](../../specs/07-recomputation.md). The technical dependencies here are [07/05 — Operand uses](../07-recomputation/05-operand-uses.md) and [07/06 — Rule snapshot](../07-recomputation/06-rule-snapshot.md). [07/04](../07-recomputation/04-product-projections.md) is first in the milestone queue; its phase count is not needed to prove the compulsory floor.
+**Prerequisites (complete):** [06/04 — Verified upstream records](../06-upstream-soap/04-close-remote-evidence.md) and the [review of 07/04–06](../../HANDOFF.md#review-of-the-pre-08-corrections). This ticket uses [protected operand uses](../07-recomputation/05-operand-uses.md) and [rule snapshots](../07-recomputation/06-rule-snapshot.md). The corrected factor projections are needed for 08/04.
 
-**Status:** pending the pre-08 corrections.
+**Status:** ready for implementation; not started. See the [handoff](../../HANDOFF.md#queue) for the existing fallback's measured cost and the [suggested skills](../../HANDOFF.md#suggested-skills).
 
 - [ ] Derive the SDG from the declaration. Explain the compulsory-only result and fallback using declared names. Obtaining the symbolic report needs neither scalar enumeration nor inputs.
 - [ ] For the [weighted-sum example](../../../README.md#planned-automatic-io-analysis), request a fresh candidate and check its result and peak by independent replay. Preserve ordered reductions and final stores when the fallback releases and reloads words. Distinguish an infeasible capacity, the absence of a fitting candidate, and the absence of a stronger proof. Statement order with release between statements already replays it at 16 transfers and peak 5: the cost the fallback should at least match.
