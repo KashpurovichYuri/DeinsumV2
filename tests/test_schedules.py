@@ -4,7 +4,7 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -56,6 +56,13 @@ class ScheduleTests(unittest.TestCase):
                     candidates = [(name, traces[name](p)) for name in names] + [("another consume", consume_each_h(p))]
                     best = best_feasible_candidate_by_replay(p, inputs, 7, candidates)
                     self.assertEqual(best, ("consume", Replay(outputs, 12, 2, 7, 12)))
+
+    def test_an_illegal_candidate_is_an_error_without_values_never_a_miss_or_a_winner(self):
+        p = gemm(1, 1, 2)
+        unstored = (op for op in schedule_in_statement_order(p) if not (isinstance(op, Move) and op.word.array == "C"))
+        # Without the final store the trace moves fewer words, so a checker that skipped it would prefer it.
+        with self.assertRaisesRegex(ValueError, "unstored output"):
+            best_feasible_candidate_by_replay(p, None, 3, [("unstored", unstored), ("complete", schedule_in_statement_order(p))])
 
     def test_candidate_orders_make_a_fresh_trace_in_a_stable_tie_breaking_order(self):
         p = fusion(2, 2, 2)

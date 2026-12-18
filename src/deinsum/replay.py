@@ -73,14 +73,11 @@ def _input_words(name, shape, values, prefix=()):
         yield from _input_words(name, shape, part, (*prefix, i))
 
 
-def _output_values(name, shape, slow, versions, final, prefix=()):
-    """Reconstruct a final tensor from the words stored at their final version."""
+def _stored_values(name, shape, slow, prefix=()):
+    """Rebuild a final tensor from the words stored at their final version."""
     if len(prefix) == len(shape):
-        word = Word(name, prefix)
-        if versions.get(word) != final:
-            raise ValueError(f"unfinished or unstored output {word}")
-        return slow[word]
-    return [_output_values(name, shape, slow, versions, final, (*prefix, i)) for i in range(shape[len(prefix)])]
+        return slow[Word(name, prefix)]
+    return [_stored_values(name, shape, slow, (*prefix, i)) for i in range(shape[len(prefix)])]
 
 
 def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
@@ -236,9 +233,15 @@ class _Engine:
                 word = Word(name, indices)
                 if self.reached.get(word, 0) != program.reduction_lengths[name]:
                     raise ValueError(f"unfinished program: {word}")
+        # The final store is legality, not arithmetic: it is checked without values as with them.
+        for name in program.outputs:
+            final = program.reduction_lengths[name]
+            for indices in product(*(range(n) for n in program.tensors[name].shape)):
+                word = Word(name, indices)
+                if self.slow_version.get(word) != final:
+                    raise ValueError(f"unfinished or unstored output {word}")
         outputs = None if not self.numerical else {
-            name: _output_values(name, program.tensors[name].shape, self.slow, self.slow_version, program.reduction_lengths[name])
-            for name in program.outputs}
+            name: _stored_values(name, program.tensors[name].shape, self.slow) for name in program.outputs}
         return Replay(outputs, self.reads, self.writes, self.peak, self.updates, self.resident_at_peak, self.peak_at)
 
 

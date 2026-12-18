@@ -43,6 +43,16 @@ class DotProductTest(unittest.TestCase):
                 with self.subTest(inputs=inputs, item=item), self.assertRaisesRegex(ValueError, "Point or Move"):
                     replay(gemm(1, 1, 2), inputs, 3, (item, *self.trace))
 
+    def test_an_unstored_output_is_refused_without_values_as_with_them(self):
+        for trace, message in [
+            (self.trace[:-1], "unstored output"),  # The final store of C is missing.
+            ((*self.trace[:3], Move("store", self.c), *self.trace[3:-1]), "unstored output"),  # Stored at version one of two.
+            (self.trace[:5], "unfinished program"),  # The chain itself is incomplete.
+        ]:
+            for inputs in ({"A": [[2, -3]], "B": [[4], [5]]}, None):
+                with self.subTest(inputs=inputs, message=message), self.assertRaisesRegex(ValueError, message):
+                    replay(gemm(1, 1, 2), inputs, 3, trace)
+
     def test_the_words_resident_at_the_peak_and_the_operation_reaching_it_are_named(self):
         run = self.run_trace(self.trace)
         self.assertEqual((run.resident_at_peak, run.peak_at), ((self.a0, self.b0, self.c), Point("C", (0, 0, 0))))
