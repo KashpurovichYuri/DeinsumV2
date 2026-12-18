@@ -227,14 +227,15 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
 
 
 def best_feasible_candidate_by_replay(
-    program: Program, inputs: Mapping[str, Values], capacity: int,
+    program: Program, inputs: Mapping[str, Values] | None, capacity: int,
     candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]],
     *, recomputation: Rule = True,
 ) -> tuple[Parameter, Replay] | None:
     """Choose the least-traffic feasible trace among the supplied finite candidates.
 
     Capacity and traffic are in scalar words. Replay each entire trace under
-    one snapshot of ``recomputation``. An illegal trace raises ValueError
+    one snapshot of ``recomputation``; pass ``None`` for ``inputs`` to count
+    without values. An illegal trace raises ValueError
     even when it would exceed the requested capacity. Prefer lower
     peak on a traffic tie and fewer executed updates on a peak tie, which
     permission to repeat work makes possible; then the first candidate. Return
@@ -252,21 +253,21 @@ def best_feasible_candidate_by_replay(
     for parameter, result in _measure_candidates(program, inputs, capacity, candidates, recomputation):
         if result is None:
             continue
-        cost = (result.traffic, result.peak, result.updates)
-        if best_cost is None or cost < best_cost:
-            best, best_cost = (parameter, result), cost
+        if best_cost is None or result.cost < best_cost:
+            best, best_cost = (parameter, result), result.cost
     return best
 
 
 def replay_candidates(
-    program: Program, inputs: Mapping[str, Values], capacity: int,
+    program: Program, inputs: Mapping[str, Values] | None, capacity: int,
     candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]], *, recomputation: Rule = True,
 ) -> list[tuple[Parameter, Replay | None]]:
     """Replay every named candidate at one capacity, reporting None where it does not fit.
 
     A candidate whose peak exceeds ``capacity`` gives ``None`` beside its
     parameter: replayed at a larger capacity, it has a cost, but not at this
-    one. Every candidate is replayed under the same snapshot of the rule.
+    one. Every candidate is replayed under the same snapshot of the rule;
+    pass ``None`` for ``inputs`` to count without values.
     An illegal trace raises ValueError as ``replay`` does.
 
     >>> from deinsum import fusion, consume_each_h
@@ -275,12 +276,14 @@ def replay_candidates(
     >>> stored = schedule_in_statement_order(p, release_between_statements=True)
     >>> replay_candidates(p, data, 4, [("fused", consume_each_h(p)), ("stored", stored)])
     [('fused', None), ('stored', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))]
+    >>> replay_candidates(p, None, 4, [("stored", schedule_in_statement_order(p, release_between_statements=True))])
+    [('stored', Replay(outputs=None, reads=16, writes=6, peak=4, updates=12))]
     """
     return list(_measure_candidates(program, inputs, capacity, candidates, recomputation))
 
 
 def _measure_candidates(
-    program: Program, inputs: Mapping[str, Values], capacity: int,
+    program: Program, inputs: Mapping[str, Values] | None, capacity: int,
     candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]], rule: Rule,
 ) -> Iterator[tuple[Parameter, Replay | None]]:
     """Yield each candidate's replay or a capacity miss under one snapshot of the supplied rule."""

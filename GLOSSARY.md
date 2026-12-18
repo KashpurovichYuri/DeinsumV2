@@ -56,7 +56,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Executed updates**: The number of points a **schedule** executed, later **passes** included (`Replay.updates`). **Work** counts prescribed points; the difference is repeated work.
 
-**Replay**: The independent check of one explicit **schedule** under a **recomputation rule**. It executes the moves and updates in order, recomputes the outputs, counts reads, writes and **executed updates**, tracks the peak occupancy, and raises an error at the first illegality. It never searches: given one trace and a rule, it answers whether it is valid and what it costs.
+**Replay**: The independent check of one explicit **schedule** under a **recomputation rule**. It executes the moves and updates in order, recomputes the outputs, counts reads, writes and **executed updates**, tracks the peak occupancy, and raises an error at the first illegality. Without inputs it checks legality and counts only, returning no outputs. It never searches: given one trace and a rule, it answers whether it is valid and what it costs.
 
 **Trace**: A proposed **schedule** as an explicit sequence of **moves** and updates: the object `replay` checks. A trace it accepts is a schedule; one it rejects stops at its first illegality.
 

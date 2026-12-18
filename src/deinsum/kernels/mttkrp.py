@@ -216,7 +216,7 @@ def candidate_schedules(program: Program) -> list[tuple[tuple[str, str], Iterato
 
 def _best(measured: list[tuple[tuple[str, str], Replay | None]], capacity: int, kind: str):
     """Pick the least-cost trace of one kind that fits one capacity."""
-    fitting = [(run.traffic, run.peak, run.updates, label) for (k, label), run in measured if k == kind and run.peak <= capacity]
+    fitting = [(*run.cost, label) for (k, label), run in measured if k == kind and run.peak <= capacity]
     return min(fitting) if fitting else None
 
 

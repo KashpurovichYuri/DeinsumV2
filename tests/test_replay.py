@@ -30,6 +30,24 @@ class DotProductTest(unittest.TestCase):
     def test_first_update_creates_a_free_zero_and_final_store_is_charged(self):
         self.assertEqual(self.run_trace(self.trace), Replay({"C": [[-7]]}, 4, 1, 3, 2))
 
+    def test_counts_agree_with_and_without_values(self):
+        for inputs in ({"A": [[2, -3]], "B": [[4], [5]]}, None):
+            with self.subTest(inputs=inputs):
+                run = replay(gemm(1, 1, 2), inputs, 3, self.trace)
+                self.assertEqual((run.reads, run.writes, run.peak, run.updates), (4, 1, 3, 2))
+        self.assertIsNone(replay(gemm(1, 1, 2), None, 3, self.trace).outputs)
+
+    def test_an_item_that_is_neither_a_point_nor_a_move_is_refused_in_both_modes(self):
+        for inputs in ({"A": [[2, -3]], "B": [[4], [5]]}, None):
+            for item in ("load", ("load", self.a0), 3):
+                with self.subTest(inputs=inputs, item=item), self.assertRaisesRegex(ValueError, "Point or Move"):
+                    replay(gemm(1, 1, 2), inputs, 3, (item, *self.trace))
+
+    def test_the_words_resident_at_the_peak_and_the_operation_reaching_it_are_named(self):
+        run = self.run_trace(self.trace)
+        self.assertEqual((run.resident_at_peak, run.peak_at), ((self.a0, self.b0, self.c), Point("C", (0, 0, 0))))
+        self.assertEqual(Replay({"C": [[-7]]}, 4, 1, 3, 2), run)  # The peak words explain the result; they do not define it.
+
     def test_boolean_and_float_indices_do_not_alias_integer_addresses(self):
         for indices in [(False, 0), (0, 0.0)]:
             with self.subTest(indices=indices), self.assertRaisesRegex(ValueError, "out-of-range word"):

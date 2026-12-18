@@ -49,11 +49,13 @@ class ScheduleTests(unittest.TestCase):
 
         self.assertEqual(replay(p, data, 7, recompute_h_in_place(p)), Replay({"y": [-4, 0]}, 12, 2, 7, 14))
         self.assertEqual(replay(p, data, 7, consume_each_h(p)), Replay({"y": [-4, 0]}, 12, 2, 7, 12))
-        for candidates in [[("consume", consume_each_h(p)), ("recompute", recompute_h_in_place(p))],
-                          [("recompute", recompute_h_in_place(p)), ("consume", consume_each_h(p))]]:
-            with self.subTest(first=candidates[0][0]):
-                best = best_feasible_candidate_by_replay(p, data, 7, [*candidates, ("another consume", consume_each_h(p))])
-                self.assertEqual(best, ("consume", Replay({"y": [-4, 0]}, 12, 2, 7, 12)))
+        for inputs, outputs in [(data, {"y": [-4, 0]}), (None, None)]:  # The same choice with and without values.
+            for names in [("consume", "recompute"), ("recompute", "consume")]:
+                traces = {"consume": consume_each_h, "recompute": recompute_h_in_place}
+                with self.subTest(inputs=inputs, first=names[0]):
+                    candidates = [(name, traces[name](p)) for name in names] + [("another consume", consume_each_h(p))]
+                    best = best_feasible_candidate_by_replay(p, inputs, 7, candidates)
+                    self.assertEqual(best, ("consume", Replay(outputs, 12, 2, 7, 12)))
 
     def test_a_family_has_one_rule_even_if_a_later_candidate_changes_the_mapping(self):
         p, data = fusion(1, 1, 1), {"T": [[[2]]], "v": [3], "w": [5]}

@@ -5,12 +5,13 @@ tensor). Results use the same order. Every produced word has a version in
 each slot it occupies: the number of ordered steps of its current pass that
 are complete there. A store copies value and version into the slow slot and a
 load restores both. The recomputation rule decides which intermediates may be
-discarded unsaved or made again. There is no implicit spilling.
+discarded unsaved or made again. There is no implicit spilling. Without
+inputs the same engine checks dependencies and memory and only counts.
 """
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 
 from .model import Move, Point, Program, Word
@@ -25,22 +26,38 @@ class Replay:
     """Report outputs in declared tensor axis order and memory counts in scalar words.
 
     ``updates`` counts executed points where ``program.work`` counts prescribed
-    points; passes beyond the first make the difference.
+    points; passes beyond the first make the difference. ``outputs`` is
+    ``None`` for a replay without values. ``resident_at_peak`` and ``peak_at``
+    name the words in fast memory when the peak was first reached and the
+    operation that reached them; they explain a capacity miss and take no
+    part in equality or the repr.
 
     >>> Replay({"dot": -7}, reads=4, writes=1, peak=3, updates=2).traffic
     5
     """
 
-    outputs: dict[str, Values]
+    outputs: dict[str, Values] | None
     reads: int
     writes: int
     peak: int
     updates: int
+    resident_at_peak: tuple[Word, ...] = field(default=(), compare=False, repr=False)
+    peak_at: Point | Move | None = field(default=None, compare=False, repr=False)
 
     @property
     def traffic(self) -> int:
         """Return total scalar reads plus writes."""
         return self.reads + self.writes
+
+    @property
+    def cost(self) -> tuple[int, int, int]:
+        """Return the ranking key of the candidate comparators: traffic, peak, executed updates."""
+        return (self.traffic, self.peak, self.updates)
+
+
+def _address(word: Word) -> tuple[str, tuple[int, ...]]:
+    """Order words by tensor name, then by indices, for a stable listing."""
+    return word.array, word.indices
 
 
 def _input_words(name, shape, values, prefix=()):
@@ -96,19 +113,28 @@ def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
 class _Engine:
     """Hold the fast and slow slots, their value versions and the history of every chain for one trace."""
 
-    def __init__(self, program: Program, inputs: Mapping[str, Values], permitted: frozenset[str], capacity: int):
+    def __init__(self, program: Program, inputs: Mapping[str, Values] | None, permitted: frozenset[str], capacity: int):
         self.program = program
         self.permitted = permitted
         self.capacity = capacity
+        self.numerical = inputs is not None
         self.slow = {}
-        for name, values in inputs.items():
-            self.slow.update(_input_words(name, program.tensors[name].shape, values))
+        if inputs is None:
+            # Legality and counting read addresses and versions only, so every input word holds a placeholder.
+            for name in program.inputs:
+                self.slow.update((Word(name, indices), 0)
+                                 for indices in product(*(range(n) for n in program.tensors[name].shape)))
+        else:
+            for name, values in inputs.items():
+                self.slow.update(_input_words(name, program.tensors[name].shape, values))
         self.fast = {}
         self.slow_version = {}
         self.fast_version = {}
         self.reached = {}
         self.operand_uses: Counter[Word] = Counter()
         self.reads = self.writes = self.peak = self.updates = 0
+        self.resident_at_peak: tuple[Word, ...] = ()
+        self.peak_at: Point | Move | None = None
         self.handlers = {"load": self.load, "store": self.store, "drop": self.drop}
 
     def _permitted(self, word: Word) -> bool:
@@ -118,6 +144,8 @@ class _Engine:
     def run(self, trace: Iterable[Point | Move]) -> None:
         """Apply each operation in order, refusing the first that exceeds the capacity."""
         for op in trace:
+            if not isinstance(op, (Move, Point)):
+                raise ValueError(f"expected a Point or Move, not {op!r}")
             if isinstance(op, Move):
                 self.program.validate_word(op.word)
             if isinstance(op, Point):
@@ -127,7 +155,9 @@ class _Engine:
                 if handler is None:
                     raise ValueError(f"unknown move: {op}")
                 handler(op.word)
-            self.peak = max(self.peak, len(self.fast))
+            if len(self.fast) > self.peak:
+                self.peak = len(self.fast)
+                self.resident_at_peak, self.peak_at = tuple(sorted(self.fast, key=_address)), op
             if self.peak > self.capacity:
                 raise ValueError(f"capacity {self.capacity} exceeded at {op}")
 
@@ -206,13 +236,14 @@ class _Engine:
                 word = Word(name, indices)
                 if self.reached.get(word, 0) != program.reduction_lengths[name]:
                     raise ValueError(f"unfinished program: {word}")
-        outputs = {name: _output_values(name, program.tensors[name].shape, self.slow, self.slow_version,
-                                        program.reduction_lengths[name]) for name in program.outputs}
-        return Replay(outputs, self.reads, self.writes, self.peak, self.updates)
+        outputs = None if not self.numerical else {
+            name: _output_values(name, program.tensors[name].shape, self.slow, self.slow_version, program.reduction_lengths[name])
+            for name in program.outputs}
+        return Replay(outputs, self.reads, self.writes, self.peak, self.updates, self.resident_at_peak, self.peak_at)
 
 
 def replay(
-    program: Program, inputs: Mapping[str, Values], capacity: int, trace: Iterable[Point | Move],
+    program: Program, inputs: Mapping[str, Values] | None, capacity: int, trace: Iterable[Point | Move],
     recomputation: Rule = True,
 ) -> Replay:
     """Replay one schedule under a recomputation rule or raise ValueError at its first illegality.
@@ -221,7 +252,10 @@ def replay(
     intermediate be discarded unsaved or made again, ``False`` keeps
     compute-once execution, and a mapping permits only the intermediates it
     maps to ``True``. Snapshot those permissions before consuming the trace.
-    A final output is always computed once.
+    A final output is always computed once. Pass ``None`` for ``inputs`` to
+    check legality and count without values: the inputs are then not
+    validated and ``outputs`` is ``None``; reads, writes, peak and executed
+    updates are those of the numerical replay of the same trace.
 
     >>> from deinsum import fusion
     >>> from .model import Access, Statement
@@ -244,6 +278,8 @@ def replay(
     ...          Move("drop", u), Point("x", ()), Move("drop", a), Point("y", ()), Move("store", y)]
     >>> replay(p, {"a": 2}, 3, trace, recomputation={"x": True})
     Replay(outputs={'y': 64}, reads=1, writes=1, peak=3, updates=5)
+    >>> replay(p, None, 3, trace, recomputation={"x": True})
+    Replay(outputs=None, reads=1, writes=1, peak=3, updates=5)
     >>> replay(p, {"a": 2}, 3, trace, recomputation=False)
     Traceback (most recent call last):
     ...
@@ -255,11 +291,11 @@ def replay(
 
 
 def _replay_with_permissions(
-    program: Program, inputs: Mapping[str, Values], capacity: int, trace: Iterable[Point | Move],
+    program: Program, inputs: Mapping[str, Values] | None, capacity: int, trace: Iterable[Point | Move],
     permitted: frozenset[str],
 ) -> Replay:
-    """Execute one trace with the permissions already validated for this program."""
-    if set(inputs) != set(program.inputs):
+    """Execute one trace with the permissions already validated for this program, with values or without."""
+    if inputs is not None and set(inputs) != set(program.inputs):
         raise ValueError(f"expected inputs {program.inputs}")
     engine = _Engine(program, inputs, permitted, capacity)
     engine.run(trace)
