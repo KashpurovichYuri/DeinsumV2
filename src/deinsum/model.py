@@ -186,6 +186,17 @@ class Program:
         return sum(tensor.size for tensor in self.tensors.values())
 
     @property
+    def intermediates(self) -> tuple[str, ...]:
+        """List the produced tensors that are not final outputs, in declaration order.
+
+        >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
+        >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
+        >>> Program({"i": 2, "j": 3, "k": 5}, [h, y], ("y",)).intermediates
+        ('h',)
+        """
+        return tuple(name for name in self.statements if name not in self.outputs)
+
+    @property
     def work(self) -> int:
         """Count all prescribed scalar updates."""
         return sum(prod(self.extents[a] for a in axes) for axes in self.axes.values())

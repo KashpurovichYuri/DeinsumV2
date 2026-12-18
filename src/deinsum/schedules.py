@@ -229,7 +229,22 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
 
 @dataclass(frozen=True)
 class StatementOrder:
-    """Visit each statement in turn in its default legal loop order, as one candidate order."""
+    """Visit each statement in turn in its default legal loop order, as one candidate order.
+
+    Its memory moves do not depend on the recomputation rule: a later
+    statement reads what an earlier one made, so the emitter stores it at
+    the split under every rule.
+
+    >>> from deinsum import fusion
+    >>> p = fusion(1, 1, 1)
+    >>> release, retain = StatementOrder(release=True), StatementOrder(release=False)
+    >>> release.label, retain.label
+    ('statement order, store and release', 'statement order, retain intermediates')
+    >>> [op.action for op in release.trace(p) if isinstance(op, Move) and op.word.array == "h"]
+    ['store', 'drop', 'load', 'drop']
+    >>> [op.action for op in retain.trace(p) if isinstance(op, Move) and op.word.array == "h"]
+    ['drop']
+    """
 
     release: bool
 
@@ -238,8 +253,8 @@ class StatementOrder:
         """Name the order as the candidate tables do."""
         return "statement order, store and release" if self.release else "statement order, retain intermediates"
 
-    def trace(self, program: Program, *, recomputation: Rule = True) -> Iterator[Move | Point]:
-        """Make a fresh trace of this order under a recomputation rule."""
+    def trace(self, program: Program) -> Iterator[Move | Point]:
+        """Make a fresh trace of this order."""
         return schedule_in_statement_order(program, release_between_statements=self.release)
 
 

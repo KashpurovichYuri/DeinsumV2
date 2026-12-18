@@ -74,6 +74,7 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(statement=statement, extents=extents):
                 self.assertEqual(words, expected)
                 self.assertEqual(len(set(p.words(point))), len(words))  # The witness really needs them.
+                self.assertEqual(max(len(set(p.words(q))) for q in p.points(statement.output.name)), len(words))  # And none needs more.
 
     def test_widest_update_costs_no_visit_of_the_domain(self):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")

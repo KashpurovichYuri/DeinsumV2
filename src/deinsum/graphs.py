@@ -117,7 +117,7 @@ def each_intermediate_feeds_one_consumer(program: Program) -> bool:
     >>> [each_intermediate_feeds_one_consumer(p) for p in (*without_a_shared_word, mttkrp(2, 3, 4, 5))]
     [True, True, False]
     """
-    intermediates = program.statements.keys() - program.outputs
+    intermediates = program.intermediates
     readers = {}
     for name, consumer in program.statements.items():
         varying = {axis for axis in program.axes[name] if program.extents[axis] > 1}

@@ -44,14 +44,14 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(Program(dict(i=2, j=2, k=2), [square], ("C",)), capacity=2)
         self.assertEqual(report.candidate(), Infeasible(
             Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
-        with self.assertRaisesRegex(ValueError, "Infeasible"):
+        with self.assertRaisesRegex(ValueError, r"update C\[0,0,1\] needs A\[0,1\], A\[1,0\], C\[0,0\]: 3 words"):
             report.candidate_trace()
         # Two tensor names can be two words: the scalar square fits where the matrix square cannot.
         scalar = Program({}, [Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")], ("x",))
         self.assertIsInstance(analyze_io(scalar, capacity=2).candidate(), Candidate)
 
-    def test_a_capacity_no_generated_order_fits_is_a_miss_not_a_proof(self):
-        report = analyze_io(gemm(2, 2, 2), capacity=4)  # Every update needs three words, so infeasibility is not proved.
+    def test_a_capacity_no_generated_order_fits_is_a_no_fit_not_a_proof(self):
+        report = analyze_io(gemm(2, 2, 2), capacity=4)  # A three-word output tile fits here, so infeasibility is not proved.
         outcome = report.candidate()
         self.assertIsInstance(outcome, NoFit)
         # In loop order i, j, k the update (0, 1, 0) finds A[0,0], B[0,0], A[0,1], B[1,0] resident, loads B[0,1] and creates C[0,1].
@@ -60,7 +60,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((outcome.misses[0].counted.resident_at_peak, outcome.misses[0].counted.peak_at),
                          ((Word("A", (0, 0)), Word("A", (0, 1)), Word("B", (0, 0)), Word("B", (0, 1)), Word("B", (1, 0)),
                            Word("C", (0, 1))), Point("C", (0, 1, 0))))
-        with self.assertRaisesRegex(ValueError, "NoFit"):
+        with self.assertRaisesRegex(ValueError, r"statement order, store and release peaks at 6 words with "
+                                                r"A\[0,0\], A\[0,1\], B\[0,0\], B\[0,1\], B\[1,0\], C\[0,1\] resident"):
             report.candidate_trace()
 
     def test_strategies_follow_the_rule_and_an_unknown_one_is_refused(self):
@@ -74,13 +75,17 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual([s.name for s in report.strategies], ["reuse", "recompute"])
                 self.assertEqual(report.recomputation, {"h": True})
                 self.assertEqual([report.candidate(s).strategy for s in ("reuse", "recompute")], ["reuse", "recompute"])
-        self.assertEqual([(s.lower_bound, s.hypotheses, s.orders) for s in strict.strategies],
-                         [(12, (), ("statement order, store and release", "statement order, retain intermediates"))])
+        (only,) = strict.strategies
+        self.assertEqual((only.lower_bound, only.hypotheses, [order.label for order in only.orders]),
+                         (12, (), ["statement order, store and release", "statement order, retain intermediates"]))
+        self.assertEqual(list(only.orders[0].trace(weighted)), list(strict.candidate_trace()))  # An order reaches its trace.
 
     def test_the_report_alone_does_not_enumerate_the_declaration(self):
         report = analyze_io(mttkrp(10**6, 10**6, 10**6, 10**6), capacity=8)  # t has 10**18 words.
         self.assertEqual(report.lower_bound, 10**18 + 3 * 10**12)
         self.assertIn("t 1000000000000000000 words", report.groups[0].explanation)
+
+    def test_a_negative_capacity_is_refused(self):
         with self.assertRaisesRegex(ValueError, "capacity"):
             analyze_io(weighted, capacity=-1)
 
@@ -90,9 +95,12 @@ class AnalyzeIoTests(unittest.TestCase):
             Statement(Access("g", "a"), Access("r", "a"), Access("total", ""), "a")), ("total",))
         report = analyze_io(renamed, capacity=5)
         self.assertEqual((report.lower_bound, report.candidate().counted.traffic), (12, 16))
+        run = replay(renamed, {"M": [[1, 2, 3], [4, 0, 1]], "q": [2, -1, 1], "r": [-1, 2]}, 5,
+                     report.candidate_trace(), recomputation=report.recomputation)
+        self.assertEqual((run.outputs, run.traffic, run.peak), ({"total": 15}, 16, 5))
         transposed = Program({"i": 2, "k": 3}, (
             Statement(Access("A", "ki"), Access("v", "k"), Access("h", "i"), "k"),
             Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i")), ("score",))
-        run = replay(transposed, {"A": [[1, 4], [2, 0], [3, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5,
-                     analyze_io(transposed, capacity=5).candidate_trace())
-        self.assertEqual((run.outputs, run.traffic), ({"score": 15}, 16))
+        report = analyze_io(transposed, capacity=5)
+        run = replay(transposed, {"A": [[1, 4], [2, 0], [3, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5, report.candidate_trace())
+        self.assertEqual((report.lower_bound, run.outputs, run.traffic, run.peak), (12, {"score": 15}, 16, 5))

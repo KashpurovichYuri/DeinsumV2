@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import product
+from types import MappingProxyType
 
 from .model import Move, Point, Program, Word
 
@@ -88,8 +89,7 @@ def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
     and non-Boolean values are rejected, so equal spellings give one decision.
     """
     if type(supplied) is bool:
-        intermediates = program.statements.keys() - program.outputs
-        return frozenset(intermediates) if supplied else frozenset()
+        return frozenset(program.intermediates) if supplied else frozenset()
     if not isinstance(supplied, Mapping):
         raise ValueError(f"recomputation rule must be True, False or a mapping, not {supplied!r}")
     permitted = set()
@@ -105,6 +105,16 @@ def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
         if allowed:
             permitted.add(name)
     return frozenset(permitted)
+
+
+def describe_rule(program: Program, permitted: frozenset[str]) -> Mapping[str, bool]:
+    """Spell a resolved permission set as the mapping rule that gives each intermediate its permission.
+
+    >>> from deinsum import fusion
+    >>> describe_rule(fusion(1, 1, 1), frozenset({"h"}))
+    mappingproxy({'h': True})
+    """
+    return MappingProxyType({name: name in permitted for name in program.intermediates})
 
 
 class _Engine:

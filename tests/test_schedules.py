@@ -20,7 +20,12 @@ def stores(trace):
 
 def stores_of(array, trace):
     """Count the stores of one tensor's words in a trace."""
-    return sum(isinstance(op, Move) and op.action == "store" and op.word.array == array for op in trace)
+    return moves_of(array, "store", trace)
+
+
+def moves_of(array, action, trace):
+    """Count the moves of one kind on one tensor's words in a trace."""
+    return sum(isinstance(op, Move) and op.action == action and op.word.array == array for op in trace)
 
 
 class ScheduleTests(unittest.TestCase):
@@ -71,9 +76,11 @@ class ScheduleTests(unittest.TestCase):
                 release, retain = candidate_orders(p, strategy)
                 self.assertEqual((release.label, retain.label),
                                  ("statement order, store and release", "statement order, retain intermediates"))
-                self.assertEqual(list(release.trace(p, recomputation=False)), list(release.trace(p)))
-                self.assertEqual(list(release.trace(p)), list(schedule_in_statement_order(p, release_between_statements=True)))
-                self.assertEqual(list(retain.trace(p)), list(schedule_in_statement_order(p)))
+                released = list(release.trace(p))
+                self.assertEqual(released, list(release.trace(p)))  # A fresh trace on each request.
+                # Released: y reads four stored h words back. Retained: each h is consumed where it was made.
+                self.assertEqual((stores_of("h", released), moves_of("h", "load", released)), (4, 4))
+                self.assertEqual((stores_of("h", list(retain.trace(p))), moves_of("h", "load", list(retain.trace(p)))), (0, 0))
         with self.assertRaisesRegex(ValueError, "strategy"):
             candidate_orders(p, "spill")
 
