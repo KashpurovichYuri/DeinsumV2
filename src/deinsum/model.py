@@ -322,3 +322,30 @@ class Program:
             for word in self.words(point):
                 groups[word].add(point)
         return dict(groups)
+
+    def widest_update(self, name: str) -> tuple[Point, tuple[Word, ...]]:
+        """Find an update of one statement needing as many distinct words as any of its updates.
+
+        Only the two operands can select one word, since an operand never
+        shares its statement's output name. They differ wherever the two
+        labels of one tensor dimension name different axes that are not both
+        of extent one; the first such dimension gives the witness, so the
+        domain is never visited.
+
+        >>> square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
+        >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).widest_update("C")
+        >>> point
+        Point(statement='C', indices=(0, 0, 1))
+        >>> words
+        (Word(array='A', indices=(0, 1)), Word(array='A', indices=(1, 0)), Word(array='C', indices=(0, 0)))
+        """
+        if name not in self.statements:
+            raise ValueError(f"unknown statement {name!r}")
+        left, right, _ = self.statements[name].accesses
+        coordinates = dict.fromkeys(self.axes[name], 0)
+        for x, y in zip(left.axes, right.axes):
+            if left.name == right.name and x != y and (self.extents[x] > 1 or self.extents[y] > 1):
+                coordinates[x if self.extents[y] == 1 else y] = 1
+                break
+        point = Point(name, tuple(coordinates[axis] for axis in self.axes[name]))
+        return point, tuple(dict.fromkeys(self.words(point)))

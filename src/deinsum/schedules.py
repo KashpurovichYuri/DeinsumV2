@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import chain, product
 from typing import TypeVar
 
@@ -224,6 +225,48 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
     if release_between_statements:
         return emit_moves_for_grouped_updates(program, groups)
     return emit_moves_for_grouped_updates(program, [chain.from_iterable(groups)])
+
+
+@dataclass(frozen=True)
+class StatementOrder:
+    """Visit each statement in turn in its default legal loop order, as one candidate order."""
+
+    release: bool
+
+    @property
+    def label(self) -> str:
+        """Name the order as the candidate tables do."""
+        return "statement order, store and release" if self.release else "statement order, retain intermediates"
+
+    def trace(self, program: Program, *, recomputation: Rule = True) -> Iterator[Move | Point]:
+        """Make a fresh trace of this order under a recomputation rule."""
+        return schedule_in_statement_order(program, release_between_statements=self.release)
+
+
+# The strategies a report can offer, and the orders every declaration supports, in tie-breaking order.
+STRATEGIES = ("reuse", "recompute")
+STATEMENT_ORDERS = (StatementOrder(release=True), StatementOrder(release=False))
+
+
+def candidate_orders(program: Program, strategy: str) -> tuple[StatementOrder, ...]:
+    """List the candidate orders a strategy tries, in the order that breaks ties.
+
+    Both strategies start from statement order: released between statements,
+    the fallback that needs the least fast memory, then retained. Later
+    analyses add orders derived from the declaration.
+
+    >>> from deinsum import fusion
+    >>> p = fusion(2, 2, 2)
+    >>> [order.label for order in candidate_orders(p, "reuse")]
+    ['statement order, store and release', 'statement order, retain intermediates']
+    >>> candidate_orders(p, "spill")
+    Traceback (most recent call last):
+    ...
+    ValueError: unknown strategy 'spill'; the candidates are ('reuse', 'recompute')
+    """
+    if strategy not in STRATEGIES:
+        raise ValueError(f"unknown strategy {strategy!r}; the candidates are {STRATEGIES}")
+    return STATEMENT_ORDERS
 
 
 def best_feasible_candidate_by_replay(

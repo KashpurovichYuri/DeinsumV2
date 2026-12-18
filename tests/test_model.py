@@ -6,7 +6,7 @@ import unittest
 
 from deinsum import (
     Access, Point, Program, Statement, Word, emit_moves_for_grouped_updates,
-    fusion, replay, schedule_in_statement_order,
+    fusion, gemm, replay, schedule_in_statement_order,
 )
 
 
@@ -57,6 +57,28 @@ class DeclarationTests(unittest.TestCase):
         run = replay(p, {"A": [[1, -2], [3, 4]]}, 8, schedule_in_statement_order(p))
         self.assertEqual(run.outputs, {"C": [[-5, -10], [15, 10]]})
         self.assertEqual((run.reads, run.writes), (4, 4))
+
+    def test_widest_update_names_an_update_needing_the_most_distinct_words(self):
+        square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
+        share = Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k")
+        for statement, extents, expected in [
+            (gemm(2, 2, 2).statements["C"], dict(i=2, j=2, k=2), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))),
+            (square, dict(i=2, j=2, k=2), (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))),
+            (square, dict(i=1, j=1, k=1), (Word("A", (0, 0)), Word("C", (0, 0)))),  # Unit extents force one word.
+            (share, dict(i=2, j=2, k=1), (Word("A", (0, 0)), Word("A", (1, 0)), Word("C", (0, 1)))),  # k unit, i and j differ.
+            (share, dict(i=1, j=1, k=2), (Word("A", (0, 0)), Word("C", (0, 0)))),  # A shared axis of extent two separates nothing.
+            (Statement(Access("a", ""), Access("a", ""), Access("x", ""), ""), {}, (Word("a", ()), Word("x", ()))),
+        ]:
+            p = Program(extents, [statement], (statement.output.name,))
+            point, words = p.widest_update(statement.output.name)
+            with self.subTest(statement=statement, extents=extents):
+                self.assertEqual(words, expected)
+                self.assertEqual(len(set(p.words(point))), len(words))  # The witness really needs them.
+
+    def test_widest_update_costs_no_visit_of_the_domain(self):
+        square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
+        p = Program(dict(i=10**9, j=10**9, k=10**9), [square], ("C",))
+        self.assertEqual(p.widest_update("C")[1], (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0))))
 
     def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
         basic = fusion(3, 3, 2)

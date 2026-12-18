@@ -1,11 +1,51 @@
-"""Inspect incident value dependencies without expanding the whole scalar domain."""
+"""Inspect symbolic dependence and incident value dependencies without expanding the scalar domain."""
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import product
 from typing import NamedTuple
 
-from .model import Point, Program, Word
+from .model import Access, Point, Program, Word
+
+
+class AccessEdge(NamedTuple):
+    """Identify one dependence edge: ``source`` is read through ``access`` to update ``target``."""
+
+    source: str
+    access: Access
+    target: str
+
+
+@dataclass(frozen=True)
+class SymbolicGraph:
+    """Hold the access-annotated dependence edges of a declaration, with tensors as vertices.
+
+    An accumulator self-edge records that a statement reads the previous
+    version of the word it updates.
+
+    >>> from deinsum import fusion, symbolic_graph
+    >>> graph = symbolic_graph(fusion(2, 2, 2))
+    >>> [(edge.source, edge.target) for edge in graph.edges]
+    [('T', 'h'), ('v', 'h'), ('h', 'h'), ('h', 'y'), ('w', 'y'), ('y', 'y')]
+    >>> graph.consumers("h")
+    ('y',)
+    """
+
+    edges: tuple[AccessEdge, ...]
+
+    def consumers(self, tensor: str) -> tuple[str, ...]:
+        """List the statements that read a tensor as an operand, in declaration order."""
+        return tuple(dict.fromkeys(edge.target for edge in self.edges if edge.source == tensor and edge.target != tensor))
+
+
+def symbolic_graph(program: Program) -> SymbolicGraph:
+    """Collect the dependence edges of a declaration, access by access, from its statements.
+
+    >>> from deinsum import gemm, symbolic_graph
+    >>> [(edge.source, edge.target) for edge in symbolic_graph(gemm(2, 2, 2)).edges]
+    [('A', 'C'), ('B', 'C'), ('C', 'C')]
+    """
+    return SymbolicGraph(tuple(AccessEdge(access.name, access, target) for access, target in program.array_edges()))
 
 
 class Dependency(NamedTuple):

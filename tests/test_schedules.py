@@ -4,7 +4,7 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -56,6 +56,19 @@ class ScheduleTests(unittest.TestCase):
                     candidates = [(name, traces[name](p)) for name in names] + [("another consume", consume_each_h(p))]
                     best = best_feasible_candidate_by_replay(p, inputs, 7, candidates)
                     self.assertEqual(best, ("consume", Replay(outputs, 12, 2, 7, 12)))
+
+    def test_candidate_orders_make_a_fresh_trace_in_a_stable_tie_breaking_order(self):
+        p = fusion(2, 2, 2)
+        for strategy in ("reuse", "recompute"):
+            with self.subTest(strategy=strategy):
+                release, retain = candidate_orders(p, strategy)
+                self.assertEqual((release.label, retain.label),
+                                 ("statement order, store and release", "statement order, retain intermediates"))
+                self.assertEqual(list(release.trace(p, recomputation=False)), list(release.trace(p)))
+                self.assertEqual(list(release.trace(p)), list(schedule_in_statement_order(p, release_between_statements=True)))
+                self.assertEqual(list(retain.trace(p)), list(schedule_in_statement_order(p)))
+        with self.assertRaisesRegex(ValueError, "strategy"):
+            candidate_orders(p, "spill")
 
     def test_a_family_has_one_rule_even_if_a_later_candidate_changes_the_mapping(self):
         p, data = fusion(1, 1, 1), {"T": [[[2]]], "v": [3], "w": [5]}

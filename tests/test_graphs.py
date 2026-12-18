@@ -3,14 +3,26 @@
 import unittest
 
 from deinsum import (
-    Access, Dependency, Point, Program, Statement, Word, dependency_excerpt, each_intermediate_feeds_one_consumer,
-    fusion, gemm, mttkrp,
+    Access, AccessEdge, Dependency, Point, Program, Statement, Word, dependency_excerpt, each_intermediate_feeds_one_consumer,
+    fusion, gemm, mttkrp, symbolic_graph,
 )
 
 
 def output(i, j, k):
     """Identify a GEMM update in the declared output's domain."""
     return Point("C", (i, j, k))
+
+
+class SymbolicGraphTests(unittest.TestCase):
+    def test_edges_carry_their_accesses_and_accumulators_self_edges(self):
+        graph = symbolic_graph(fusion(2, 3, 5))
+        self.assertEqual(graph.edges, (
+            AccessEdge("T", Access("T", "ijk"), "h"), AccessEdge("v", Access("v", "k"), "h"), AccessEdge("h", Access("h", "ij"), "h"),
+            AccessEdge("h", Access("h", "ij"), "y"), AccessEdge("w", Access("w", "j"), "y"), AccessEdge("y", Access("y", "i"), "y"),
+        ))
+        self.assertEqual([graph.consumers(t) for t in ("T", "v", "h", "w", "y")], [("h",), ("h",), ("y",), ("y",), ()])
+        square = Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")
+        self.assertEqual(symbolic_graph(Program({}, [square], ("x",))).consumers("a"), ("x",))  # Two operand slots, one consumer.
 
 
 class IndexedGraphTests(unittest.TestCase):
