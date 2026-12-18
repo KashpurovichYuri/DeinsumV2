@@ -39,9 +39,9 @@ class ScheduleTests(unittest.TestCase):
                          ("recompute", Replay({"u": [[58, 39], [67, 49]]}, 26, 12, 10, 25)))
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):
             best_feasible_candidate_by_replay(p, data, 10, [("recompute", recompute())], recomputation=False)
-        with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):  # Not a candidate that fails to fit.
-            replay_candidates(p, data, 12, [("stored", schedule_in_statement_order(p, release_between_statements=True)),
-                                            ("recompute", recompute())], recomputation=False)
+        with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):  # Illegal even after exceeding S.
+            replay_candidates(p, data, 2, [("stored", schedule_in_statement_order(p, release_between_statements=True)),
+                                           ("recompute", recompute())], recomputation=False)
 
     def test_traffic_and_peak_tie_is_broken_by_fewer_updates(self):
         p = fusion(2, 2, 2)
@@ -52,8 +52,26 @@ class ScheduleTests(unittest.TestCase):
         for candidates in [[("consume", consume_each_h(p)), ("recompute", recompute_h_in_place(p))],
                           [("recompute", recompute_h_in_place(p)), ("consume", consume_each_h(p))]]:
             with self.subTest(first=candidates[0][0]):
-                best = best_feasible_candidate_by_replay(p, data, 7, candidates)
+                best = best_feasible_candidate_by_replay(p, data, 7, [*candidates, ("another consume", consume_each_h(p))])
                 self.assertEqual(best, ("consume", Replay({"y": [-4, 0]}, 12, 2, 7, 12)))
+
+    def test_a_family_has_one_rule_even_if_a_later_candidate_changes_the_mapping(self):
+        p, data = fusion(1, 1, 1), {"T": [[[2]]], "v": [3], "w": [5]}
+        h, y = p.point("h", i=0, j=0, k=0), p.point("y", i=0, j=0)
+
+        def candidates(rule):
+            """Offer a fitting strict trace, then try to enable a repeated h."""
+            yield "once", emit_moves_for_grouped_updates(p, [[h, y]])
+            rule["h"] = True
+            yield "repeat", emit_moves_for_grouped_updates(p, [[h, h, y]])
+
+        for compare in (best_feasible_candidate_by_replay, replay_candidates):
+            rule = {"h": False}
+            with self.subTest(compare=compare.__name__):
+                with self.assertRaisesRegex(ValueError, "repeated update"):
+                    compare(p, data, 3, candidates(rule), recomputation=rule)
+                with self.assertRaisesRegex(ValueError, "final output"):
+                    compare(p, data, 3, [], recomputation={"y": True})
 
     def test_named_schedules_ignore_extent_dictionary_order(self):
         for original, data, candidate, expected in [
@@ -124,6 +142,21 @@ class BoxUpdatesTest(unittest.TestCase):
 
 class SplitAndSpanTest(unittest.TestCase):
     data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+
+    def test_group_iteration_cannot_change_the_rule_at_a_split(self):
+        p = fusion(1, 1, 1)
+        rule = {"h": False}
+        h, y = p.point("h", i=0, j=0, k=0), p.point("y", i=0, j=0)
+
+        def groups():
+            """Change permission while supplying a group that starts h over."""
+            yield [h]
+            rule["h"] = True
+            yield [h, y]
+
+        trace = emit_moves_for_grouped_updates(p, groups(), recomputation=rule)
+        self.assertFalse(rule["h"])  # Group enumeration is still lazy.
+        self.assertEqual(stores_of("h", trace), 1)
 
     def test_split_stores_only_what_a_later_group_reads(self):
         p = mttkrp(2, 2, 2, 2)

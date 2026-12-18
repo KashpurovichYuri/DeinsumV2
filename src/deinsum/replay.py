@@ -78,6 +78,7 @@ def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
         return frozenset(intermediates) if supplied else frozenset()
     if not isinstance(supplied, Mapping):
         raise ValueError(f"recomputation rule must be True, False or a mapping, not {supplied!r}")
+    permitted = set()
     for name, allowed in supplied.items():
         if name not in program.tensors:
             raise ValueError(f"recomputation rule names unknown tensor {name!r}")
@@ -87,7 +88,9 @@ def resolve_rule(program: Program, supplied: Rule) -> frozenset[str]:
             raise ValueError(f"recomputation rule names final output {name!r}")
         if type(allowed) is not bool:
             raise ValueError(f"recomputation rule for {name!r} must be True or False, not {allowed!r}")
-    return frozenset(name for name, allowed in supplied.items() if allowed)
+        if allowed:
+            permitted.add(name)
+    return frozenset(permitted)
 
 
 class _Engine:
@@ -217,7 +220,8 @@ def replay(
     The rule is a permission, not an instruction. ``True`` lets every
     intermediate be discarded unsaved or made again, ``False`` keeps
     compute-once execution, and a mapping permits only the intermediates it
-    maps to ``True``. A final output is always computed once.
+    maps to ``True``. Snapshot those permissions before consuming the trace.
+    A final output is always computed once.
 
     >>> from deinsum import fusion
     >>> from .model import Access, Statement
@@ -247,7 +251,14 @@ def replay(
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
-    permitted = resolve_rule(program, recomputation)
+    return _replay_with_permissions(program, inputs, capacity, trace, resolve_rule(program, recomputation))
+
+
+def _replay_with_permissions(
+    program: Program, inputs: Mapping[str, Values], capacity: int, trace: Iterable[Point | Move],
+    permitted: frozenset[str],
+) -> Replay:
+    """Execute one trace with the permissions already validated for this program."""
     if set(inputs) != set(program.inputs):
         raise ValueError(f"expected inputs {program.inputs}")
     engine = _Engine(program, inputs, permitted, capacity)

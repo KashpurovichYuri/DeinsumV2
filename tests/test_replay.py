@@ -129,6 +129,22 @@ class SavedPrefixTest(unittest.TestCase):
 
 
 class RecomputationRuleTest(unittest.TestCase):
+    def test_only_validated_entries_can_grant_permission(self):
+        class ChangingRule(dict):
+            """Insert the final output after taking the snapshot returned by items."""
+
+            def items(self):
+                initial = tuple(super().items())
+                self["C"] = True
+                return initial
+
+        p = gemm(1, 1, 1)
+        point, = p.points("C")
+        a, b, c = p.words(point)
+        trace = (Move("load", a), Move("load", b), point, point, Move("store", c))
+        with self.assertRaisesRegex(ValueError, "repeated update"):
+            replay(p, {"A": [[2]], "B": [[3]]}, 3, trace, recomputation=ChangingRule())
+
     def test_invalid_rules_are_rejected(self):
         data = {"T": [[[1, 3]]], "v": [2, -1], "w": [3]}
         for rule in ({"y": False}, {"T": True}, {"zzz": False}, {"h": 1}, {"h": 0}, None, ["h"]):

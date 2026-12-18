@@ -6,7 +6,7 @@ from itertools import chain, product
 from typing import TypeVar
 
 from .model import Move, Point, Program, Word
-from .replay import Replay, Rule, Values, replay, resolve_rule
+from .replay import Replay, Rule, Values, _replay_with_permissions, replay, resolve_rule
 
 Parameter = TypeVar("Parameter")
 
@@ -45,8 +45,9 @@ def emit_moves_for_grouped_updates(
     split, store an output, a word that a later group reads, or a protected
     word with any later touch; an intermediate that ``recomputation`` permits
     and that a later group only defines again is dropped unsaved. Optional
-    first-group input preloads can increase peak. Replay independently checks
-    the generated moves, order and capacity.
+    first-group input preloads can increase peak. Permissions are fixed at
+    the call; the groups are consumed when the returned trace is iterated.
+    Replay independently checks the generated moves, order and capacity.
 
     ``hold`` narrows residency inside a group with one span per tensor: a
     word of a named tensor is released after a use once its next use in the
@@ -69,8 +70,16 @@ def emit_moves_for_grouped_updates(
     >>> v_moves(hold={"v": "j"})  # The next use is at another j: release, then load again.
     [('load', 0), ('drop', 0), ('load', 1), ('drop', 1), ('load', 0), ('drop', 0), ('load', 1), ('drop', 1)]
     """
-    groups = [tuple(group) for group in groups]
     permitted = resolve_rule(program, recomputation)
+    return _emit_groups(program, groups, preload, permitted, hold)
+
+
+def _emit_groups(
+    program: Program, groups: Iterable[Iterable[Point]], preload: Iterable[Word],
+    permitted: frozenset[str], hold: Mapping[str, str] | None,
+) -> Iterator[Move | Point]:
+    """Emit moves for the grouped order using the permissions in force when it was supplied."""
+    groups = [tuple(group) for group in groups]
     spans = _check_hold(program, hold)
     touches = [Counter(w for point in group for w in program.words(point)) for group in groups]
     after = _touched_after(program, groups)
@@ -225,8 +234,8 @@ def best_feasible_candidate_by_replay(
     """Choose the least-traffic feasible trace among the supplied finite candidates.
 
     Capacity and traffic are in scalar words. Replay each entire trace under
-    ``recomputation``, the rule ``replay`` accepts: an illegal trace raises
-    ValueError even when it would exceed the requested capacity. Prefer lower
+    one snapshot of ``recomputation``. An illegal trace raises ValueError
+    even when it would exceed the requested capacity. Prefer lower
     peak on a traffic tie and fewer executed updates on a peak tie, which
     permission to repeat work makes possible; then the first candidate. Return
     None if none fits. The parameter identifies the reproducible trace.
@@ -238,15 +247,13 @@ def best_feasible_candidate_by_replay(
     >>> best_feasible_candidate_by_replay(p, data, 4, [("materialized", separate), ("fused", consume_each_h(p))])
     ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))
     """
-    if type(capacity) is not int or capacity < 0:
-        raise ValueError("capacity must be a nonnegative number of scalar words")
-    all_words = sum(tensor.size for tensor in program.tensors.values())
     best = None
     best_cost = None
-    for parameter, trace in candidates:
-        result = replay(program, inputs, all_words, trace, recomputation=recomputation)
+    for parameter, result in _measure_candidates(program, inputs, capacity, candidates, recomputation):
+        if result is None:
+            continue
         cost = (result.traffic, result.peak, result.updates)
-        if result.peak <= capacity and (best_cost is None or cost < best_cost):
+        if best_cost is None or cost < best_cost:
             best, best_cost = (parameter, result), cost
     return best
 
@@ -259,7 +266,8 @@ def replay_candidates(
 
     A candidate whose peak exceeds ``capacity`` gives ``None`` beside its
     parameter: replayed at a larger capacity, it has a cost, but not at this
-    one. An illegal trace raises ValueError as ``replay`` does.
+    one. Every candidate is replayed under the same snapshot of the rule.
+    An illegal trace raises ValueError as ``replay`` does.
 
     >>> from deinsum import fusion, consume_each_h
     >>> p = fusion(2, 2, 2)
@@ -268,9 +276,19 @@ def replay_candidates(
     >>> replay_candidates(p, data, 4, [("fused", consume_each_h(p)), ("stored", stored)])
     [('fused', None), ('stored', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))]
     """
-    results = []
+    return list(_measure_candidates(program, inputs, capacity, candidates, recomputation))
+
+
+def _measure_candidates(
+    program: Program, inputs: Mapping[str, Values], capacity: int,
+    candidates: Iterable[tuple[Parameter, Iterable[Move | Point]]], rule: Rule,
+) -> Iterator[tuple[Parameter, Replay | None]]:
+    """Yield each candidate's replay or a capacity miss under one snapshot of the supplied rule."""
+    if type(capacity) is not int or capacity < 0:
+        raise ValueError("capacity must be a nonnegative number of scalar words")
+    permitted = resolve_rule(program, rule)
+    all_words = sum(tensor.size for tensor in program.tensors.values())
     for parameter, trace in candidates:
-        best = best_feasible_candidate_by_replay(program, inputs, capacity, [(parameter, trace)],
-                                                 recomputation=recomputation)
-        results.append((parameter, None if best is None else best[1]))
-    return results
+        # Replay to completion even if the requested capacity is exceeded: an illegal suffix is still an error.
+        result = _replay_with_permissions(program, inputs, all_words, trace, permitted)
+        yield parameter, result if result.peak <= capacity else None
