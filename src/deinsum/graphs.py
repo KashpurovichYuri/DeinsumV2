@@ -67,9 +67,25 @@ def each_intermediate_feeds_one_consumer(program: Program) -> bool:
     to stay resident between two reads that no strict trace can bring
     together, so under permission the threshold can drop.
 
+    An access to an intermediate identifies a unique reader only if it fixes
+    every consumer axis of extent greater than one. Two operand slots can
+    select the same reader: compare their statement and their ordered
+    non-singleton axes, since every coordinate on a singleton axis is zero.
+
     >>> from deinsum import fusion, gemm, mttkrp
     >>> without_a_shared_word = (gemm(2, 2, 2), fusion(2, 3, 5))  # No intermediate; each h read once.
     >>> [each_intermediate_feeds_one_consumer(p) for p in (*without_a_shared_word, mttkrp(2, 3, 4, 5))]
     [True, True, False]
     """
-    return all(program.uses_per_word.get(name, 0) <= 1 for name in program.statements if name not in program.outputs)
+    intermediates = program.statements.keys() - program.outputs
+    readers = {}
+    for name, consumer in program.statements.items():
+        varying = {axis for axis in program.axes[name] if program.extents[axis] > 1}
+        for access in (consumer.left, consumer.right):
+            if access.name in intermediates:
+                if not varying.issubset(access.axes):
+                    return False
+                reader = (name, tuple(axis for axis in access.axes if axis in varying))
+                if readers.setdefault(access.name, reader) != reader:
+                    return False
+    return True

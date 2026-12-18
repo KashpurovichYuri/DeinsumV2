@@ -11,12 +11,12 @@ Every order here is strict: each point runs once, as under
 compulsory-traffic threshold is the same under both rules when every
 intermediate word feeds at most one consumer update, which
 ``each_intermediate_feeds_one_consumer`` tests: at that traffic no
-intermediate is stored or loaded, and deleting every pass before the last
-complete one leaves a strict trace of the same traffic and no larger peak
-(research note 4, Theorem 3). A word that several updates read can be made
-again between them, and permission then lowers the threshold; a least traffic
-at any other capacity is not necessarily a minimum under the default rule
-either.
+intermediate is stored or loaded. Keeping the pass that supplies each retained
+reader, or one complete pass for an unread word, gives a strict trace of the
+same traffic and no larger peak (research note 4, Theorem 3). A word that
+several updates read can be made again between them, and permission can then
+lower the threshold; a least traffic at any other capacity is not necessarily
+a minimum under the default rule either.
 """
 
 from collections import Counter

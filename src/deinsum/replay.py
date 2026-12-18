@@ -8,6 +8,7 @@ load restores both. The recomputation rule decides which intermediates may be
 discarded unsaved or made again. There is no implicit spilling.
 """
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
@@ -103,7 +104,7 @@ class _Engine:
         self.slow_version = {}
         self.fast_version = {}
         self.reached = {}
-        self.readers = {}
+        self.operand_uses: Counter[Word] = Counter()
         self.reads = self.writes = self.peak = self.updates = 0
         self.handlers = {"load": self.load, "store": self.store, "drop": self.drop}
 
@@ -132,12 +133,13 @@ class _Engine:
         program = self.program
         left, right, dest = program.words(point)
         step = program.reduction_step(point)
+        reached = self.reached.get(dest, 0)
         # A permitted word restarts at step 0 or continues its resident pass; a protected
         # word must follow its chain, which only ever advances.
         if self._permitted(dest):
             if step and self.fast_version.get(dest) != step:
                 raise ValueError(f"out-of-order update: {point}")
-        elif step != self.reached.get(dest, 0):
+        elif step != reached:
             raise ValueError(f"out-of-order or repeated update: {point}")
         for operand in (left, right):
             if operand not in self.fast:
@@ -145,7 +147,10 @@ class _Engine:
             if operand.array in program.statements:
                 if self.fast_version[operand] != program.reduction_lengths[operand.array]:
                     raise ValueError(f"out-of-order read of unfinished {operand}: {point}")
-                self.readers.setdefault(operand, set()).add(point)
+                # Ordered steps reach each prefix in turn. Only its first advance
+                # discharges these prescribed operand slots, even if they read one word twice.
+                if step == reached:
+                    self.operand_uses[operand] += 1
         if step and dest not in self.fast:
             raise ValueError(f"nonresident accumulator: {point}")
         self.fast[dest] = (0 if step == 0 else self.fast[dest]) + self.fast[left] * self.fast[right]
@@ -153,10 +158,8 @@ class _Engine:
         self.updates += 1
         # An update invalidates the slow checkpoint of a protected word only: a permitted
         # word keeps its saved prefix for a later pass.
-        if self._permitted(dest):
-            self.reached[dest] = max(step + 1, self.reached.get(dest, 0))
-        else:
-            self.reached[dest] = step + 1
+        self.reached[dest] = max(step + 1, reached)
+        if not self._permitted(dest):
             self.slow.pop(dest, None)
             self.slow_version.pop(dest, None)
 
@@ -186,7 +189,7 @@ class _Engine:
         if (word.array in program.statements and not self._permitted(word) and word not in self.slow
                 and (word.array in program.outputs
                      or self.fast_version[word] != program.reduction_lengths[word.array]
-                     or len(self.readers.get(word, ())) != program.uses_per_word.get(word.array, 0))):
+                     or self.operand_uses[word] != program.uses_per_word.get(word.array, 0))):
             raise ValueError(f"cannot drop unsaved live word: {word}")
         del self.fast[word]
         self.fast_version.pop(word, None)

@@ -253,6 +253,19 @@ class ExactThresholdTest(unittest.TestCase):
 
 
 class ThresholdUnderPermissionTest(unittest.TestCase):
+    def test_both_operand_slots_of_one_reader_fit_the_strict_two_word_threshold(self):
+        square = Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")
+        fourth = Statement(Access("x", ""), Access("x", ""), Access("y", ""), "")
+        p = Program({}, (square, fourth), ("y",))
+        result = min_capacity_at_compulsory_traffic(p)
+        self.assertEqual((result.legal_orders, result.capacity), (1, 2))
+        self.assertTrue(each_intermediate_feeds_one_consumer(p))
+        trace = tuple(emit_moves_for_grouped_updates(p, [result.order], recomputation=False))
+        self.assertIn(Move("drop", Word("x", ())), trace)
+        for rule in (False, {}, {"x": False}, True):
+            with self.subTest(rule=rule):
+                self.assertEqual(replay(p, {"a": 2}, result.capacity, trace, rule), Replay({"y": 16}, 1, 1, 2, 2))
+
     def test_permission_lowers_the_threshold_when_a_word_feeds_two_consumers(self):
         data = {"v": [2, 3, 5, 7], "w": [11, 13], "c": [[(j + 1) * (k + 2) for k in range(2)] for j in range(4)],
                 "E": [[(j + 3) - k for k in range(2)] for j in range(4)]}

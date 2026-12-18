@@ -71,6 +71,15 @@ class IndexedGraphTests(unittest.TestCase):
              Dependency(independent, output(0, 1, 1), Word("C", (0, 1)))},
         )
 
+    def test_two_accesses_share_a_reader_only_if_they_select_the_same_update(self):
+        maker = Statement(Access("a", "i"), Access("b", "j"), Access("x", "ij"), "")
+        # A transposed read sends an off-diagonal word to a second point. Unit axes cannot distinguish points.
+        for size, axes, expected in [(2, "ij", True), (2, "ji", False), (1, "ji", True)]:
+            consumer = Statement(Access("x", "ij"), Access("x", axes), Access("y", ""), "ij")
+            p = Program(dict(i=size, j=size), (maker, consumer), ("y",))
+            with self.subTest(size=size, axes=axes):
+                self.assertEqual(each_intermediate_feeds_one_consumer(p), expected)
+
     def test_query_one_vertex_of_large_domain(self):
         program = gemm(10**6, 10**6, 10**6)
         point = output(7, 2, 1)

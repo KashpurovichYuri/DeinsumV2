@@ -117,6 +117,9 @@ class Statement:
 class Program:
     """Bind statements to positive named extents without enumerating scalar updates.
 
+    ``uses_per_word`` counts prescribed operand slots per address. An update
+    reading the same word on the left and right contributes two uses.
+
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
     >>> program.work, program.compulsory
