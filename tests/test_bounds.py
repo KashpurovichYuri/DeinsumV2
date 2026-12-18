@@ -121,13 +121,17 @@ class PhaseCountTests(unittest.TestCase):
             Statement(Access("v", "jl"), Access("w", "kl"), Access("c", "jkl"), ""),
             Statement(Access("c", "jkl"), Access("s", "jkl"), Access("x", "jkl"), ""),
             Statement(Access("t", "ijk"), Access("x", "jkl"), Access("u", "il"), "jk")), outputs=("u",))
-        # A product reduced over several steps, or made from another product, does not charge all of its inputs in its phase.
-        for program, statement, product in [(fusion(2, 2, 2), "y", "h"), (chained, "u", "x")]:
-            with self.subTest(statement=statement):
+        # A product reduced over several steps, with one declared step, or made from another product does not
+        # charge all of its inputs in its phase.
+        x, u = mttkrp(8, 8, 8, 8).statements.values()
+        one_step = Program(dict(i=8, j=8, k=8, l=8, m=1), (replace(x, reduction="m"), u), ("u",))
+        for program, statement, product in [(fusion(2, 2, 2), "y", "h"), (chained, "u", "x"), (one_step, "u", "x")]:
+            with self.subTest(statement=statement, extents=dict(program.extents)):
                 self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
                 self.assertIn(f"a trace that makes each {product} once", phase_bounds(program, statement, 8)[0].scope)
+        # Dropping that axis of extent one is the only change that forms the factor counts.
+        self.assertEqual(len(phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), ("u",)), "u", 8)), 3)
         # A product that is also a final output is computed once under every rule, and its final store pays its own mark.
-        x, u = mttkrp(8, 8, 8, 8).statements.values()
         once = phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), outputs=("u", "x")), "u", 8)[0]
         self.assertEqual((once.value, once.budget, once.artificial, once.scope), (3010, 22, 0, "every legal trace under every rule"))
         # A destination created at step zero is a mark only when its final store pays for it: an intermediate destination
