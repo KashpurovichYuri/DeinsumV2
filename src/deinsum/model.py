@@ -176,6 +176,16 @@ class Program:
         return sum(self.tensors[name].size for name in self.inputs + self.outputs)
 
     @property
+    def total_words(self) -> int:
+        """Count the words of every tensor: a capacity of at least this admits any legal trace.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
+        >>> Program({"k": 2}, [dot], ("c",)).total_words
+        5
+        """
+        return sum(tensor.size for tensor in self.tensors.values())
+
+    @property
     def work(self) -> int:
         """Count all prescribed scalar updates."""
         return sum(prod(self.extents[a] for a in axes) for axes in self.axes.values())

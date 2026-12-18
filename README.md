@@ -53,14 +53,16 @@ Use `gemm`, `fusion` or `mttkrp` to obtain the published declarations. Each retu
 | `symbolic_graph`, `SymbolicGraph` | Which tensor does each statement read through which access? | The dependence edges of a declaration, access by access, with tensors as vertices and one self-edge per accumulator. `consumers` lists the statements that read a tensor as an operand. |
 | `recompute_x_in_box`, `store_x_then_tile_u`, `recompute_h_in_place`, `recompute_h_after_split`, `candidate_schedules` | What do the hand schedules of the published declarations cost? | Orders written for the declaration that `mttkrp` or `fusion` builds, and rejected on any other. A box narrower than all rows makes `x` again: the default rule or one permitting `x` accepts it, `False` does not. Of fusion's schedules, one repeats the steps of a single `h` with its operands resident, and the other makes every `h` again just before its consumer after a split, which costs more than storing it. `candidate_schedules` names the family that `python -m deinsum mttkrp` compares, each as `((kind, label), trace)` with kind `reuse` or `recompute`, the strategy that decides the rule the trace needs. It is what was tried, not an optimum. |
 | `best_feasible_candidate_by_replay` | Which supplied feasible candidate moves the fewest words under a recomputation rule? | Finite family only. Both comparators snapshot the rule before reading any candidate. The order is `Replay.cost`: lower traffic, then lower peak, then fewer updates, then the first supplied candidate. |
+| `least_cost` | Which measured candidate wins? | The one ranking the comparators and a report share: `Replay.cost`, then supplied order. Give it `(label, replay)` pairs. |
+| `analyze_io`, `Report` | What must every schedule pay at this capacity, and what does one candidate pay? | Binds the declaration, the capacity and a snapshot of the rule; deriving the report enumerates nothing. At this stage `lower_bound` is the compulsory floor, explained under `groups` and certified by `certificate`. `candidate(strategy=None)` counts the generated orders without values, once per strategy, and returns a `Candidate`, a `NoFit` (one `Miss` per order with the words resident at its peak) or an `Infeasible` (a prescribed update and its distinct words). `candidate_trace()` returns a fresh trace of the selection, or raises `ValueError` naming the outcome. `strategies` lists `reuse` always and `recompute` when the rule permits some intermediate; reuse orders are generated and counted under `False`. |
 | `min_capacity_at_compulsory_traffic` | What is the smallest capacity permitting just the required reads and final stores? | Exact for tiny instances under `False`, where every point runs once: caches equivalent completed-update sets and returns a witness. The threshold is the same under the default rule when `each_intermediate_feeds_one_consumer` holds: each intermediate word feeds at most one distinct update, even if it fills both operand slots. At compulsory traffic the pass supplying that update suffices. Where several updates read a word, recomputation can lower the threshold. A least traffic at another capacity need not carry over. |
 | `peak_histogram` | How many complete orders have each first-to-last-use peak? | Explicit tiny enumeration of compute-once orders, for comparison; impractical even for the MTTKRP example. |
 
-Inspect `program.points`, `program.words`, `program.sources` and `dependency_excerpt` to relate a schedule to its declaration, and `program.widest_update` to name an update that needs as many distinct words as any other, without visiting the domain. For a full custom declaration, candidate comparison and below-threshold witness, see the [MTTKRP walkthrough](.scratch/specs/04-mttkrp.md#reproduce-and-adapt).
+Inspect `program.points`, `program.words`, `program.sources` and `dependency_excerpt` to relate a schedule to its declaration, `program.total_words` for the capacity that admits any legal trace, and `program.widest_update` to name an update that needs as many distinct words as any other, without visiting the domain. For a full custom declaration, candidate comparison and below-threshold witness, see the [MTTKRP walkthrough](.scratch/specs/04-mttkrp.md#reproduce-and-adapt).
 
-## Planned automatic I/O analysis
+## Analyze a declaration
 
-**Planned interface — `analyze_io` is not in the installed package yet.** The same declaration will supply the access-annotated symbolic dependence graph, tensor extents, ordered reductions, and final outputs. For example, compute `h = A v`, then `score = h · w`:
+The same declaration supplies the access-annotated symbolic dependence graph, tensor extents, ordered reductions and final outputs. For example, compute `h = A v`, then `score = h · w`:
 
 ```python
 from deinsum import Access, Program, Statement, analyze_io, replay
@@ -80,14 +82,18 @@ report = analyze_io(program, capacity=capacity, recomputation=rule)
 for group in report.groups:
     print(group.statements, group.projections, group.explanation, group.tile)
 
+chosen = report.candidate()  # a Candidate, a NoFit or an Infeasible
+assert chosen.order.label == "statement order, store and release"
+
 data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}
 run = replay(program, data, capacity=capacity, trace=report.candidate_trace(), recomputation=rule)
 assert run.outputs == {"score": 15}
 assert run.peak <= capacity
 assert 12 <= report.lower_bound <= run.traffic  # 11 input reads and one final store are compulsory
+assert run.traffic == chosen.counted.traffic == 16
 ```
 
-The caller supplies neither a proof nor a tiler. The planned report binds a recomputation rule as well as a capacity, the same rule `replay` already accepts: the default permits intermediate recomputation, `False` protects all tensors, and a mapping permits only explicitly enabled intermediates. A continuous SOAP reference, a finite lower bound for every legal order, and the best replayed candidate in a finite family answer different questions.
+The caller supplies neither a proof nor a tiler. The report binds a recomputation rule as well as a capacity, the same rule `replay` accepts: the default permits intermediate recomputation, `False` protects all tensors, and a mapping permits only explicitly enabled intermediates; `report.recomputation` is that snapshot in a form `replay` accepts. At this stage the report claims only the compulsory floor and explains why. `candidate()` counts the generated orders without values, once per strategy, and `candidate_trace()` makes a fresh trace of the selection for the independent numerical replay. A miss names the words resident at its peak; only an update whose own distinct words exceed the capacity proves a program infeasible. A continuous SOAP reference, a finite lower bound for every legal order, and the best replayed candidate in a finite family answer different questions.
 
 | Milestone | Work in order |
 |---|---|

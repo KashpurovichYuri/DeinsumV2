@@ -291,14 +291,24 @@ def best_feasible_candidate_by_replay(
     >>> best_feasible_candidate_by_replay(p, data, 4, [("materialized", separate), ("fused", consume_each_h(p))])
     ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))
     """
-    best = None
-    best_cost = None
-    for parameter, result in _measure_candidates(program, inputs, capacity, candidates, recomputation):
-        if result is None:
-            continue
-        if best_cost is None or result.cost < best_cost:
-            best, best_cost = (parameter, result), result.cost
-    return best
+    return least_cost((parameter, result) for parameter, result in _measure_candidates(program, inputs, capacity, candidates, recomputation)
+                      if result is not None)
+
+
+def least_cost(measured: Iterable[tuple[Parameter, Replay]]) -> tuple[Parameter, Replay] | None:
+    """Pick the measured candidate of least traffic, then peak, then executed updates, then supplied order.
+
+    >>> from deinsum import fusion
+    >>> p = fusion(1, 1, 1)
+    >>> stored = schedule_in_statement_order(p, release_between_statements=True)
+    >>> measured = replay_candidates(p, None, 4, [("stored", stored), ("retained", schedule_in_statement_order(p))])
+    >>> label, run = least_cost([(label, run) for label, run in measured if run is not None])
+    >>> label, run.traffic
+    ('retained', 4)
+    >>> least_cost([])
+    """
+    best = min(enumerate(measured), key=lambda pair: (*pair[1][1].cost, pair[0]), default=None)
+    return None if best is None else best[1]
 
 
 def replay_candidates(
@@ -333,8 +343,7 @@ def _measure_candidates(
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
     permitted = resolve_rule(program, rule)
-    all_words = sum(tensor.size for tensor in program.tensors.values())
     for parameter, trace in candidates:
         # Replay to completion even if the requested capacity is exceeded: an illegal suffix is still an error.
-        result = _replay_with_permissions(program, inputs, all_words, trace, permitted)
+        result = _replay_with_permissions(program, inputs, program.total_words, trace, permitted)
         yield parameter, result if result.peak <= capacity else None

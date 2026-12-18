@@ -254,8 +254,7 @@ def demonstrate() -> None:
     large = mttkrp(8, 8, 8, 8)
     eight = {"t": [[[i + 2*j - k for k in range(8)] for j in range(8)] for i in range(8)],
              "v": [[j - l for l in range(8)] for j in range(8)], "w": [[k + 2*l for l in range(8)] for k in range(8)]}
-    words = sum(tensor.size for tensor in large.tensors.values())
-    measured = replay_candidates(large, eight, words, candidate_schedules(large))
+    measured = replay_candidates(large, eight, large.total_words, candidate_schedules(large))
     for capacity in (8, 9, 10, 11, 12, 13, 16, 26):
         print(f"8^4 at S={capacity}: best that repeats nothing | best that recomputes x | bounds of research note 4")
         cells = []

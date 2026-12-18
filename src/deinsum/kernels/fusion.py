@@ -132,5 +132,5 @@ def demonstrate() -> None:
         ("split, recompute h", "the default rule, or one permitting h", recompute_h_after_split(p)),
         ("six-word witness", "every rule", emit_moves_for_grouped_updates(p, [TINY_WITNESS])),
     ]:
-        run = replay(p, inputs, sum(tensor.size for tensor in p.tensors.values()), trace)
+        run = replay(p, inputs, p.total_words, trace)
         print(f"  {label} | {legal} | {run.reads}, {run.writes}, {run.peak}, {run.updates}")

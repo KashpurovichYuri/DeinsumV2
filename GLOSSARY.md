@@ -120,7 +120,17 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Work cap** ($\chi(X)$): An upper bound on the work of a point set whose projections sum to at most $X$: $\prod_m (w_mX/\alpha)^{w_m}$ for a **cover** with weights $w_m$ and $\alpha=\sum_m w_m$. Its floor at an integer budget is exact in integer arithmetic; a set attaining it need not exist. The budget of least intensity $\chi(X)/(X-S)$ is $\alpha S/(\alpha-1)$ when $\alpha>1$, and none when $\alpha=1$.
 
-**Strategy**: A named family of candidate orders together with the hypotheses of any **conditional bound** they are meant to inherit; `reuse` and `recompute` are the two of the MTTKRP path. A strategy is neither a **recomputation rule** nor a proof.
+**Strategy**: A named family of candidate orders together with the hypotheses of any **conditional bound** they are meant to inherit; `reuse` and `recompute` are the two a **report** offers. A report offers `reuse` under every rule, its orders generated and counted under the **strict** rule, and `recompute` when the rule permits some **intermediate**. A strategy is neither a **recomputation rule** nor a proof.
+
+**Report**: The result of `analyze_io`: a declaration, a **capacity** and a snapshot of the **recomputation rule**, with a lower bound, its explanation and certificate, and **candidates** on request. Producing it enumerates no point, trace or value.
+
+**Fallback**: The order every declaration supports, **statement order** with release between statements. A report identifies it as a fallback when no order derived from the declaration is available; it is the first order a **strategy** tries and breaks ties in favour of.
+
+**Candidate**: An order a report generated and counted without values, with its measured reads, writes, **peak** and **executed updates**. Among fitting candidates the report selects the least traffic, then peak, then executed updates, then supplied order; a fresh **trace** of the selection is made on each request.
+
+**Miss**: A generated **candidate** whose **peak** exceeds the **capacity**, reported with the words resident at that peak and the operation that reached it. A miss shows that this candidate did not fit; a report with no fitting candidate is a no-fit result, not a proof of infeasibility.
+
+**Infeasible**: A **capacity** below the number of distinct words that some prescribed update needs. No legal **schedule** exists because every prescribed update must execute; the report names that update and its words. An order that happens to need more words is not such a proof.
 
 **Recompute**: Make a produced word again in a later **pass** after loading its inputs again, instead of storing it or keeping it resident; legal only under permission, which the **recomputation rule** grants. The MTTKRP box recompute makes $x[j,k,l]$ at each step and column of a box and at once updates that column's rows (`recompute_x_in_box`); no $x$ is stored or loaded. A box of all rows makes each product once, so every rule accepts it.
 
