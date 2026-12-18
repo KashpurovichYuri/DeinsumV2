@@ -21,8 +21,8 @@ computed again or discarded; \S6.1 proves Lemma 5 for an $X$-partition and
 notes that a vertex computed again in a subcomputation has its array in the
 subgraph. There slow memory may hold every version; here an address has one
 slow slot, and which intermediates may run again is decided per tensor by a
-rule. All numbers below are replayed with \texttt{python -m deinsum} from
-the repository root.
+rule. Run the three examples with \texttt{python -m deinsum} from the
+repository root. The addendum gives the command for its two other declarations.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
@@ -109,12 +109,13 @@ large. With the least common denominator $n$ of the weights, write
 $w_m=p_m/n$ and $A=\sum p_m$; then $\chi(X)^n$ is the integer ratio
 $X^A\prod_m p_m^{p_m}/A^A$, and its floor comes from integer powers alone.
 
-\textbf{Every recorded answer follows from its cover.} The requests below are
-those the records preserve; the work, budget and intensity are ours.
+\textbf{Continuous references for the recorded expressions.} The expressions
+below come from the DaCe records, including direct returns with no solver
+exchange. The work caps and the derivation of the budgets and intensities are ours.
 
 \begin{center}\footnotesize
 \begin{tabular}{llrlll}\toprule
-Request & Cover & $\alpha$ & Maximum work & Budget & Intensity\\\midrule
+Expression & Cover & $\alpha$ & Work cap & Budget & Intensity\\\midrule
 \texttt{i*j + i*k + j*k; i*j*k} (GEMM) & $(\tfrac12,\tfrac12,\tfrac12)$ & $3/2$ & $(X/3)^{3/2}$ & $3S$ & $\sqrt S/2$\\
 \texttt{i*j*k + i*j; i*j*k} (fusion, $h$) & $(1,0)$ & $1$ & $X$ & none & $1$\\
 \texttt{i*j + i + j; i*j} (fusion, $y$) & $(1,0,0)$ & $1$ & $X$ & none & $1$\\
@@ -142,8 +143,8 @@ inequality comes only after the budget of a phase is proved.
 load, or the first creation of an output word of the statement; its final
 store pays for that creation. A new phase starts just before each
 $(X-S+1)$-st mark since the last cut, counting from the start of the trace.
-All phases but the last hold exactly $X-S$ marks; the last holds fewer and is
-not counted. Call an address \emph{charged} in a phase if it was resident at
+All phases but the last hold exactly $X-S$ marks; the last holds at most that
+many and is not counted. Call an address \emph{charged} in a phase if it was resident at
 the phase's entry, or was loaded in the phase, or was first created there.
 
 \textbf{Lemma 1 (charged budget).} In every phase at most $X$ distinct
@@ -167,7 +168,7 @@ The last sentence is where a one-step product differs from a general producer.
 An intermediate reduced over several steps and completed in a phase may have
 loaded a saved prefix instead of reading its inputs there, so its inputs need
 not be charged. Fusion's $h$ is such a producer, and the count below that
-uses the factors applies to MTTKRP alone. The proof also uses that $u$ is a
+uses the factors applies only to MTTKRP among the three published examples. The proof also uses that $u$ is a
 final output: a destination first created at step zero is a mark, and its
 final store pays for it. A destination that is an intermediate is created
 there without a transfer, so for a consumer writing one the two counts that
@@ -202,8 +203,8 @@ made in the phase is \emph{local}; one whose product came from an earlier
 phase is \emph{incoming}, whether it stayed resident or was loaded back.
 Local updates project onto $t,v,w,u$, all charged by Lemma 2, so there are at
 most $f(X)$ of them; incoming ones onto $t,x,u$, at most $g(X)$. Each class is
-granted the whole budget, which can only weaken the bound. Every mark is a
-transfer, and
+granted the whole budget, which can only weaken the bound. A distinct
+physical transfer pays for each mark, and
 \[ Q\ \ge\ (X-S)\Bigl(\bigl\lceil W/(\lfloor f(X)\rfloor+\lfloor g(X)\rfloor)\bigr\rceil-1\Bigr). \]
 This holds for every legal trace under every rule.
 \item \emph{Every product made in its consumer's phase.} Then no update is
@@ -217,8 +218,8 @@ In each, $Q_0$ is a floor as well and the bound is the larger of the two.
 The subtracted $P$ returns the count to physical reads plus writes; the other
 two mark nothing that a transfer does not pay for.
 
-\textbf{The strongest integer budget.} For $\chi(X)=CX^\alpha$ the intensity
-rises up to $X^*$ and falls after it, but the floor of the cap moves in steps,
+\textbf{The strongest integer budget.} For $\chi(X)=CX^\alpha$, $\alpha>1$,
+the intensity $\chi(X)/(X-S)$ falls to its minimum at $X^*$ and then rises, but the floor of the cap moves in steps,
 so the integer budget is tried from $S+1$ upward. The search stops at the
 first budget whose cap covers all $W$: one phase suffices there and at every
 larger budget. All extents eight, $S=8$, $W=4096$, $P=512$, $Q_0=704$:
@@ -252,7 +253,7 @@ phase holds eleven marks. Row four loads $t$ on mark 11 and its update of $u$
 is mark 12, which opens the next phase: the product made just before it
 belongs to the first phase. So this trace does not meet the premise at 19,
 while it meets it at 20 and 22; \texttt{phase\_local\_holds} reports exactly
-that. On the two schedules of Part C that fit eight words the premise fails at
+that. On the best schedule of each kind in Part C at eight words the premise fails at
 19, 20 and 22. Adjacent producer and consumer updates in one box straddle a
 cut. The bound 3212 is therefore kept conditional: it is attached to no
 schedule here.
@@ -261,7 +262,7 @@ schedule here.
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
 \begin{center}{\Large Part C. Measured schedules against these bounds}\end{center}
 
-\textbf{MTTKRP, all extents eight.} At $S=8$ the two schedules that fit are
+\textbf{MTTKRP, all extents eight.} At $S=8$ the best schedules of the two kinds compared are
 far above the bounds: storing $x$ and tiling $u$ in $2\times2$ boxes moves 5248
 words and makes each product once, so both 2498 and 1551 hold for it; making
 $x$ again in a $4\times1$ box with each $w$ held for one step moves 5312 and
@@ -387,11 +388,10 @@ there and fits. A state is the progress of the four ordered reductions of
 $u$, the inputs loaded and dropped, and the products resident. The search
 visits 291{,}784 states at ten words and finds no trace; at eleven words it
 returns one that replays under the default rule with traffic 20 and peak 11.
-The threshold is eleven under both rules at these extents, by exhaustion and
-not by proof.
+The threshold is eleven under both rules at these extents by finite exhaustion.
 
 \textbf{A least traffic at another capacity does not carry over.} Below
-$Q_0$ an intermediate may be discarded and made again, and Part C shows a
+the strict threshold $S_0$ an intermediate may be discarded and made again under permission, and Part C shows a
 recomputing schedule moving fewer words at some capacities. The search's
 minima at such capacities are minima under the strict rule only, and a witness
 valid under both rules is an upper bound under both.
@@ -406,4 +406,63 @@ $X=19$. The tests \texttt{tests/test\_covers.py} and
 and B against integer arithmetic written independently of the package.
 \texttt{tests/test\_exact.py} replays the traces retained in this part and
 runs the exhaustive search, written without the package.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 4}
+\begin{center}{\Large Addendum to Part B. Charge the addresses of the declared product}\end{center}
+
+\textbf{Transport the factor accesses.} Suppose a final-output consumer
+reads one external operand $T$ and one product $x$ made without a reduction
+from external factors $F,G$. If the producer writes $x[p_1,\ldots,p_r]$
+and the consumer reads $x[c_1,\ldots,c_r]$, tensor dimension $h$ identifies
+the producer coordinate $p_h$ with the consumer coordinate $c_h$. Substitute
+these correspondences in the two factor accesses; denote the resulting
+projections by $F',G'$. They name exactly the factor addresses used to make
+the consumer's product. Only then check the local cover:
+$(T,F',G',U)$ must cover every consumer axis with weights
+$(2/3,1/3,1/3,1/3)$, and the incoming $(T,x,U)$ with half weights.
+
+\textbf{Corollary (several roles on one tensor).} For a nonempty set $E$
+of local consumer updates in a counting phase, let $n_r=|\pi_r(E)|$ be the
+projection size of role $r$. For each tensor $A$ let
+\[
+ N_A=\left|\bigcup_{r:\,\pi_r\text{ accesses }A}\pi_r(E)\right|,
+ \qquad w_A=\sum_{r:\,\pi_r\text{ accesses }A}w_r,\qquad p_A=3w_A .
+\]
+Then $|E|\le f_{\cup}(X)$, where
+\[
+ f_{\cup}(X)^3=\frac{X^5}{5^5}\prod_A p_A^{p_A}.
+\]
+\emph{Proof.} Use Lemma 3 on the individual coordinate projections, before
+combining any roles. Since $n_r\le N_A$ for a role on $A$,
+$|E|\le\prod_r n_r^{w_r}\le\prod_A N_A^{w_A}$. Each address in a union
+is charged by Lemma 2: the factors were available at a production of that
+word in the phase before the use, and $U$ is final. Different tensors have
+disjoint addresses, so $\sum_A N_A\le X$. Weighted AM--GM and $\sum_Ap_A=5$
+give the displayed cap. The three incoming tensors are distinct under
+these hypotheses. Part B's mixed count therefore uses
+$\lfloor f_{\cup}(X)\rfloor+\lfloor g(X)\rfloor$, and its conditional
+count uses $\lfloor f_{\cup}(X)\rfloor$ alone. The marks, last phase
+and conversion to physical transfers are unchanged. \hfill$\square$
+
+\textbf{Two numerical checks.}
+For $x_{ikj}=B_{ij}D_{jk}$ consumed as $U_{ij}=\sum_k T_{ik}x_{jki}$,
+the true factors are $B_{ji},D_{ik}$. The weight on $j$ is only $2/3$;
+this cover gives no local or mixed count. At $I=J=64,K=24$, retain two input
+rows and stream the products: a strict trace at $S=51$ attains $Q_0=11264$,
+below the incorrectly transported mixed count 12012 at $X=128$.
+
+Instead take ordinary MTTKRP with $x_{jk\ell}=A_{j\ell}A_{k\ell}$.
+The role cover holds, but its tensor weights in thirds are $(2,2,1)$ for
+$T,A,U$. The numerator coefficient is $16$ rather than $4$. At
+$I=J=K=2,L=32,S=13,X=33$, a strict trace reads 72 words and writes 64.
+It meets the locality premise and has a phase with 40 consumer updates.
+The distinct-factor cap of 36 fails; the union cap is 58 and the resulting
+conditional traffic bound is $Q_0=136$. With four distinct tensors the old
+coefficient $4$ and all the published MTTKRP controls are recovered.
+
+\textbf{Reproduce.} Run
+\texttt{PYTHONPATH=src python papers/notes/product\_projections.py}.
+It checks both outputs and peaks, prints the installed code's claims, and
+checks the projection inequalities on arbitrary subsets at tiny extents.
 \end{document}

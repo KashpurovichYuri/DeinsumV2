@@ -1,6 +1,6 @@
 # Analyze a declared program and replay a candidate at the same capacity
 
-**Status:** approved on 2026-12-16 and revised at the review of 07 on 2026-12-17; its tickets carry that review's amendments, and the decisions they leave open are in the [handoff](../HANDOFF.md#decisions-to-accept-for-08). Implementation follows [07 — Recomputation](07-recomputation.md), which is closed, and [06 — Upstream SOAP](06-upstream-soap.md). **Tickets:** [01 — Report and fallback](../tickets/08-analyze-io/01-report-and-fallback.md) · [02 — Derive a phase bound and tile](../tickets/08-analyze-io/02-projections-and-tile.md) · [03 — Compare statement groups](../tickets/08-analyze-io/03-statement-groups.md) · [04 — Account for shared products](../tickets/08-analyze-io/04-shared-products.md).
+**Status:** approved on 2026-12-16; [06 — Upstream SOAP](06-upstream-soap.md) is closed. Review the [pre-08 corrections to 07](07-recomputation.md) before implementation. The compulsory-only report needs the replay fixes; the shared-product proof additionally needs the corrected charged projections. The remaining choices are in the [handoff](../HANDOFF.md#decisions-to-accept-for-08). **Tickets:** [01 — Report and fallback](../tickets/08-analyze-io/01-report-and-fallback.md) · [02 — Derive a phase bound and tile](../tickets/08-analyze-io/02-projections-and-tile.md) · [03 — Compare statement groups](../tickets/08-analyze-io/03-statement-groups.md) · [04 — Account for shared products](../tickets/08-analyze-io/04-shared-products.md).
 
 ## Problem statement
 

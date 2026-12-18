@@ -4,11 +4,11 @@
 
 **Spec:** [08 — Analyze I/O](../../specs/08-analyze-io.md)
 
-**Blocked by:** [03 — Compare statement groups](03-statement-groups.md).
+**Blocked by:** [03 — Compare statement groups](03-statement-groups.md) and [07/04 — Check the charged projections](../07-recomputation/04-product-projections.md).
 
-**Status:** blocked by [03 — Compare statement groups](03-statement-groups.md).
+**Status:** pending both blockers.
 
-- [ ] Derive the applicable projections for local and incoming products, or justify charging product creation once for all consumers and correcting back to physical transfers. Explain the chosen bound using the declaration; the four local projections alone do not cover the whole program. Both counts that use the factors need the consumer to write a final output, since a destination created at step zero is a mark only when its final store pays for it: `_one_step_product` in `bounds.py` is the check, and `phase_local_holds` gives no verdict without it.
+- [ ] Derive the applicable projections for local and incoming products, or justify charging product creation once for all consumers and correcting back to physical transfers. For the [07/04 proof](../../specs/07-recomputation.md#product-projections-across-statements), record the producer-to-consumer dimension correspondence, the weights on **accesses** for coverage, and their sums by **tensor** for the charged address budget. First creations of the final destination are paid for by its mandatory stores. Four local projections alone do not cover the whole program. Give no locality verdict where that proof is unavailable.
 - [ ] At all extents eight and `S=8`, reproduce the [07 proof controls](../../specs/07-recomputation.md#schedules-and-proofs-to-compare) from the declaration: 2,498 at `X=22` with compute-once `x`; 1,551 at `X=19` under mixed supply; 3,212 only with its phase-local premise. Use the two proofs at `X=20` from spec 06 to isolate the effect of accounting. Annotate conditional claims; never silently promote them to `report.lower_bound`.
 - [ ] At all extents two, compare against the independent 21-transfer witness at ten words and 20-transfer witness at eleven, at their respective capacities. Replay the generated order and label its cost as a candidate, even if it matches a retained witness. Eleven is the threshold under either rule at these extents, by exhaustion in `tests/test_exact.py`; no theorem reaches MTTKRP, where each `x` has two readers, and the exhaustion is at extents two only.
 - [ ] Give each scope a structured form in the report: the rule, the tensors made once, and any phase-local premise with its budget, in place of the text of `PhaseBound.scope`. The decision is in the [handoff](../../HANDOFF.md#decisions-to-accept-for-08).

@@ -90,11 +90,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Phase**, or counting phase: A contiguous segment of a **trace** chosen by a counting proof, not by the **schedule**: counting marks from the start of the trace, a new phase starts just before each (X−S+1)th **mark** since the previous cut, so that every phase but the last holds exactly X−S marks. A schedule tile or slab is instead chosen to execute the work, and a **group** is chosen for the **emitter**. The proof bounds the updates one phase can hold and relates its charges back to physical **traffic**.
 
-**Mark**: An event a **phase** count charges: a load, or the first creation of an output word, whose final store pays for it. Every mark is a transfer unless it is an **artificial charge**.
+**Mark**: An event a **phase** count charges: a load, or the first creation of a final output word, paid for by its mandatory store. A mark without a corresponding physical transfer is an **artificial charge** that must be accounted for separately.
 
 **Artificial charge**: A **mark** that no transfer pays for: in the compute-once count, the creation of a projected intermediate, of which there are exactly as many as products when each is made once. The bound subtracts them to return to reads plus writes.
 
-**Entry words**: The words resident in fast memory when a **phase** begins, at most $S$ of them. With the words charged in the phase they are every address the phase can use, at most $S+(X-S)=X$ in all.
+**Entry words**: The words resident in fast memory when a **phase** begins, at most $S$ of them. Together with addresses charged by its marks they give at most $S+(X-S)=X$ distinct charged addresses. A product made and consumed in the phase can be used without its own address being charged.
 
 **Conditional bound**: A lower bound that holds only for the **traces** meeting a stated premise at a stated budget. The phase-local bound of MTTKRP needs every consumed product to be made in its consumer's phase; `phase_local_holds` tests a trace for it, and a strategy label cannot certify it.
 
@@ -118,7 +118,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Cover**: Nonnegative weights on the projections of a domain with total weight at least one on every axis. A cover bounds the size of any set of points by its **work cap**; the least-weight cover is found by a linear program and sets the exponent.
 
-**Work cap** ($\chi(X)$): The most work a set of points can do when its projections sum to at most $X$: $\prod_m (w_mX/\alpha)^{w_m}$ for a **cover** with weights $w_m$ and $\alpha=\sum_m w_m$. Its floor at an integer budget is exact in integer arithmetic. The budget of least intensity $\chi(X)/(X-S)$ is $\alpha S/(\alpha-1)$ when $\alpha>1$, and none when $\alpha=1$.
+**Work cap** ($\chi(X)$): An upper bound on the work of a point set whose projections sum to at most $X$: $\prod_m (w_mX/\alpha)^{w_m}$ for a **cover** with weights $w_m$ and $\alpha=\sum_m w_m$. Its floor at an integer budget is exact in integer arithmetic; a set attaining it need not exist. The budget of least intensity $\chi(X)/(X-S)$ is $\alpha S/(\alpha-1)$ when $\alpha>1$, and none when $\alpha=1$.
 
 **Strategy**: A named family of candidate orders together with the hypotheses of any **conditional bound** they are meant to inherit; `reuse` and `recompute` are the two of the MTTKRP path. A strategy is neither a **recomputation rule** nor a proof.
 

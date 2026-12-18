@@ -1,35 +1,40 @@
 # Handoff
 
-## State of 2026-12-17, after the review of 07
+## State of 2026-12-18, before 08
 
 Read this, then run `git status` and `git log --oneline -12`. It is a working
 note. The rules are in [AGENTS.md](../AGENTS.md), the vocabulary in
 [GLOSSARY.md](../GLOSSARY.md), and the plans in the [specs](specs/) and
 [tickets](tickets/).
 
-- `main` holds milestones 06 and 07 in the commits after `e567877`.
-  `origin/main` is at `f2cf130`. The commits after it are not pushed, because
-  an agent's process has no SSH agent, so the user pushes. If the development
-  machine has not pulled since that push, it must first remove its untracked
-  copies under `observed/`.
-- **07 is built, reviewed and closed.** The review ran both axes on the range
+- In the checkout reviewed, `HEAD` and the local `origin/main` both resolve to
+  `3d0c178`. The review range is `e567877...3d0c178`; 06's verified captures
+  stand. Check the actual refs and working tree on the implementation host.
+- **07/01–03 were completed and reviewed.** The review ran both axes on the range
   from `e567877`. [07/01](tickets/07-recomputation/01-replay-value-versions.md)
   is in `2178cb3`, `2c56fed` and `dcf406a`; [07/02](tickets/07-recomputation/02-hand-schedules.md)
   in `0cdc116`; [07/03](tickets/07-recomputation/03-phase-proofs.md) in
   `66adac4`, `4542927`, `29da222` and `970cc45`. The review's fixes are the
   seven commits from `a527576` to `0b460a5`. Each ticket names its evidence.
-- **08 is next**, from [08/01](tickets/08-analyze-io/01-report-and-fallback.md),
-  whose only blocker was that review. Its spec and tickets carry the review's
-  amendments. The [decisions to accept](#decisions-to-accept-for-08) below are
-  not made.
+- **Start with [07/04 — Check the product projections](tickets/07-recomputation/04-product-projections.md).**
+  At `S=51` a transposed read attains 11,264 transfers under a claim of 12,012;
+  at `S=13` shared factor storage attains 136 while the locality check certifies
+  a claim of 140. The [proof](specs/07-recomputation.md#product-projections-across-statements)
+  rules out the first cover and counts unions of addresses per tensor in the
+  second, raising the local work cap from 36 to 58. The
+  [signed witnesses and finite checks](../papers/notes/product_projections.py) are ready.
+  The package at the review pin still makes both claims. The canonical MTTKRP
+  counts below use distinct arrays and correctly matched coordinates.
+- [08/01](tickets/08-analyze-io/01-report-and-fallback.md) needs reliable replay.
+  The two replay corrections below are independent of the product proof; numerical
+  replay and later value-free selection must agree on legality and counts.
 - **Tests.** From the repository root, `PYTHONPATH=src conda run -n
   deinsum-upstream-soap python -m unittest discover -s tests` passes 138 tests
   in about 53 seconds; `tests/test_cli.py` runs the three examples as
   subprocesses and `tests/test_exact.py` searches 291,784 states, and together
   they take most of that. The reproduction passes 67 tests (below).
-- **Note 4** is in source only,
-  [`papers/notes/recomputation.tex`](../papers/notes/recomputation.tex): this
-  host has no TeX. The PDFs of notes 1–3 lag their sources.
+- **[Note 4](../papers/notes/recomputation.pdf)** now includes the proof and both
+  counterexamples in the addendum to Part B. The PDFs of notes 1–3 lag their sources.
 
 ### What the review of 07 changed
 
@@ -76,13 +81,16 @@ capacity; `python -m deinsum mttkrp` prints it.
 
 ## Queue
 
-1. Push the commits after `f2cf130`, then pull on the development machine
-   after removing its untracked `observed/` copies, if it has not pulled yet.
-2. Compile note 4 and notes 1–3 where TeX is installed, and commit the PDFs.
-3. Accept decisions 1 to 4 below before building 08/01 and 08/02; the others
-   at their tickets.
-4. Implement [08](specs/08-analyze-io.md) in ticket order: 08/01, 08/02,
-   08/03, 08/04.
+1. Implement [07/04](tickets/07-recomputation/04-product-projections.md) on the
+   remote server. Run `PYTHONPATH=src python papers/notes/product_projections.py`
+   before and after the change. Keep the three-projection result in its stated scope.
+2. Complete [07/05 — Operand uses](tickets/07-recomputation/05-operand-uses.md)
+   and [07/06 — Rule snapshot](tickets/07-recomputation/06-rule-snapshot.md),
+   then review the corrections at their implementation pin.
+3. Begin [08/01](tickets/08-analyze-io/01-report-and-fallback.md) with the
+   compulsory-only report and value-free replay. Follow with 08/02, 08/03 and
+   08/04; the [decisions below](#decisions-to-accept-for-08) belong to those tickets.
+4. Refresh the PDFs of notes 1–3 independently of these corrections.
 
 ## Decisions to accept for 08
 
@@ -101,14 +109,13 @@ Each names the ticket that needs it. None is made.
 3. **The stopping criterion of the budget search** (08/02). The scan is linear
    in the budget and does not shorten as the extents grow: 0.08 seconds at 8⁴,
    22 at 64⁴ and 142 at 128⁴, while the best budgets stayed 22 and 19. A
-   candidate, not proved in the repository: every later count is at most
-   `(X − S) · W / (χ(X) − 1)`, since the cap is the floor of `χ` and
-   `ceil(W/c) − 1` is at most `W/c`; this bound decreases past the continuous
-   budget, because its derivative is negative from there on and keeps falling.
-   In a scratch check it was already below the best count at the best budget
-   for all three sizes and both counts, so the scan would end near 22. 08/02 is
-   to prove it or choose another criterion and say why no better budget lies
-   past its stop.
+   candidate for a single floored power uses `χ(X) − 1` as a lower estimate
+   of the integer cap. The mixed cap is a **sum of two floors**; that estimate
+   need not hold for the sum. For `r` positive powers all of exponent greater
+   than one, use `sum(χᵢ(X)) − r` when positive; beyond the largest continuous
+   minimizing budget the ratio `(X−S)/(sum(χᵢ(X))−r)` decreases. At 08/02,
+   justify the chosen stop for the caps it actually accepts, and treat
+   exponent one separately.
 4. **A structured scope** (08/04). `PhaseBound.scope` is text. The report of 08
    should make each number one claim with scope, value, explanation and
    certificate; the proposed scope names the rule, the tensors made once, and
@@ -118,9 +125,10 @@ Each names the ticket that needs it. None is made.
    schedule of the package uses it. Keep it as the documented way to nest the
    free axes within a step, or remove it until a schedule needs it.
 6. **MTTKRP's threshold at general extents** (08/04). The exhaustion is at
-   extents two only. Either attempt a proof that no permitted trace of
-   compulsory traffic fits ten words at any extents, or state the threshold as
-   the strict rule's in general and the same under both rules at extents two.
+   extents two only. There the threshold is eleven under both rules. At all
+   extents one, three words suffice, so a ten-word exclusion at *any* extents
+   is false. A lower bound on another range of extents needs its own argument;
+   it does not follow from replaying the strict witness.
 
 ## Boundaries that stand
 
