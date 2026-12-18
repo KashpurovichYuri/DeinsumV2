@@ -13,16 +13,18 @@ data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}  # h = [3, 9
 
 class AnalyzeIoTests(unittest.TestCase):
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
-        report = analyze_io(weighted, capacity=5)
-        self.assertEqual(report.lower_bound, 12)  # Six A, three v, two w read once; score stored once.
-        chosen = report.candidate()
-        self.assertIsInstance(chosen, Candidate)
-        self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
-                         ("statement order, store and release", 16, 5, 8))
-        run = replay(weighted, data, 5, report.candidate_trace(), recomputation=report.recomputation)
-        self.assertEqual(run.outputs, {"score": 15})
-        self.assertLessEqual(report.lower_bound, run.traffic)
-        self.assertLessEqual(run.peak, 5)
+        for rule in (False, True, {"h": True}):
+            with self.subTest(rule=rule):
+                report = analyze_io(weighted, capacity=5, recomputation=rule)
+                self.assertEqual(report.lower_bound, 12)  # Six A, three v, two w read once; score stored once.
+                chosen = report.candidate()
+                self.assertIsInstance(chosen, Candidate)
+                self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                                 ("statement order, store and release", 16, 5, 8))
+                run = replay(weighted, data, 5, report.candidate_trace(), recomputation=report.recomputation)
+                self.assertEqual(run.outputs, {"score": 15})
+                self.assertLessEqual(report.lower_bound, run.traffic)
+                self.assertLessEqual(run.peak, 5)
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
         rule = {"h": True}
