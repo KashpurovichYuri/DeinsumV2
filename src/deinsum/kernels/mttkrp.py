@@ -273,4 +273,5 @@ def demonstrate() -> None:
             print(f"8^4 at S=8, X={bound.budget}: lower bound {bound.value}, {bound.cap} updates per phase | {bound.scope}")
     for label, trace in [("recompute x in 4x1, w per step", recompute_x_in_box(large, 4, 1, hold={"w": "jk"})),
                          ("store x, tile u 2x2", store_x_then_tile_u(large, 2, 2))]:
-        print(f"Phase-local premise on {label}:", [phase_local_holds(large, "u", trace, 8, x) for x in (19, 20, 22)])
+        moves = tuple(trace)  # Each budget places its first cut relative to the beginning of the trace.
+        print(f"Phase-local premise on {label}:", [phase_local_holds(large, "u", moves, 8, x) for x in (19, 20, 22)])

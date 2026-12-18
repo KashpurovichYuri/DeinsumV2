@@ -117,12 +117,6 @@ class PhaseCountTests(unittest.TestCase):
         self.assertEqual([b.scope for b in phase_bounds(gemm(8, 8, 8), "C", 8)], ["every legal trace under every rule"])
 
     def test_premises_are_read_from_the_declaration(self):
-        x, u = mttkrp(8, 8, 8, 8).statements.values()
-        renamed = Program({"a": 8, "b": 8, "c": 8, "d": 8}, (
-            replace(x, left=Access("p", "bd"), right=Access("q", "cd"), output=Access("y", "bcd")),
-            replace(u, left=Access("r", "abc"), right=Access("y", "bcd"), output=Access("z", "ad"), reduction="bc")), outputs=("z",))
-        self.assertEqual([(b.value, b.budget) for b in phase_bounds(renamed, "z", 8)],
-                         [(b.value, b.budget) for b in phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)])
         chained = Program(dict(i=2, j=2, k=2, l=2), (
             Statement(Access("v", "jl"), Access("w", "kl"), Access("c", "jkl"), ""),
             Statement(Access("c", "jkl"), Access("s", "jkl"), Access("x", "jkl"), ""),
@@ -143,14 +137,60 @@ class PhaseCountTests(unittest.TestCase):
         self.assertIn("makes each x, u once", three.scope)
         self.assertEqual([b.value for b in phase_bounds(mttkrp_then_dot(outputs=("u", "z")), "u", 8)], [2498, 1551, 3212])
 
+    def test_composed_factors_cover_the_consumer_after_permuting_the_product(self):
+        # y[c,a,b] read as y[l,j,k] makes p[j,l] and q[k,l] the two consumer projections.
+        maker = Statement(Access("p", "ac"), Access("q", "bc"), Access("y", "cab"), "")
+        consumer = Statement(Access("y", "ljk"), Access("r", "ijk"), Access("z", "il"), "jk")
+        for i, j, k, l, capacity, budget, expected in [
+            (2, 2, 3, 4, 3, 6, [(45, 6), (40, 6), (69, 6)]),
+            (8, 8, 8, 8, 8, 20, [(2368, 20), (1488, 20), (3060, 20)]),
+            (8, 8, 8, 8, 8, None, [(2498, 22), (1551, 19), (3212, 19)]),
+        ]:
+            p = Program(dict(i=i, j=j, k=k, l=l, a=j, b=k, c=l), (maker, consumer), ("z",))
+            with self.subTest(extents=p.extents, budget=budget):
+                bounds = phase_bounds(p, "z", capacity, budget=budget)
+                self.assertEqual([(b.value, b.budget) for b in bounds], expected)
+
+    def test_shared_factor_storage_is_charged_once_after_checking_the_role_cover(self):
+        base = mttkrp(2, 2, 2, 32)
+        maker, consumer = base.statements.values()
+        shared = replace(maker, right=Access(maker.left.name, "kl"))
+        p = Program(base.extents, (shared, consumer), base.outputs)
+        # Two factor roles on v: the local tensor weights in thirds are (2, 2, 1).
+        bounds = phase_bounds(p, "u", 13, budget=33)
+        self.assertEqual([(b.cap, b.value) for b in bounds], [(36, 136), (94, 136), (58, 136)])
+
+        # The direct operand can share storage with a factor too: the weights become (3, 1, 1).
+        p = Program(dict(i=2, k=3), (
+            Statement(Access("A", "ik"), Access("B", "k"), Access("x", "ik"), ""),
+            Statement(Access("x", "ik"), Access("A", "ik"), Access("U", "i"), "k"),
+        ), ("U",))
+        self.assertEqual([b.cap for b in phase_bounds(p, "U", 3, budget=8)], [4, 10, 6])
+
     def test_a_stated_budget_must_exceed_the_capacity(self):
         with self.assertRaisesRegex(ValueError, "greater than capacity"):
             phase_bound(8, 4096, g, budget=8)
         with self.assertRaisesRegex(ValueError, "capacity of at least three"):
             phase_bounds(mttkrp(8, 8, 8, 8), "u", 2)
+        with self.assertRaisesRegex(ValueError, "capacity of at least three"):
+            phase_local_holds(mttkrp(8, 8, 8, 8), "u", [], 2, 5)
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):
+    def test_transposed_factor_missing_a_consumer_axis_keeps_only_the_compute_once_count(self):
+        # Only B[j,i] and U[i,j] cover j (2/3). Giving one tensor both factor roles cannot repair that cover.
+        for right, n, k, expected in [("D", 64, 24, 11264), ("B", 2, 2, 12)]:
+            p = Program(dict(i=n, j=n, k=k), (
+                Statement(Access("B", "ij"), Access(right, "jk"), Access("x", "ikj"), ""),
+                Statement(Access("T", "ik"), Access("x", "jki"), Access("U", "ij"), "k"),
+            ), ("U",))
+            with self.subTest(factor=right):
+                (once,) = phase_bounds(p, "U", 51, budget=128)
+                self.assertEqual(once.value, expected)
+                self.assertIn("makes each x once", once.scope)
+                with self.assertRaisesRegex(ValueError, "has no phase-local count"):
+                    phase_local_holds(p, "U", [], 51, 128)
+
     def test_a_cut_between_product_and_consumer_breaks_the_premise(self):
         p = mttkrp(8, 1, 1, 1)
         trace = [Move("load", Word("v", (0, 0))), Move("load", Word("w", (0, 0)))]
