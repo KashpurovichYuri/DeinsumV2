@@ -4,9 +4,9 @@
 
 **Spec:** [08 — Analyze I/O](../../specs/08-analyze-io.md)
 
-**Blocked by:** [03 — Compare statement groups](03-statement-groups.md) and [07/04 — Check the charged projections](../07-recomputation/04-product-projections.md).
+**Blocked by:** [03 — Compare statement groups](03-statement-groups.md). [07/04 — Product projections](../07-recomputation/04-product-projections.md) is complete.
 
-**Status:** blocked by 08/03. The 07/04 product-projection correction is complete.
+**Status:** blocked by 08/03.
 
 - [ ] Derive the applicable projections for local and incoming products, or justify charging product creation once for all consumers and correcting back to physical transfers. For the [07/04 proof](../../specs/07-recomputation.md#product-projections-across-statements), record the producer-to-consumer dimension correspondence, the weights on **accesses** for coverage, and their sums by **tensor** for the charged address budget. First creations of the final destination are paid for by its mandatory stores. Four local projections alone do not cover the whole program. Give no locality verdict where that proof is unavailable.
 - [ ] At all extents eight and `S=8`, reproduce the [07 proof controls](../../specs/07-recomputation.md#schedules-and-proofs-to-compare) from the declaration: 2,498 at `X=22` with compute-once `x`; 1,551 at `X=19` under mixed supply; 3,212 only with its phase-local premise. Use the two proofs at `X=20` from spec 06 to isolate the effect of accounting. Annotate conditional claims; never silently promote them to `report.lower_bound`.
