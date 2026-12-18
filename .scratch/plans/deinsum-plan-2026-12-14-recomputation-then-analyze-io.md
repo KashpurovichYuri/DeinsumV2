@@ -1,36 +1,29 @@
 # Deinsum V2: plan from milestone 06 to automatic I/O analysis
 
-State of 2026-12-14. Agreed with the user in conversation (four rounds of
-questions). This file is the single copy of the agreed plan. It lives outside
-the repository; its content moves into the repository through `/to-spec` and
-`/to-tickets` (specs, tickets) and through a research note.
+Agreed on 2026-12-14; updated on 2026-12-19 after the pre-08 review. Sections 2–6
+record the design and work leading up to 08. Milestones 06 and 07 are closed;
+the [handoff](../HANDOFF.md#review-of-the-pre-08-corrections) records the verified revisions.
 
-Read `.scratch/HANDOFF.md` for the state before this plan, then `git status`
-and `git log --oneline -8`. Rules: `AGENTS.md`. Vocabulary: `GLOSSARY.md`.
+## 1. Where to resume
 
-## 1. What the user does next
-
-1. Read this file and object to anything wrong.
-2. Switch to the build agent and tell it to read this file.
-3. There, in order:
-   - close milestone 06 (section 5);
-   - `/to-spec`, then `/to-tickets`, for the new milestone 07 (section 6);
-   - implement 07, review it with `/code-review`;
-   - `/to-spec` amendment and `/to-tickets` for milestone 08 (section 7).
+Planning stops before implementation. When work resumes, use the [four tickets in order](#7-milestone-08-analyze_io)
+under the [approved 08 contract](../specs/08-analyze-io.md#public-interface).
+The [handoff](../HANDOFF.md#queue) gives the first runnable comparison. The
+[later proof and chemistry questions](#8-after-the-baseline-analysis) are separate from acceptance of 08.
 
 ## 2. Decisions
 
 | # | Decision | Reason |
 |---|---|---|
 | D1 | Recomputation becomes an explicit, switchable rule **before** the automation of `analyze_io`. New milestone 07 holds it; the old 07 (`analyze_io`) is renumbered 08. | The rule changes what `replay` accepts, what can be proven, and what schedules are generated. Building automation first would bake "every update runs once" into three modules. Hand proofs and hand schedules first, automation after, as in milestones 01 to 05. |
-| D2 | The rule is one Boolean per produced tensor, passed as `recomputation=` to `replay` and `analyze_io`. `True` (default): every intermediate may be recomputed. `False`: none. A mapping such as `{"x": True, "h": False}`: per tensor. | `True` is what SOAP and Deinsum do. The property belongs to the tensor, not to the declaration, so one declaration can be analyzed under both rules and compared. |
-| D3 | Outputs are always computed once. Naming an output in the mapping is an error. | An output starts at a free zero, so restarting its chain is a free creation that no store covers; there is no phase proof for it. Deinsum never recomputes outputs. This is an assumption of the mode, not a permanent restriction. |
-| D4 | Legality is the red-blue pebble game on the scalar DAG, expressed as a version rule (section 3.1). Nothing new is invented. `False` is exactly today's `replay`. | One authority on legality; both rules reduce to known models. |
+| D2 | Pass `recomputation=` to `replay` and `analyze_io`. `True` (default): every intermediate may be recomputed. `False`: none. A mapping permits only explicitly enabled intermediates. | SOAP allows recomputation. Here permission is per intermediate, so the same ordered declaration can be compared under both rules. |
+| D3 | Outputs are always computed once. Naming an output in the mapping is an error. | One mandatory store pays for its first creation. Allowing repeated output creation would require different accounting. |
+| D4 | Replay checks the prescribed scalar dependencies using one addressed slot per word in each memory. `False` is compute-once execution. | A saved prefix may supply a permitted repeated suffix; this does not give a schedule access to all historical DAG vertices. |
 | D5 | Bounds are relative to the rule. `report.lower_bound` bounds **every** schedule legal under the rule. Strategies are named families with their own bounds (section 3.2). | With recomputation allowed the provable bound is weaker (1,551 against 2,498 at MTTKRP 8^4, S = 8). A bound without its rule is not a claim. |
 | D6 | Deliverables follow from the rule: `report.strategies` lists `reuse` always and `recompute` when some intermediate is recomputable. | Nothing is reported that the rule does not make available; nothing available is hidden. |
 | D7 | The report carries two separated views: `lower_bound` (integer, proven, finite) and `soap_reference` (continuous: intensity, budget, tile, leading traffic term). | Apples-to-apples comparison with SOAP and Deinsum; the reference is also the starting shape for tiles. |
 | D8 | The automatic generator uses one fixed move rule, reports "does not fit" structurally, and may run a producer's chain again when the rule allows it (section 3.3). | Searching for evictions inside a group stays out of scope (spec 07). Three outcomes must stay distinct: candidate, no fitting candidate from this generator, infeasible. |
-| D9 | The candidate is chosen by replay among a small family of integer tiles near the reference tile that fit the capacity: least traffic, then lowest peak. | Integer rounding matters at small capacity (GEMM 8^3 at S = 8: side 2.83, box 2x2 wins with 576) and fades as S grows. This is the existing `best_feasible_candidate_by_replay` with a family derived from the declaration. |
+| D9 | Rank fitting candidates by traffic, then peak, executed updates, and supplied order. | Equal traffic and peak can hide repeated work. An integer tile must fit when replayed; a continuous tile need not fit. |
 | D10 | The tiny exact search covers `recomputation=False` only, and its docstrings say so. | Under recomputation the state space is far larger. |
 | D11 | The bound module returns a plain-data proof certificate. Lean 4 comes after milestone 08 and checks only the combinatorial core of a certificate. | No Lean dependency in the package; scaling and `replay` confirm achievable costs, Lean would confirm the lower-bound side, which no measurement reaches. |
 | D12 | Milestone 06 closes with the recorder fixed and the three records re-captured on the server (section 5). | The committed records should be produced by the committed code. The re-run takes seconds per example. |
@@ -70,21 +63,20 @@ gain the field; notes 1 to 3 name their rule (`False`) in one sentence each.
 | Family | How a consumer obtains an intermediate | Proof | MTTKRP 8^4, S = 8 |
 |---|---|---|---|
 | `reuse` | the value computed once, kept or reloaded | every consumer uses its three value sources; product creations are marked once | 2,498 at X = 22 |
-| `recompute` | made again in the consumer's phase | four projections | 3,212 at X = 19 |
+| Phase-local traces | each consumed product was made in its consumer's counting phase | four projections | 3,212 at X = 19 |
 | all schedules under `True` | either | made here plus made earlier, each class given the whole budget | 1,551 at X = 19 |
 
 - With `recomputation=False`, `report.strategies` is `(reuse,)` and
   `report.lower_bound` is its bound.
 - With both available, `report.lower_bound` is the all-schedules number
-  (1,551): a schedule may mix the two. Each candidate's replayed traffic is at
-  least its strategy's bound.
-- The `recompute` bound is conditional on phase-local production. A trace
-  cannot be checked for it locally, so it is a strategy, not a rule.
+  (1,551 for the baseline mixed proof): a schedule may mix the two.
+- The 3,212 bound is conditional on phase-local production. `phase_local_holds`
+  checks this on the complete trace at the bound's `S,X`; the strategy name alone establishes nothing about a phase cut.
 - The all-schedules bound is crude (each class gets the whole budget). A joint
   budget would strengthen it; recorded as an open improvement.
 - GEMM has no intermediate: every rule gives 374 at 8^3, S = 8 (X = 19).
-- Fusion has cover exponent 1: only the compulsory floor
-  `IJK + K + J + I` is provable under every rule; the exact tiny result stands
+- Fusion has cover exponent 1: use the compulsory floor `IJK + K + J + I`
+  when the cover gives no stronger finite result. The exact tiny result stands
   (14 transfers if and only if S >= 6 at 2^3).
 
 ### 3.3 Generator (milestone 08)
@@ -97,7 +89,7 @@ gain the field; notes 1 to 3 name their rule (`False`) in one sentence each.
    (an update's own words cannot coexist).
 3. **Recompute when allowed.** Under the `recompute` strategy the generator
    runs a producer's chain again inside the consumer's box instead of loading
-   the value. This generates Deinsum's MTTKRP tile instead of hand-writing it.
+   the value. A tile suggested by Deinsum still needs a legal sequential order.
 
 Orders the generator tries, all replayed, least traffic first:
 
@@ -158,11 +150,11 @@ $y_m=w_mX/\alpha$ and every axis with $v_a>1$ is covered exactly, the tile is
 feasible and both inequalities are equalities. So the maximum work is exactly
 $\chi_w(X)=C X^{\alpha}$ with $C=\prod_m(w_m/(\alpha c_m))^{w_m}$.
 
-**Claim 3 (KKT is the cover).** At a maximizer with the budget tight and
+**Claim 3 (a tile satisfying the equality conditions).** At a maximizer with the budget tight and
 $v_a>1$, stationarity gives $h_a=\lambda\sum_m y_mE_{ma}$. So
 $w_m:=\lambda y_m$ is a tight cover, $\lambda=\alpha/X$, and
-$y_m=w_mX/\alpha$. The multipliers MATLAB's `MaxRho.m` solves for are the cover
-weights scaled by $\alpha/X$.
+$y_m=w_mX/\alpha$. This describes stationarity for that box problem. It does
+not identify a minimum-exponent cover or establish what MATLAB returned.
 
 **Budget.** $\rho(X)=CX^{\alpha}/(X-S)$. For $\alpha>1$ its minimum over $X>S$
 is at $X=\alpha S/(\alpha-1)$. For $\alpha=1$ it decreases to $C$ as $X\to\infty$:
@@ -200,7 +192,7 @@ marks. Write $f$ and $g$ for the two work caps above.
 |---|---|---|---|
 | `False`, or `reuse` | at most $\lfloor g(X)\rfloor$; each $x$ creation marked once | $(X-S)(\lceil W/\lfloor g\rfloor\rceil-1)-P$ | 2,498 at X = 22 |
 | `True`, all schedules | at most $\lfloor f(X)\rfloor+\lfloor g(X)\rfloor$ | $(X-S)(\lceil W/(\lfloor f\rfloor+\lfloor g\rfloor)\rceil-1)$ | 1,551 at X = 19 |
-| `recompute` | at most $\lfloor f(X)\rfloor$ | $(X-S)(\lceil W/\lfloor f\rfloor\rceil-1)$ | 3,212 at X = 19 |
+| Phase-local at this $X$ | at most $\lfloor f(X)\rfloor$ | $(X-S)(\lceil W/\lfloor f\rfloor\rceil-1)$ | 3,212 at X = 19 |
 
 Each with the compulsory floor as a minimum. At $X=20$ the first two rows are
 note 3's 2,368 and 1,488.
@@ -227,7 +219,7 @@ term $IL$ that its code sends to the solver.
 - Upstream selected the two fusion statements separately. `compare_st`
   compares $Q(y)$ with $Q(h;y)$, not complete partitions. By upstream's own
   numbers the fused group ($IJK$) is below the separate total ($IJK+IJ$).
-- MTTKRP: three solver requests; the fused group was selected; the output
+- MTTKRP: four exchanges for three distinct requests; the fused group was selected; the output
   projection `i*l` is in the request.
 - Reuse: the symbolic dependence graph with access-annotated edges and
   accumulator self-edges; the cover problem. Do not reuse: `simplify_dom_size`,
@@ -286,36 +278,124 @@ Spec `.scratch/specs/07-recomputation.md`; tickets in
 4. **Documents.** `GLOSSARY.md`: Recomputation, Pass, Recomputation rule,
    Executed updates, Strategy, SOAP reference, Cover. README: the rule and the
    table. `AGENTS.md`: the rules are options, the default is SOAP/Deinsum's.
-   Reproduction README: SOAP assumes recomputation. Retire `HANDOFF.md` once
-   the spec exists.
+   Reproduction README: SOAP permits recomputation. The handoff records the
+   closure evidence and points to the next ticket.
 
-## 7. Milestone 08 (old 07): `analyze_io`
+## 7. Milestone 08: `analyze_io`
 
-`git mv` the spec to `08-analyze-io.md`, move the tickets, update the README
-milestone table and every "blocked by" link. Amend the spec with: the rule
-keyword, strategies, `soap_reference`, the generator contract (section 3.3),
-the certificate. Tickets keep their order and content, amended:
+Keep the headline lower bound relative to the **declared arithmetic, capacity and caller's recomputation rule**.
+A proof for a larger execution set also bounds every subset; a compute-once proof needs its premise
+checked before it can apply under a permissive rule. Report a phase-local result with its extra premise.
+The continuous SOAP reference, the cost of the best supplied candidate and a tiny exhaustive optimum
+are separate results. Keep the installed package standard-library only and the existing single-letter axes.
 
-1. Report and fallback. Add: the three structured outcomes; the fallback under
-   either rule. Weighted-sum example at S = 5: `score = 15`, peak at most 5,
-   `12 <= lower_bound <= traffic`.
-2. Single statement. Cover from incidence in exact arithmetic; strongest
-   integer budget; GEMM 374 at X = 19; relabelled and transposed inputs;
-   integer tile family chosen by replay; cover exponent 1; overlapping operand
-   addresses.
-3. Statement groups. Candidate groups from the graph; bounds combine by
-   maximum; strategies and their bounds; fusion and the weighted sum through
-   one call; the six-word 14-transfer witness.
-4. Shared products. MTTKRP: the three bounds of section 3.2 from the
-   declaration; Deinsum's tile generated under `recompute`; the two proofs at
-   X = 20; the 2^4 witnesses (21 at ten words, 20 at eleven).
+1. **[08/01 — Compulsory floor and fallback](../tickets/08-analyze-io/01-report-and-fallback.md).**
+   Build the symbolic report from declared accesses, including accumulator self-edges. No scalar
+   enumeration, tensors of values or candidate construction on a report-only query. On request,
+   count a candidate using the same version, residency and transfer rules as numerical replay.
+   Both must reject a trace item that is neither `Point` nor `Move` with `ValueError`; retain
+   supported numerical input containers. Use the [weighted-sum witness](../HANDOFF.md#queue)
+   at `S=5`: floor 12, fallback 16, peak 5, `score=15`.
+   Prove an update cannot fit by naming its **distinct addresses**. Scalar `x=a*a` fits two
+   words; in matrix square of side at least two, `C[0,0] += A[0,1]*A[1,0]` needs three.
+   Merely exceeding capacity on the fallback proves only that candidate missed.
+2. **[08/02 — Single-statement proof and tile](../tickets/08-analyze-io/02-projections-and-tile.md).**
+   Check a proposed cover on **accesses** before summing weights on the same tensor's union of
+   charged addresses. For matrix square the three half weights become `(1, 1/2)` on `(A,C)`;
+   the cap is $2(X/3)^{3/2}$. Charging both reads as disjoint would give a false smaller cap.
+   If a repeated operand is a produced intermediate, correct artificial marks once per marked
+   creation, with a compute-once premise if the correction uses the tensor size.
 
-## 8. Later, not now
+   For an optimal-exponent claim with incidence matrix $E$ (accesses × axes) and work powers $h$,
+   check rational $w,e\ge0$, $E^T w\ge h$, $Ee\le\mathbf 1$ and $\sum w=h^Te$.
+   That certifies the exponent, not the finite constant, equality tile or legal order.
+   A useful cover-only case is `ab + cd + ac + bd ≤ X` for work `abcd`: optimal vertices can
+   have zero weights: `(1,1,0,0)` and `(0,0,1,1)` are both optimal, as is their all-positive midpoint. Since `Dom=(a+d)(b+c)`,
+   `abcd ≤ X²/16`, attained by `a=b=c=d=√X/2` for continuous lengths and `X≥4`.
+   The [open solver](../../repro/upstream-soap/open_solver.py) rejects this request when it looks for an
+   all-positive optimal vertex. Use it as a control for the cover calculation; it neither requires
+   a four-operand statement nor invalidates the captured runs. A feasible cover still bounds work
+   when no equality tile exists. Use exact floors and justify the stopping rule for the actual
+   cap, including each floor of a sum; handle exponent one separately.
 
-- Lean 4 in a separate `formal/` directory: check a certificate's cover, its
-  inequality instance, exact floors and phase arithmetic; the phase-cutting
-  lemma stays a cited hypothesis.
-- Distributed execution; contraction path choice; reassociation; a cost model
-  combining executed updates and traffic; a joint budget for the all-schedules
-  bound; upstream's MATLAB replies if a cache becomes available.
-- Dense RI-TJ, after the fundamentals are discussed.
+   When adding per-tensor spans to candidate selection, avoid scanning the full use list for
+   each touch of a word. Decide the empty-span behaviour: on `gemm(1,2,1)`, `hold={"A": ""}`
+   currently fails looking up a use. Exercise split and in-group releases at a read versus a
+   fresh definition; a later fresh definition of a protected word is still an illegal repeat.
+   Keep the size-eight GEMM controls at `S=8`: bound 374 at `X=19`, replayed schedule 576.
+3. **[08/03 — Statement groups](../tickets/08-analyze-io/03-statement-groups.md).**
+   SOAP SPAA’21 §6.1, Def. 6 and the proof of Lemma 5 use array membership. A phase can
+   make one word of `x` and load another word of `x`; membership alone cannot justify charging
+   either word's factors. For each supply class prove which addresses were resident at entry,
+   loaded, or first created with a mark paid by a final store (or explicitly corrected).
+   Fusion's `h` may finish from a reloaded prefix; that does not bring all its inputs into
+   this phase. Retain the compulsory floor if no stronger charge argument applies. Combine
+   whole-program bounds by maximum; summing needs a proof that no transfer is charged twice.
+   Compare with the **14-transfer witness at six words**. The [fusion record and explanation](../tickets/06-upstream-soap/02-fusion.md)
+   already identify leading-degree simplification as the reason for the fused `i*j*k`. All five
+   calls returned directly without a solver exchange; keep the omitted operands in finite accounting.
+4. **[08/04 — Shared products](../tickets/08-analyze-io/04-shared-products.md).**
+   Recover the [three 07 counts and their scopes](../specs/07-recomputation.md#schedules-and-proofs-to-compare).
+   Use the factor proof when a final-output consumer reads a direct input and a product made
+   from two external inputs without a reduction. Map the producer dimensions into consumer
+   coordinates and check the cover there. At `8⁴,S=8`, retain 2,498
+   (compute-once `x`), 1,551 (mixed supply), and 3,212 (phase-local at `X=19`).
+   Preserve the published traversal. An integer subtile may stream a reduction in contiguous
+   order; visiting steps `0,2,1,3` is illegal even if recomputation is permitted.
+   At `2⁴`, compare 21 transfers at ten words and 20 at eleven. Exhaustion establishes
+   that eleven is necessary for compulsory traffic at that size even under permission.
+
+   In Deinsum SC’22 §IV-B, Lemma 1 prints the reciprocal units for intensity: use work per
+   transfer in `Q ≥ work/ρ`. §IV-E's constraint omits `IL`, present as `i*l` in the
+   [recorded MTTKRP request](../specs/06-upstream-soap.md#findings-and-what-we-reuse).
+   The §II-E `t0`, `tensordot`, `Allreduce` example is distributed code, not a sequential
+   witness for §IV-E. Attribute solver replies to the open solver; MATLAB was not observed.
+
+## 8. After the baseline analysis
+
+**Joint MTTKRP budget (a strengthening after 08/04).** For the canonical declaration with
+distinct tensors, let $n_t,n_u$ count the charged address unions across both supply classes,
+$n_v,n_w$ the local factors, and $n_x$ the incoming products. The five counts share one budget
+$\sum n\le X$. The local and incoming classes can use the **same** `t` and `u` words. Bound
+their combined work by maximizing
+$\lfloor(n_t^2 n_u n_v n_w)^{1/3}\rfloor+\lfloor(n_t n_u n_x)^{1/2}\rfloor$
+over nonnegative integer counts. Each term is monotone, so at `X=19` it suffices to enumerate
+the 8,855 tuples with sum 19 using exact roots. The maximum is 19: `(8,4,2,2,3)` gives
+`10+9`. At `8⁴,S=8` this yields `Q ≥ 11 × (ceil(4096/19) − 1) = 2,365` transfers for all legal
+traces, at this budget. The baseline separately allows `14+15` and gives 1,551. Retain both
+as controls. Before generalizing, prove the shared budget for each supported tensor identity
+and bound the cost of its maximization. The integer maximum is for a work cap; it proves
+neither an attaining schedule nor that `X=19` is best. A wider hand-schedule sweep can wait.
+
+**First chemistry milestone: dense RI-TJ (Kashpurovich et al., Eq. 9).** With transformed
+`E[p,i,j]` supplied, declare `V[p] = Σᵢⱼ E[p,i,j] D[i,j]` followed by
+`J[i,j] = Σₚ E[p,i,j] V[p]`, with `J` the only final output. Keep both AO indices explicit.
+Writing $M=N_{\rm AO}^2$, $P=N_{\rm aux}$, the compulsory floor is $Q_0=PM+2M$.
+Each statement has a projection covering every axis ($\alpha=1$); a capacity threshold for
+that floor needs a liveness argument. Run `min_capacity_at_compulsory_traffic` on the two
+statements, emit moves for its order, and replay under `False`: at `N_AO=2` the threshold
+is **10** for `P=2` (`Q₀=16`) and **13** for `P=3` (`Q₀=20`).
+Test the proposed thresholds $2M+2$ for $P=2$ and $3M+1$ for $P\ge3$ with a cut lower bound
+and an attaining schedule under the same rule. In general `V[p]` has multiple readers; a
+strict witness alone cannot establish necessity under recomputation. Compare `p`-streaming
+with separated `V[p]` blocks by replay at equal `S`; the proposed small-memory costs
+`5PM` and `(2+3/S)PM`, respectively, are leading estimates to check with actual block
+widths, edge blocks and final stores.
+
+**Keep raw RI-J (Eq. 6) separate.** In the path $R_c=\sum_{ij} E_{cij}D_{ij}$,
+$W_b=\sum_c (V^{-1})_{bc}R_c$, $J_{ij}=\sum_b E_{bij}W_b$, a metric contraction
+intervenes. At `N_AO=P=2`, strict statement order **without a release between statements**
+replays at `S=13` with 16 reads and four writes: all raw `E` words are read just once.
+Any claim that `S=3M+1` forces a reread must specify the range of `P` and the path.
+For `P≥3`, examine the cut at completion of the last first-stage contraction: no final
+update could yet have consumed `E`, and the last multiply needs its own density word and
+accumulator. This is a question about physical residence, not the exponent of a cover.
+
+The joint-budget study is independent of starting RI-TJ. After Eq. 9, the transform
+(Eq. 8) and RI-TK (Eq. 10) are candidates for separate specs: identify the GEMM-like
+stages and their covers on the chosen path. The Irbis `N=1` wall times in Tables 2–5
+(14,703 s transform, 6,553 s RI-K, 3,213 s RI-TK, 34 s RI-J/TJ) motivate later targets;
+they measure the paper's implementation, not transfers in the dense sequential model.
+Reassociation or split reductions would need their own arithmetic semantics and accounting
+for partial-sum storage and combine operations. Distributed execution, Lean certificate
+checking, a combined work/traffic objective and a MATLAB comparison also remain deferred.
