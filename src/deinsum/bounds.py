@@ -99,7 +99,7 @@ def phase_bounds(
     - The three projections of the statement cover its domain with half
       weights. This counts every creation of a projected intermediate, so
       under permission it covers only a trace that makes each one once.
-    - For a final output reading a one-step product of two inputs and one
+    - For a final output reading a reduction-free product of two inputs and one
       direct input, map the factors through the product's ordered dimensions
       into the consumer's coordinates. If the direct input, mapped factors
       and output cover the domain with weights (2/3, 1/3, 1/3, 1/3), bound
@@ -220,7 +220,7 @@ def phase_local_holds(
     entry, counting from the start of the trace, where a mark is a load or the
     first creation of an output word of ``statement``. The statement must be
     one for which ``phase_bounds`` forms the conditional count: it reads
-    exactly one produced tensor, a product made in one step from two inputs,
+    exactly one produced tensor, a reduction-free product of two inputs,
     and writes a final output, with both its three projections and the
     composed factor projections covering its domain. Report whether every update
     finds its product made in the update's own phase. If so, the conditional
@@ -242,8 +242,8 @@ def phase_local_holds(
         raise ValueError("the projection budget must be an integer greater than capacity")
     product_cap = _local_product_cap(program, consumer)
     if product_cap is None:
-        raise ValueError(f"{statement} has no phase-local count: it needs exactly one product made in one step "
-                         "from two inputs, a final output, and composed projections covering its axes")
+        raise ValueError(f"{statement} has no phase-local count: it needs exactly one product of two inputs "
+                         "with no reduction axes, a final output, and composed projections covering its axes")
     product, _ = product_cap
     phase, marks, made = 0, 0, {}
     for op in trace:

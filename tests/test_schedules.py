@@ -143,20 +143,23 @@ class BoxUpdatesTest(unittest.TestCase):
 class SplitAndSpanTest(unittest.TestCase):
     data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
 
-    def test_group_iteration_cannot_change_the_rule_at_a_split(self):
+    def test_emitter_fixes_split_permissions_at_the_call(self):
         p = fusion(1, 1, 1)
-        rule = {"h": False}
         h, y = p.point("h", i=0, j=0, k=0), p.point("y", i=0, j=0)
 
-        def groups():
+        def groups(rule):
             """Change permission while supplying a group that starts h over."""
             yield [h]
             rule["h"] = True
             yield [h, y]
 
-        trace = emit_moves_for_grouped_updates(p, groups(), recomputation=rule)
-        self.assertFalse(rule["h"])  # Group enumeration is still lazy.
-        self.assertEqual(stores_of("h", trace), 1)
+        for enable_before_iteration in (False, True):
+            with self.subTest(enable_before_iteration=enable_before_iteration):
+                rule = {"h": False}
+                trace = emit_moves_for_grouped_updates(p, groups(rule), recomputation=rule)
+                self.assertFalse(rule["h"])  # Group enumeration is still lazy.
+                rule["h"] = enable_before_iteration
+                self.assertEqual(stores_of("h", trace), 1)
 
     def test_split_stores_only_what_a_later_group_reads(self):
         p = mttkrp(2, 2, 2, 2)
