@@ -336,6 +336,21 @@ class Program:
             for access in statement.accesses:
                 yield access, name
 
+    def incidence(self, name: str) -> tuple[tuple[int, ...], ...]:
+        """Return which domain axes each access of a statement depends on: one row per access, one column per axis.
+
+        >>> from deinsum import gemm
+        >>> gemm(2, 2, 2).incidence("C")
+        ((1, 0, 1), (0, 1, 1), (1, 1, 0))
+        >>> gemm(2, 2, 2).incidence("A")
+        Traceback (most recent call last):
+            ...
+        ValueError: unknown statement 'A'; the program declares ('C',)
+        """
+        if name not in self.statements:
+            raise ValueError(f"unknown statement {name!r}; the program declares {tuple(self.statements)}")
+        return tuple(tuple(int(axis in access.axes) for axis in self.axes[name]) for access in self.statements[name].accesses)
+
     def address_groups(self, points: Iterable[Point]) -> dict[Word, set[Point]]:
         """Group selected points by shared address; keys give the access image."""
         groups = defaultdict(set)

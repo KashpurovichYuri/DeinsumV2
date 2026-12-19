@@ -1,11 +1,14 @@
 """Compare analytic phase bounds against replayed costs, which need not attain them."""
 
 from dataclasses import replace
+from fractions import Fraction
 from math import isqrt
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
+    Access, Move, PhaseBound, Point, Program, Statement, Word, WorkCap, emit_moves_for_grouped_updates, fusion, gemm,
+    min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay,
+    store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
 
 
@@ -172,8 +175,9 @@ class PhaseCountTests(unittest.TestCase):
         self.assertEqual([b.cap for b in phase_bounds(p, "U", 3, budget=8)], [4, 10, 6])
 
     def test_a_stated_budget_must_exceed_the_capacity(self):
+        half = WorkCap.from_weights((Fraction(1, 2),) * 3)
         with self.assertRaisesRegex(ValueError, "greater than capacity"):
-            phase_bound(8, 4096, g, budget=8)
+            phase_bound(8, 4096, (half,), budget=8)
         with self.assertRaisesRegex(ValueError, "capacity of at least three"):
             phase_bounds(mttkrp(8, 8, 8, 8), "u", 2)
         with self.assertRaisesRegex(ValueError, "capacity of at least three"):

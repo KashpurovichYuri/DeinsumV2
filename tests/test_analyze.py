@@ -1,5 +1,6 @@
 """Check the public analysis interaction: a report, its candidate and an independent replay."""
 
+from fractions import Fraction
 import unittest
 
 from deinsum import Access, Candidate, Infeasible, NoFit, Point, Program, Statement, Word, analyze_io, gemm, mttkrp, replay
@@ -12,6 +13,24 @@ data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}  # h = [3, 9
 
 
 class AnalyzeIoTests(unittest.TestCase):
+    def test_the_smallest_case_claims_its_strongest_integer_budget_and_names_its_cover(self):
+        report = analyze_io(gemm(3, 3, 3), capacity=3)
+        self.assertEqual((report.lower_bound, report.certificate.compulsory, report.certificate.claimed),
+                         (39, 27, "phase count of C"))  # Compulsory: 9 + 9 + 9 words; two updates per phase at X=6.
+        (proof,) = report.certificate.statements
+        (count,) = proof.counts
+        self.assertEqual((proof.statement, proof.work, proof.marked, proof.scope), ("C", 27, (), "every legal trace under every rule"))
+        self.assertEqual((count.value, count.budget, count.cap, count.full_phases), (39, 6, 2, 13))
+        self.assertEqual((count.stop.rule, count.stop.evaluated, count.stop.through), ("envelope", 6, 9))  # Budgets 4 to 9, not 4 to 27.
+        cover = count.cover
+        self.assertEqual((cover.weights, cover.exponent, cover.proposer, cover.optimal),
+                         ((Fraction(1, 2),) * 3, Fraction(3, 2), "vertex enumeration", True))
+        self.assertEqual(count.charged, (("A", Fraction(1, 2)), ("B", Fraction(1, 2)), ("C", Fraction(1, 2))))
+        (reference,) = report.soap_reference
+        self.assertEqual((reference.group, reference.branch, reference.responder, reference.budget), ("C", "solver", "vertex enumeration", 9))
+        self.assertEqual((reference.count.value, reference.count.budget), (30, 9))  # The continuous budget 3S, counted exactly.
+        self.assertEqual(reference.required_data, "i*k + k*j + i*j")
+
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
         for rule in (False, True, {"h": True}):
             with self.subTest(rule=rule):

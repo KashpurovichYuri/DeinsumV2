@@ -1,11 +1,20 @@
-"""Cap the work of a tile exactly from a fractional cover of the domain axes (research note 4)."""
+"""Cap the work of a tile exactly from a fractional cover of the domain axes (research note 4).
 
-from collections.abc import Iterable
+A cover is proposed at the solver seam and admitted only by the exact check
+here: nothing a proposer returns is used unchecked.
+"""
+
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm, prod
 
 from .model import Access
+from .solvers import ask, cover_proposer
+
+# Bits of absolute precision in the dyadic enclosure of an irrational cap.
+BITS = 64
 
 
 def _largest_power_below(power: int, value: int) -> int:
@@ -68,9 +77,7 @@ class WorkCap:
         """Return the exact floor of the work cap at an integer budget."""
         if type(budget) is not int or budget < 0:
             raise ValueError("the budget is a nonnegative number of scalar words")
-        common = lcm(*(weight.denominator for weight in self.weights))
-        numerators = [int(weight * common) for weight in self.weights]
-        total = sum(numerators)
+        common, numerators, total = self._powers()
         # chi(X)**common is X**total times the product of the numerators to their own power, over total**total.
         return _largest_power_below(common, budget**total * prod(m**m for m in numerators) // total**total)
 
@@ -84,6 +91,94 @@ class WorkCap:
             raise ValueError("capacity must be a nonnegative number of scalar words")
         alpha = self.exponent
         return None if alpha <= 1 else alpha * capacity / (alpha - 1)
+
+    def _powers(self) -> tuple[int, list[int], int]:
+        """Return the common denominator of the weights, their integer numerators and the numerators' total."""
+        common = lcm(*(weight.denominator for weight in self.weights))
+        numerators = [int(weight * common) for weight in self.weights]
+        return common, numerators, sum(numerators)
+
+    def enclosure(self, budget: Fraction | int) -> tuple[Fraction, Fraction]:
+        """Enclose ``chi(X)`` at a rational budget between two dyadic rationals, certified by integer powers.
+
+        With ``common`` the common denominator of the weights,
+        ``chi(X)**common = X**total * prod(m**m) / total**total`` over the
+        integer numerators ``m`` of the weights and their ``total``, a
+        rational in ``X``; its root lies between the last and first dyadic
+        rational of ``BITS`` binary places whose powers straddle it.
+
+        >>> half = WorkCap.from_weights((Fraction(1, 2),) * 3)
+        >>> low, high = half.enclosure(12)
+        >>> low <= 8 <= high, high - low <= Fraction(1, 2**62)
+        (True, True)
+        >>> low, high = half.enclosure(Fraction(3, 2))
+        >>> abs(float(low) - 0.35355339) < 1e-8, high - low <= Fraction(1, 2**62)
+        (True, True)
+        """
+        if isinstance(budget, bool) or not isinstance(budget, (int, Fraction)):
+            raise ValueError("the budget is an integer or a rational number of scalar words")
+        if budget < 0:
+            raise ValueError("the budget is a nonnegative number of scalar words")
+        common, numerators, total = self._powers()
+        rational = Fraction(budget) ** total * Fraction(prod(m**m for m in numerators), total**total)
+        return rational_power(rational, Fraction(1, common))
+
+    def intensity(self, capacity: int) -> tuple[Fraction, Fraction]:
+        """Enclose the intensity the cap tends to: its least over budgets above ``capacity``, or its constant at exponent one.
+
+        >>> low, high = WorkCap.from_weights((Fraction(1, 2),) * 3).intensity(8)
+        >>> abs(float(low) - 1.41421356) < 1e-8, high - low < Fraction(1, 10**12)
+        (True, True)
+        >>> WorkCap.from_weights((1, 0, 0)).intensity(8)
+        (Fraction(1, 1), Fraction(1, 1))
+        """
+        budget = self.continuous_budget(capacity)
+        if budget is None:
+            return self.enclosure(Fraction(1))
+        low, high = self.enclosure(budget)
+        return low / (budget - capacity), high / (budget - capacity)
+
+
+def rational_power(rational: Fraction, exponent: Fraction) -> tuple[Fraction, Fraction]:
+    """Enclose a rational power of a nonnegative rational between dyadic rationals of ``BITS`` places.
+
+    The power ``p/q`` is the ``q``-th root of the ``p``-th power, and the
+    root is certified by comparing integer powers.
+
+    >>> low, high = rational_power(Fraction(1, 3), Fraction(1, 2))
+    >>> abs(float(low) - 0.57735027) < 1e-8, high - low <= Fraction(1, 2**62)
+    (True, True)
+    >>> rational_power(Fraction(0), Fraction(1, 2))
+    (Fraction(0, 1), Fraction(0, 1))
+    """
+    if rational < 0 or exponent < 0:
+        raise ValueError("a certified power is of a nonnegative rational with a nonnegative exponent")
+    if rational == 0:
+        return Fraction(0), Fraction(0)
+    raised = rational ** exponent.numerator
+    return _enclose_root(raised.numerator, raised.denominator, exponent.denominator)
+
+
+def _enclose_root(numerator: int, denominator: int, degree: int) -> tuple[Fraction, Fraction]:
+    """Enclose the ``degree``-th root of a nonnegative rational between dyadic rationals of ``BITS`` places."""
+    scale = 1 << BITS
+
+    def below(root: int) -> bool:
+        """Certify ``root / scale`` at most the root by comparing integer powers."""
+        return root**degree * denominator <= scale**degree * numerator
+
+    high = 1
+    while below(high):
+        high *= 2
+    low = high // 2
+    while low + 1 < high:
+        middle = (low + high) // 2
+        if below(middle):
+            low = middle
+        else:
+            high = middle
+    exact = low**degree * denominator == scale**degree * numerator
+    return Fraction(low, scale), Fraction(low if exact else high, scale)
 
 
 def uncovered_axes(domain: str, projections: Iterable[Access], weights: Iterable[Fraction]) -> str:
@@ -102,3 +197,316 @@ def uncovered_axes(domain: str, projections: Iterable[Access], weights: Iterable
     weights = tuple(weights)
     return "".join(axis for axis in domain
                    if sum(weight for weight, access in zip(weights, projections, strict=True) if axis in access.axes) < 1)
+
+
+def tensor_weights(accesses: Sequence[Access], weights: Sequence[Fraction]) -> tuple[tuple[str, Fraction], ...]:
+    """Sum a cover's access weights by tensor, so that the union of a tensor's charged addresses is budgeted once.
+
+    The cover is checked on the accesses; the cap is formed on the tensors.
+    The matrix square reads ``A`` twice, and its three half weights become
+    one and a half on ``A`` and a half on ``C``: charging the two reads as
+    disjoint addresses would give a smaller cap, and a false smaller bound.
+
+    >>> square = (Access("A", "ik"), Access("A", "kj"), Access("C", "ij"))
+    >>> tensor_weights(square, (Fraction(1, 2),) * 3)
+    (('A', Fraction(1, 1)), ('C', Fraction(1, 2)))
+    """
+    summed = defaultdict(Fraction)
+    for access, weight in zip(accesses, weights, strict=True):
+        summed[access.name] += weight
+    return tuple((name, summed[name]) for name in dict.fromkeys(access.name for access in accesses))
+
+
+@dataclass(frozen=True)
+class Cover:
+    """Hold one certified cover: a rational weight per access, the powers it covers and, when optimal, the tile's budget exponents.
+
+    ``incidence`` has one row per access and one column per axis, with a
+    one where the access depends on the axis; ``powers`` is the work each
+    axis carries, one for a dense contraction. A cover's weights are
+    nonnegative and cover every axis to at least its power; its exponent
+    is the weights' total. A primal/dual pair adds ``lengths``, the exponent
+    of the budget ``X`` in each tile length, with ``E e <= 1`` and the
+    weights' total equal to ``h^T e``: that certifies the exponent alone,
+    not the cap's constant or an attaining tile.
+
+    >>> gemm = ((1, 0, 1), (0, 1, 1), (1, 1, 0))
+    >>> cover = Cover.certify(gemm, (Fraction(1),) * 3, (Fraction(1, 2),) * 3, (Fraction(1, 2),) * 3, "example")
+    >>> cover.exponent, cover.optimal, cover.covered
+    (Fraction(3, 2), True, (Fraction(1, 1), Fraction(1, 1), Fraction(1, 1)))
+    """
+
+    incidence: tuple[tuple[int, ...], ...]
+    powers: tuple[Fraction, ...]
+    weights: tuple[Fraction, ...]
+    lengths: tuple[Fraction, ...] | None
+    proposer: str
+
+    @property
+    def exponent(self) -> Fraction:
+        """Return the weights' total, the exponent of the cap ``C * X**exponent``."""
+        return sum(self.weights, Fraction(0))
+
+    @property
+    def optimal(self) -> bool:
+        """Report whether a dual pair certifies the exponent as the least."""
+        return self.lengths is not None
+
+    @property
+    def covered(self) -> tuple[Fraction, ...]:
+        """Return the weight each axis receives from the accesses that depend on it."""
+        return tuple(sum(weight * row[a] for weight, row in zip(self.weights, self.incidence, strict=True))
+                     for a in range(len(self.powers)))
+
+    @classmethod
+    def certify(cls, incidence: Sequence[Sequence[int]], powers: Sequence[Fraction], weights: Sequence[Fraction],
+                lengths: Sequence[Fraction] | None = None, proposer: str = "") -> "Cover":
+        """Refuse a cover, or a primal/dual pair, that fails the exact check, naming the first inequality it fails.
+
+        A cover needs nonnegative weights with ``E^T w >= h``. A pair also
+        needs nonnegative lengths with ``E e <= 1`` and ``sum(w) = h^T e``.
+        Nothing is repaired: a failing pair is refused with its proposer
+        named by the caller.
+
+        >>> Cover.certify(((1, 0, 1), (0, 1, 1), (1, 1, 0)), (Fraction(1),) * 3, (Fraction(1, 3),) * 3, None, "example")
+        Traceback (most recent call last):
+            ...
+        ValueError: the cover leaves axis 0 at weight 2/3, below 1
+        >>> Cover.certify(((1, 0, 1), (0, 1, 1), (1, 1, 0)), (Fraction(1),) * 3, (Fraction(1, 2),) * 3, (Fraction(2, 3),) * 3, "example")
+        Traceback (most recent call last):
+            ...
+        ValueError: access 0 takes 4/3 of the budget, above one
+        >>> Cover.certify(((1, 0, 1), (0, 1, 1), (1, 1, 0)), (Fraction(1),) * 3, (Fraction(1, 2),) * 3, (Fraction(1, 3),) * 3, "example")
+        Traceback (most recent call last):
+            ...
+        ValueError: the weights total 3/2 but the tile's work grows as X**1
+        """
+        rows = _exact_matrix(incidence)
+        h = _exact_vector(powers, "work powers")
+        w = _exact_vector(weights, "cover weights")
+        e = None if lengths is None else _exact_vector(lengths, "tile lengths")
+        columns = len(rows[0]) if rows else 0
+        if len(w) != len(rows) or any(len(row) != columns for row in rows):
+            raise ValueError(f"expected one cover weight per access and one column per axis, not {len(w)} weights for {len(rows)} accesses")
+        if any(weight < 0 for weight in w):
+            raise ValueError("cover weights are not negative")
+        for a, power in enumerate(h):
+            covered = sum(weight * row[a] for weight, row in zip(w, rows, strict=True))
+            if covered < power:
+                raise ValueError(f"the cover leaves axis {a} at weight {covered}, below {power}")
+        if e is None:
+            return cls(rows, h, w, None, proposer)
+        if len(e) != columns:
+            raise ValueError(f"expected one tile length per axis, not {len(e)} for {columns} axes")
+        if any(length < 0 for length in e):
+            raise ValueError("tile lengths are not negative")
+        for m, row in enumerate(rows):
+            share = sum(entry * length for entry, length in zip(row, e, strict=True))
+            if share > 1:
+                raise ValueError(f"access {m} takes {share} of the budget, above one")
+        degree = sum(power * length for power, length in zip(h, e, strict=True))
+        if sum(w, Fraction(0)) != degree:
+            raise ValueError(f"the weights total {sum(w, Fraction(0))} but the tile's work grows as X**{degree}")
+        return cls(rows, h, w, e, proposer)
+
+
+def tile_constants(cover: Cover) -> tuple[dict[int, Fraction], ...] | None:
+    """Solve the constants of the cover's tile: ``v_a = gamma_a * X**e_a`` making every positive share ``w_m X / alpha``.
+
+    With ``y_m = w_m X / alpha`` the tile solves ``E log v = log y``; its
+    ``X``-exponents are the dual ``e``, so every access of positive weight
+    must take the whole budget ``X`` through them. Each ``gamma_a`` is a
+    rational power of the primes, returned as prime exponents; an axis the
+    cover over-satisfies, with ``e_a = 0``, is pinned to one. The system is
+    solved exactly and, where it is underdetermined, with the solution of
+    least norm, the one closest to the all-ones tile in log space, as the
+    open solver chooses. ``None`` means no tile attains the shares: a
+    feasible cover still bounds the work.
+
+    >>> four = ((1, 1, 0, 0), (0, 0, 1, 1), (1, 0, 1, 0), (0, 1, 0, 1))
+    >>> cover = optimal_cover(four)
+    >>> tile_constants(cover)  # gamma = 1/2 on each axis: v = X**(1/2)/2 = (X/4)**(1/2).
+    ({2: Fraction(-1, 1)}, {2: Fraction(-1, 1)}, {2: Fraction(-1, 1)}, {2: Fraction(-1, 1)})
+    >>> square = optimal_cover(((1, 0, 1), (0, 1, 1), (1, 1, 0)))
+    >>> tile_constants(square)  # (X/3)**(1/2) each.
+    ({3: Fraction(-1, 2)}, {3: Fraction(-1, 2)}, {3: Fraction(-1, 2)})
+    """
+    if not cover.optimal:
+        return None
+    alpha, e = cover.exponent, cover.lengths
+    rows = [m for m, weight in enumerate(cover.weights) if weight > 0]
+    if any(sum(entry * length for entry, length in zip(cover.incidence[m], e, strict=True)) != 1 for m in rows):
+        return None
+    kept = [a for a, length in enumerate(e) if length]
+    shares = [_prime_powers(Fraction(cover.weights[m]) / alpha) for m in rows]
+    primes = sorted({prime for share in shares for prime in share})
+    solved = _least_norm([[Fraction(cover.incidence[m][a]) for a in kept] for m in rows],
+                         [[share.get(prime, Fraction(0)) for prime in primes] for share in shares])
+    if solved is None:
+        return None
+    tile = [{} for _ in e]
+    for column, a in enumerate(kept):
+        tile[a] = {prime: exponent for prime, exponent in zip(primes, solved[column], strict=True) if exponent}
+    return tuple(tile)
+
+
+def _prime_powers(number: Fraction) -> dict[int, Fraction]:
+    """Factor a positive rational into prime exponents."""
+    if number <= 0:
+        raise ValueError("a tile's shares are positive rationals")
+    exponents = {}
+    for value, sign in ((number.numerator, 1), (number.denominator, -1)):
+        prime = 2
+        while value > 1:
+            while value % prime == 0:
+                exponents[prime] = exponents.get(prime, Fraction(0)) + sign
+                value //= prime
+            prime += 1 if prime == 2 else 2
+    return {prime: Fraction(exponent) for prime, exponent in exponents.items() if exponent}
+
+
+def _least_norm(rows: Sequence[Sequence[Fraction]], targets: Sequence[Sequence[Fraction]]) -> list[list[Fraction]] | None:
+    """Return the least-norm solution of ``rows * unknowns = targets`` exactly, or ``None`` when there is none.
+
+    Least norm is the smallest sum of squares over all right-hand sides at
+    once, which for a common matrix is the solution orthogonal to the kernel.
+    """
+    width = len(rows[0]) if rows else 0
+    span = len(targets[0]) if targets else 0
+    reduced = [[Fraction(x) for x in row] + [Fraction(t) for t in target] for row, target in zip(rows, targets, strict=True)]
+    pivots: list[int] = []
+    rank = 0
+    for column in range(width):
+        pivot = next((r for r in range(rank, len(reduced)) if reduced[r][column] != 0), None)
+        if pivot is None:
+            continue
+        reduced[rank], reduced[pivot] = reduced[pivot], reduced[rank]
+        scale = reduced[rank][column]
+        reduced[rank] = [x / scale for x in reduced[rank]]
+        for r in range(len(reduced)):
+            if r != rank and reduced[r][column] != 0:
+                factor = reduced[r][column]
+                reduced[r] = [x - factor * y for x, y in zip(reduced[r], reduced[rank])]
+        pivots.append(column)
+        rank += 1
+    if any(all(x == 0 for x in row[:width]) and any(row[width:]) for row in reduced):
+        return None
+    free = [c for c in range(width) if c not in pivots]
+    basis = []
+    for f in free:
+        vector = [Fraction(0)] * width
+        vector[f] = Fraction(1)
+        for r, c in enumerate(pivots):
+            vector[c] = -reduced[r][f]
+        basis.append(vector)
+    result = []
+    for i in range(width):
+        if i in pivots:
+            result.append([reduced[pivots.index(i)][width + k] for k in range(span)])
+        else:
+            result.append([Fraction(0)] * span)
+    for k in range(span):
+        if basis:
+            target = [result[i][k] for i in range(width)]
+            gram = [[sum(x * y for x, y in zip(u, v)) for v in basis] for u in basis]
+            coefficients = _solve_square(gram, [sum(n * t for n, t in zip(vector, target)) for vector in basis])
+            for i in range(width):
+                result[i][k] -= sum(c * vector[i] for c, vector in zip(coefficients, basis, strict=True))
+    return result
+
+
+def _solve_square(rows: Sequence[Sequence[Fraction]], values: Sequence[Fraction]) -> list[Fraction]:
+    """Solve a square rational system with a unique solution."""
+    width = len(values)
+    reduced = [[Fraction(x) for x in row] + [Fraction(value)] for row, value in zip(rows, values, strict=True)]
+    for column in range(width):
+        pivot = next(r for r in range(column, width) if reduced[r][column] != 0)
+        reduced[column], reduced[pivot] = reduced[pivot], reduced[column]
+        scale = reduced[column][column]
+        reduced[column] = [x / scale for x in reduced[column]]
+        for r in range(width):
+            if r != column and reduced[r][column] != 0:
+                factor = reduced[r][column]
+                reduced[r] = [x - factor * y for x, y in zip(reduced[r], reduced[column])]
+    return [row[width] for row in reduced]
+
+
+def _exact_vector(values: Sequence[Fraction | int | str], role: str) -> tuple[Fraction, ...]:
+    """Freeze a sequence into exact rationals, refusing floats and Booleans."""
+    exact = []
+    for value in values:
+        if isinstance(value, (float, bool)):
+            raise ValueError(f"{role} are exact rationals, not {value!r}")
+        exact.append(Fraction(value))
+    return tuple(exact)
+
+
+def _exact_matrix(incidence: Sequence[Sequence[int]]) -> tuple[tuple[int, ...], ...]:
+    """Freeze an incidence matrix into tuples of nonnegative integers."""
+    if not incidence:
+        raise ValueError("an incidence matrix has at least one access")
+    rows = []
+    for row in incidence:
+        if any(isinstance(entry, bool) or not isinstance(entry, int) or entry < 0 for entry in row):
+            raise ValueError(f"incidence entries are counts of dependences, nonnegative integers, not {row!r}")
+        rows.append(tuple(row))
+    if any(len(row) != len(rows[0]) for row in rows):
+        raise ValueError("an incidence matrix is rectangular")
+    return tuple(rows)
+
+
+def optimal_cover(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction] | None = None, *, solver=None) -> Cover | None:
+    """Ask the cover proposer for the least-weight cover of an incidence and admit it only through the exact check.
+
+    ``None`` is returned when no cover exists, as when an axis appears in no
+    access. A proposer whose pair fails the check is refused and never
+    repaired.
+
+    >>> gemm = ((1, 0, 1), (0, 1, 1), (1, 1, 0))
+    >>> optimal_cover(gemm).weights, optimal_cover(gemm).proposer
+    ((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), 'vertex enumeration')
+    >>> optimal_cover(((0,), (0,), (0,))) is None
+    True
+    """
+    rows = _exact_matrix(incidence)
+    h = (Fraction(1),) * len(rows[0]) if powers is None else _exact_vector(powers, "work powers")
+    if len(h) != len(rows[0]):
+        raise ValueError(f"expected one work power per axis, not {len(h)} for {len(rows[0])} axes")
+    if not h:
+        return None  # A statement without axes does one update; no cover bounds it.
+    name, proposer = cover_proposer(solver)
+    answer = ask(proposer, rows, h)
+    if answer is None:
+        return None
+    return Cover.certify(rows, h, *answer, name)
+
+
+def cover_family(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction] | None = None, *, solver=None) -> tuple[Cover, ...]:
+    """List the certified covers a report evaluates for one incidence: the optimal one, then the equal half weights when they cover.
+
+    The least exponent is an asymptotic statement: at a small budget a
+    looser cover can give the smaller work cap, so both are evaluated and
+    the strongest term kept. The half weights are checked for coverage
+    only; when they coincide with the optimal cover they are not repeated.
+
+    >>> gemm = ((1, 0, 1), (0, 1, 1), (1, 1, 0))
+    >>> [(cover.weights, cover.proposer) for cover in cover_family(gemm)]
+    [((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), 'vertex enumeration')]
+    >>> dot = ((1,), (1,), (0,))  # a[k] * b[k] reduced over k: the optimal cover needs no s, the half weights cover k twice.
+    >>> [(cover.weights, cover.exponent, cover.optimal) for cover in cover_family(dot)]
+    [((Fraction(1, 2), Fraction(1, 2), Fraction(0, 1)), Fraction(1, 1), True), ((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), Fraction(3, 2), False)]
+    >>> ritj = ((1, 1, 1), (0, 1, 1), (1, 0, 0))  # E[p,i,j], D[i,j], V[p]: the optimal cover needs no D or V.
+    >>> [(cover.weights, cover.exponent, cover.optimal) for cover in cover_family(ritj)]
+    [((Fraction(1, 1), Fraction(0, 1), Fraction(0, 1)), Fraction(1, 1), True), ((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), Fraction(3, 2), False)]
+    >>> cover_family(((0,), (0,), (0,)))
+    ()
+    """
+    optimal = optimal_cover(incidence, powers, solver=solver)
+    family = [] if optimal is None else [optimal]
+    h = (Fraction(1),) * len(incidence[0]) if powers is None else _exact_vector(powers, "work powers")
+    equal = (Fraction(1, 2),) * len(incidence)
+    if all(sum(weight * row[a] for weight, row in zip(equal, incidence, strict=True)) >= power
+           for a, power in enumerate(h)):
+        if optimal is None or equal != optimal.weights:
+            family.append(Cover.certify(incidence, h, equal, None, "equal half weights"))
+    return tuple(family)

@@ -7,10 +7,10 @@
 """
 
 from .analyze import (
-    Candidate, CompulsoryCertificate, Group, Infeasible, Miss, NoFit, Report, Strategy, analyze_io,
+    Candidate, Certificate, Group, Infeasible, Miss, NoFit, Report, SoapReference, StatementCertificate, Strategy, analyze_io,
 )
-from .bounds import PhaseBound, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
-from .covers import WorkCap, uncovered_axes
+from .bounds import PhaseBound, Stop, cover_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
+from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
     AccessEdge, DagExcerpt, Dependency, SymbolicGraph, dependency_excerpt, each_intermediate_feeds_one_consumer,
@@ -28,17 +28,21 @@ from .schedules import (
     STRATEGIES, StatementOrder, best_feasible_candidate_by_replay, box_updates, candidate_orders,
     emit_moves_for_grouped_updates, least_cost, replay_candidates, schedule_in_statement_order,
 )
+from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
-    "Access", "AccessEdge", "Candidate", "CompulsoryCertificate", "DagExcerpt", "Dependency", "Group", "Infeasible",
-    "Miss", "Move", "NoFit", "Point", "Program", "Replay", "Report", "Statement", "StatementOrder",
-    "STRATEGIES", "Strategy", "SymbolicGraph", "Threshold", "Word", "analyze_io",
+    "Access", "AccessEdge", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt", "Dependency", "Group",
+    "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Point", "Program", "PROPOSERS", "Replay", "Report",
+    "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
+    "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
     "best_feasible_candidate_by_replay", "box_updates", "candidate_orders", "candidate_schedules", "consume_each_h",
+    "cover_counts", "cover_family", "cover_proposer",
     "dependency_excerpt",
     "emit_moves_for_grouped_updates", "fusion", "gemm", "least_cost", "legal_orders", "live_counts",
-    "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "peak_histogram", "phase_bound",
-    "phase_bounds", "phase_local_holds", "recompute_h_after_split", "recompute_h_in_place", "recompute_x_in_box",
-    "replay", "replay_candidates", "reuse_each_x_across_rows", "schedule_in_statement_order",
-    "store_x_then_tile_u", "symbolic_graph", "three_projection_bound", "tile_gemm_output", "uncovered_axes", "WorkCap",
+    "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
+    "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
+    "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows",
+    "schedule_in_statement_order", "store_x_then_tile_u", "symbolic_graph", "tensor_weights", "three_projection_bound",
+    "tile_constants", "tile_gemm_output", "uncovered_axes", "WorkCap",
     "each_intermediate_feeds_one_consumer",
 ]
