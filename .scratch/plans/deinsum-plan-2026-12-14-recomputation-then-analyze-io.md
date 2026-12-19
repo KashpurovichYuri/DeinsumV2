@@ -2,7 +2,8 @@
 
 Agreed on 2026-12-14; updated on 2026-12-19 after the pre-08 review, and on the same day in
 section 7 (the 08/02 decisions) and [section 8](#8-after-the-baseline-analysis) (one question
-for every contraction, the measured regimes and the stages after 08). Sections 2–6
+for every contraction, the measured regimes and the stages after 08), and on 2026-12-20 in
+section 8 (the order of the stages after 09). Sections 2–6
 record the design and work leading up to 08. Milestones 06 and 07 are closed;
 the [handoff](../HANDOFF.md#review-of-the-pre-08-corrections) records the verified revisions.
 
@@ -384,10 +385,11 @@ The stages that follow share this shape. The RI paper's other five sequences are
   [03](../tickets/08-analyze-io/03-statement-groups.md) for statement groups and
   [04](../tickets/08-analyze-io/04-shared-products.md) for shared products, each checked
   against the pinned DaCe records where they exist.
-- **Stage 2, [09 — the RI contraction sequences](../specs/09-ri-sequences.md):** the six sequences of the RI paper, raw and transformed, for Coulomb, for exchange and for both, declared on the paper's paths and analyzed through the same call, transformed first. The threshold $S_0$ and the excess $\Delta(S)$ become one reported ingredient with a certificate, and the earlier examples report their thresholds too.
-- **Stage 3, after 09:** the transform (Eq. 8, Algorithm 3) as a program of its own, a GEMM-like stage; permutational symmetry and triangular domains; the SCF loop that repeats the builds. The RI paper's algorithms are the schedules to replay; no SOAP record exists for them.
-- **Stage 4, deferred:** Lean certificate checking, a combined work and traffic cost model,
-  a MATLAB comparison and distributed execution.
+- **Stage 2, [09 — the RI contraction sequences](../specs/09-ri-sequences.md), its transformed tickets:** the six sequences of the RI paper, raw and transformed, for Coulomb, for exchange and for both, declared on the paper's paths and analyzed through the same call; the thresholds of `TJ`, `TK` and `TJK`, the excess below them and the earlier examples' thresholds, so that $S_0$ and $\Delta(S)$ become one reported ingredient with a certificate. The two raw tickets, 05 and 07, move behind Stage 3 by the user's ordering of 2026-12-20.
+- **Stage 3, distributed execution on the transformed sequences:** specified with `to-spec` while Stage 2 is implemented. The paper splits the auxiliary index across processes, so a rank's program is the declared sequence at local extents and the new quantity is communication. Abstractions are settled first: the pinned DaCe code's process grids and local domains are reviewed as [08/02](../tickets/08-analyze-io/02-projections-and-tile.md) reviewed the rest, each concept taken, taken with change or refused. The shared Fock accumulator belongs here: the paper reduces $J$ and $K$ in two all-reduces, and one accumulator would need one.
+- **Stage 4, after the raw tickets of 09:** the transform (Eq. 8, Algorithm 3) as a program of its own, a GEMM-like stage; permutational symmetry and triangular domains; the SCF loop that repeats the builds. The RI paper's algorithms are the schedules to replay; no SOAP record exists for them.
+- **Stage 5, deferred:** Lean certificate checking, a combined work and traffic cost model
+  and a MATLAB comparison.
 
 **Joint MTTKRP budget (a strengthening after 08/04, independent of milestone 09).** For the canonical declaration with
 distinct tensors, let $n_t,n_u$ count the charged address unions across both supply classes,
@@ -436,5 +438,6 @@ spec: identify the GEMM-like stage and its cover on the chosen path. The Irbis `
 (14,703 s transform, 6,553 s RI-K, 3,213 s RI-TK, 34 s RI-J/TJ) motivate later targets;
 they measure the paper's implementation, not transfers in the dense sequential model.
 Reassociation or split reductions would need their own arithmetic semantics and accounting
-for partial-sum storage and combine operations. Distributed execution, Lean certificate
-checking, a combined work/traffic objective and a MATLAB comparison also remain deferred.
+for partial-sum storage and combine operations. Lean certificate checking, a combined
+work/traffic objective and a MATLAB comparison also remain deferred; distributed execution
+does not, by the ordering of 2026-12-20 in the stages above.

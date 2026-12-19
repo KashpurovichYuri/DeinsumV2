@@ -4,9 +4,9 @@
 
 **Spec:** [09 — RI contraction sequences](../../specs/09-ri-sequences.md)
 
-**Blocked by:** [03 — Prove, report and attain the RI-TK and RI-TJK thresholds](03-thresholds-of-ri-tk-and-ri-tjk.md).
+**Blocked by:** [03 — Prove, report and attain the RI-TK and RI-TJK thresholds](03-thresholds-of-ri-tk-and-ri-tjk.md), and the closure of the distributed milestone that follows this milestone's transformed tickets.
 
-**Status:** blocked by 03.
+**Status:** deferred behind the distributed milestone by the user's ordering of 2026-12-20; blocked by 03.
 
 - [ ] `report.threshold` reproduces the tiny exact thresholds: `J` needs 12, 17 and 22 words at two AOs and one occupied orbital for `P=2, 3, 4`, and 22 at three AOs and `P=2`; `K` needs 8, 11, 13 and 11 at the same four points; `JK` needs 12 at `2, 2, 1`.
 - [ ] The claim `PM+P+2` for `J` is proved by a cut or corrected with a counterexample: the metric step needs every `V` complete before any `W`, so the integrals stay resident until the last update of `J`.
