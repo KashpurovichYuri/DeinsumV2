@@ -2,8 +2,8 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from itertools import chain, product
+from dataclasses import dataclass, field
+from itertools import chain, combinations, product
 from typing import TypeVar
 
 from .model import Move, Point, Program, Word
@@ -54,7 +54,8 @@ def emit_moves_for_grouped_updates(
     word of a named tensor is released after a use once its next use in the
     group differs in an axis of the span, and loaded again there. A tensor
     that is not named keeps the first-to-last-touch rule, so ``hold=None``
-    gives the same trace as before this keyword existed.
+    gives the same trace as before this keyword existed, and so does the
+    empty span ``""``, which no use can leave.
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
@@ -70,6 +71,8 @@ def emit_moves_for_grouped_updates(
     [('load', 0), ('load', 1), ('drop', 0), ('drop', 1)]
     >>> v_moves(hold={"v": "j"})  # The next use is at another j: release, then load again.
     [('load', 0), ('drop', 0), ('load', 1), ('drop', 1), ('load', 0), ('drop', 0), ('load', 1), ('drop', 1)]
+    >>> v_moves(hold={"v": ""}) == v_moves()  # The empty span narrows nothing.
+    True
     """
     permitted = resolve_rule(program, recomputation)
     return _emit_groups(program, groups, preload, permitted, hold)
@@ -145,7 +148,7 @@ def _uses_within(program: Program, groups: Sequence[Sequence[Point]], spans: Map
             kinds.setdefault(dest, "fresh" if program.reduction_step(point) == 0 else "read")
             for word, kind in kinds.items():
                 axes = spans.get(word.array)
-                if axes:
+                if axes is not None:  # The empty span records no coordinates: every next use lies within it.
                     coordinates = dict(zip(program.axes[point.statement], point.indices, strict=True))
                     if not set(axes) <= coordinates.keys():
                         raise ValueError(f"span {axes!r} of {word.array} names an axis that statement {point.statement!r} does not have")
@@ -274,7 +277,21 @@ class BoxOrder:
     the boxes, one group each, so an intermediate the boxed statement reads
     is stored and loaded back. The memory moves do not depend on the rule.
 
-    >>> from deinsum import gemm, replay
+    ``supply`` names an intermediate that only the boxed statement reads.
+    Its statement then does not run before the boxes, and each box makes
+    every word of it that the box's updates read once, right before the
+    first update that reads it, so no word is stored. Within a step the
+    free axes nest in ``within_step``, the declared order by default;
+    ``candidate_orders`` puts the axes that index the supply outermost, so
+    one made word feeds the updates that read it in a run. Making the supply
+    again needs a rule that permits it, unless no free axis that the supply
+    does not index is cut into several blocks.
+
+    ``hold`` narrows residency in every group of the order with one span
+    per tensor, as the emitter does; the empty span keeps a tensor's words
+    from first to last touch.
+
+    >>> from deinsum import gemm, mttkrp, replay
     >>> p = gemm(2, 3, 2)
     >>> order = BoxOrder("C", {"i": 1, "j": 2})
     >>> order.label
@@ -285,41 +302,96 @@ class BoxOrder:
     Traceback (most recent call last):
         ...
     ValueError: box sides are positive integers, one per free axis of the statement
+    >>> q = mttkrp(2, 2, 2, 2)
+    >>> data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+    >>> again = BoxOrder("u", {"i": 2, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
+    >>> again.label
+    'u in boxes of i by 2, l by 1, x made in the box, w held for jk'
+    >>> replay(q, data, 5, again.trace(q))
+    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=28, writes=4, peak=5, updates=24)
+    >>> BoxOrder("u", {"i": 2, "l": 1}, supply="t").trace(q)
+    Traceback (most recent call last):
+        ...
+    ValueError: a box makes again an intermediate, not 't': it is an input
     """
 
     statement: str
     sides: Mapping[str, int]
+    supply: str | None = None  # The intermediate each box makes again; None reads it back.
+    hold: Mapping[str, str] = field(default_factory=dict)  # A span per tensor; "" holds from first to last touch.
+    within_step: str | None = None  # The nesting of the free axes inside a step; None is the declared order.
 
     def __post_init__(self) -> None:
-        """Check that the sides are positive integers over at least one axis."""
+        """Check that the sides are positive integers, the supply a name and each span a string of axes."""
         if not self.sides or any(type(side) is not int or side < 1 for side in self.sides.values()):
             raise ValueError("box sides are positive integers, one per free axis of the statement")
+        if self.supply is not None and (not isinstance(self.supply, str) or not self.supply):
+            raise ValueError("the supply of a box is the name of an intermediate, or None")
+        if any(not isinstance(axes, str) or len(axes) != len(set(axes)) for axes in self.hold.values()):
+            raise ValueError("a span is a string of distinct axes; the empty string holds from first to last touch")
 
     @property
     def label(self) -> str:
-        """Name the order by its statement and its side lengths."""
-        return f"{self.statement} in boxes of " + ", ".join(f"{axis} by {side}" for axis, side in self.sides.items())
+        """Name the order by its statement, its side lengths, its supply and its spans."""
+        parts = [f"{self.statement} in boxes of " + ", ".join(f"{axis} by {side}" for axis, side in self.sides.items())]
+        if self.supply is not None:
+            parts.append(f"{self.supply} made in the box")
+        parts += [f"{tensor} held for {axes}" for tensor, axes in self.hold.items() if axes]  # The empty span narrows nothing.
+        return ", ".join(parts)
 
     def trace(self, program: Program) -> Iterator[Move | Point]:
         """Make a fresh trace: the other statements in statement order, the boxed statement box by clipped box."""
         if self.statement not in program.statements:
             raise ValueError(f"unknown statement {self.statement!r}; the program declares {tuple(program.statements)}")
+        made = self._check_supply(program)
         names = tuple(program.statements)
         position = names.index(self.statement)
-        groups = [program.points(name) for name in names[:position]]
+        groups = [program.points(name) for name in names[:position] if name != made]
         groups += list(self.boxes(program))
         groups += [program.points(name) for name in names[position + 1:]]
-        return emit_moves_for_grouped_updates(program, groups)
+        return emit_moves_for_grouped_updates(program, groups, hold=self.hold or None)
+
+    def _check_supply(self, program: Program) -> str | None:
+        """Check that the supply is an intermediate that only the boxed statement reads, and name its statement."""
+        if self.supply is None:
+            return None
+        readers = tuple(name for name, statement in program.statements.items()
+                        if self.supply in (statement.left.name, statement.right.name))
+        if self.supply not in program.intermediates:
+            raise ValueError(f"a box makes again an intermediate, not {self.supply!r}: it is "
+                             + ("a final output" if self.supply in program.outputs else "an input"))
+        if self.statement not in readers:
+            raise ValueError(f"statement {self.statement!r} does not read {self.supply!r}, so a box of it cannot make it again")
+        if readers != (self.statement,):
+            raise ValueError(f"a box makes again only an intermediate that it alone reads: {self.supply!r} is read by "
+                             f"{', '.join(readers)}")
+        return self.supply
 
     def boxes(self, program: Program) -> Iterator[tuple[Point, ...]]:
         """Yield each clipped box's updates, tiling the free axes from zero in steps of the sides."""
-        statement = program.statements[self.statement]
-        free = [axis for axis in program.axes[self.statement] if axis not in statement.reduction]
+        free = [axis for axis in program.axes[self.statement] if axis not in program.statements[self.statement].reduction]
         if set(self.sides) != set(free):
             raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {self.statement}")
         for starts in product(*(range(0, program.extents[axis], self.sides[axis]) for axis in free)):
             box = {axis: range(start, start + self.sides[axis]) for axis, start in zip(free, starts, strict=True)}
-            yield tuple(box_updates(program, self.statement, box))
+            yield tuple(self._box_group(program, box))
+
+    def _box_group(self, program: Program, box: Mapping[str, range]) -> Iterator[Point]:
+        """Yield one box's updates, making each word of the supply that they read once before its first reader."""
+        updates = box_updates(program, self.statement, box, within_step=self.within_step)
+        if self.supply is None:
+            yield from updates
+            return
+        statement = program.statements[self.statement]
+        reads = tuple(access for access in (statement.left, statement.right) if access.name == self.supply)
+        made = set()
+        for point in updates:
+            for access in reads:
+                word = Word(access.name, access.coordinates(point.indices, program.axes[self.statement]))
+                if word not in made:
+                    yield from (program.producer(word, step) for step in range(program.reduction_lengths[word.array]))
+                    made.add(word)
+            yield point
 
 
 # The strategies a report can offer, and the orders every declaration supports, in tie-breaking order.
@@ -354,6 +426,83 @@ def box_sides(program: Program, name: str, reference: Mapping[str, int] | None =
     return sides
 
 
+def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[Mapping[str, str], ...]:
+    """List the span variants a box of one statement tries: for each input whose uses straddle steps, one step or none.
+
+    The inputs are those the box reads: the statement's operands and, when
+    the box makes ``supply`` again, its statement's operands. An input whose
+    access lacks an axis of the statement's reduction is read at several
+    steps, so holding it for one step releases it between them; an access
+    with every reduction axis is read within one step and cannot be
+    narrowed. A span names the reduction axes, so it is offered only where
+    every statement reading the input inside the box has them. The variants
+    are the subsets of the inputs offered, none first, then singletons in
+    declaration order, then the rest; the empty mapping holds every input
+    from first to last touch.
+
+    >>> from deinsum import fusion, gemm, mttkrp
+    >>> box_spans(mttkrp(8, 8, 8, 8), "u", "x")  # t[i,j,k] is read within one step; v[j,l] and w[k,l] straddle steps.
+    ({}, {'v': 'jk'}, {'w': 'jk'}, {'v': 'jk', 'w': 'jk'})
+    >>> box_spans(mttkrp(8, 8, 8, 8), "u")
+    ({},)
+    >>> box_spans(gemm(8, 8, 8), "C"), box_spans(fusion(2, 2, 2), "y", "h")  # v[k] is read by h at every step j of y.
+    (({},), ({}, {'v': 'j'}))
+    """
+    statement = program.statements[name]
+    step = statement.reduction
+    readers = [statement] + ([program.statements[supply]] if supply is not None else [])
+    offered = {}
+    for reader in readers:
+        for access in (reader.left, reader.right):
+            if set(step) <= set(access.axes) or not set(step) <= set(program.axes[reader.output.name]):
+                continue
+            offered.setdefault(access.name, step)
+    names = tuple(offered)
+    return tuple({tensor: offered[tensor] for tensor in chosen} for size in range(len(names) + 1) for chosen in combinations(names, size))
+
+
+def supplies(program: Program, name: str) -> tuple[str, ...]:
+    """List the intermediates a box of one statement may make again: those it alone reads and that are not final outputs.
+
+    >>> from deinsum import fusion, gemm, mttkrp
+    >>> supplies(mttkrp(8, 8, 8, 8), "u"), supplies(fusion(2, 2, 2), "y"), supplies(gemm(2, 2, 2), "C")
+    (('x',), ('h',), ())
+    """
+    statement = program.statements[name]
+    return tuple(tensor for tensor in program.intermediates
+                 if tensor in (statement.left.name, statement.right.name)
+                 and tuple(reader for reader, other in program.statements.items() if tensor in (other.left.name, other.right.name))
+                 == (name,))
+
+
+def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: str) -> bool:
+    """Tell whether boxes of these sides make each word of the supply once: no free axis it does not index is cut.
+
+    The updates that read one word of the supply agree on the supply's axes,
+    so they lie in as many boxes as there are blocks along the free axes
+    the supply does not index.
+
+    >>> from deinsum import fusion, mttkrp
+    >>> p = mttkrp(8, 8, 8, 8)
+    >>> makes_once(p, "u", {"i": 4, "l": 1}, "x"), makes_once(p, "u", {"i": 8, "l": 2}, "x")  # x[j,k,l] leaves i free.
+    (False, True)
+    >>> makes_once(fusion(8, 8, 8), "y", {"i": 1}, "h")  # h[i,j] leaves no free axis of y free.
+    True
+    """
+    statement = program.statements[name]
+    access = next(access for access in (statement.left, statement.right) if access.name == supply)
+    free = [axis for axis in program.axes[name] if axis not in statement.reduction and axis not in access.axes]
+    return all(sides[axis] >= program.extents[axis] for axis in free)
+
+
+def _nesting(program: Program, name: str, supply: str) -> str:
+    """Order the free axes inside a step: those that index the supply first, so one made word feeds a run of updates."""
+    statement = program.statements[name]
+    access = next(access for access in (statement.left, statement.right) if access.name == supply)
+    free = [axis for axis in program.axes[name] if axis not in statement.reduction]
+    return "".join(axis for axis in free if axis in access.axes) + "".join(axis for axis in free if axis not in access.axes)
+
+
 def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrder] | None = None) -> tuple[Order, ...]:
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
@@ -364,13 +513,30 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     reference tile ``tiles`` gives for it when one was derived, in ascending
     sides and declared statement order. A statement without a reduction, or
     without a free axis, has nothing to stream inside a box and gets none.
-    A tie between candidates goes to the earlier order.
+    Each box is stored first, then makes again each intermediate it alone
+    reads (``supplies``), the axes that index it nesting outermost, and
+    each comes with every span variant of ``box_spans``. A box that makes
+    its supply again repeats work unless ``makes_once`` holds, so the
+    recompute family gets all of them and the reuse family only those that
+    repeat nothing. A tie between candidates goes to the earlier order.
 
-    >>> from deinsum import gemm
+    >>> from deinsum import gemm, mttkrp
     >>> p = gemm(8, 8, 8)
     >>> orders = candidate_orders(p, "reuse", {"C": BoxOrder("C", {"i": 2, "j": 2})})
     >>> [order.label for order in orders][:4]
     ['statement order, store and release', 'statement order, retain intermediates', 'C in boxes of i by 1, j by 1', 'C in boxes of i by 1, j by 2']
+    >>> len(orders), len(candidate_orders(p, "recompute"))
+    (18, 18)
+    >>> q = mttkrp(8, 8, 8, 8)
+    >>> again = candidate_orders(q, "recompute")
+    >>> len(again)  # Two statement orders, then sixteen boxes, each stored and made again under four spans.
+    82
+    >>> [order.label for order in again][2:6]
+    ['u in boxes of i by 1, l by 1', 'u in boxes of i by 1, l by 1, x made in the box', 'u in boxes of i by 1, l by 1, x made in the box, v held for jk', 'u in boxes of i by 1, l by 1, x made in the box, w held for jk']
+    >>> again[5].within_step  # l indexes x[j,k,l] and nests outside i, so one made x feeds a column's rows.
+    'li'
+    >>> len(candidate_orders(q, "reuse"))  # No side reaches the i extent, so every such box repeats x.
+    18
     >>> candidate_orders(p, "spill")
     Traceback (most recent call last):
         ...
@@ -384,7 +550,14 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
         sides = box_sides(program, name, reference[name].sides if name in reference else None) if statement.reduction else {}
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             for lengths in product(*sides.values()):
-                orders.append(BoxOrder(name, dict(zip(sides, lengths, strict=True))))
+                box = dict(zip(sides, lengths, strict=True))
+                for spans in box_spans(program, name):
+                    orders.append(BoxOrder(name, box, hold=spans))
+                for supply in supplies(program, name):
+                    nesting = _nesting(program, name, supply)
+                    if strategy == "recompute" or makes_once(program, name, box, supply):
+                        for spans in box_spans(program, name, supply):
+                            orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
     return tuple(orders)
 
 

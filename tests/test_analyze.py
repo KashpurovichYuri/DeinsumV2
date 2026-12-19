@@ -7,6 +7,7 @@ from deinsum import (
     Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, gemm,
     mttkrp, replay,
 )
+from deinsum.kernels.mttkrp import recompute_x_in_box
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -82,6 +83,62 @@ class AnalyzeIoTests(unittest.TestCase):
         run = replay(q, data, 8, trace)
         self.assertEqual(run.outputs, {"C": [[sum((i + k) * (k + 2 * j) for k in range(4)) for j in range(5)] for i in range(3)]})
         self.assertEqual((run.traffic, run.peak), (chosen.counted.traffic, chosen.counted.peak))
+        # The empty span is decided to narrow nothing: a tensor named with it stays from first to last touch, as if unnamed.
+        r = gemm(1, 2, 1)
+        named = BoxOrder("C", {"i": 1, "j": 1}, hold={"A": ""})
+        self.assertEqual((named.label, list(named.trace(r))), ("C in boxes of i by 1, j by 1", list(BoxOrder("C", {"i": 1, "j": 1}).trace(r))))
+        # A box may make the intermediate it alone reads again inside it. The axes that index the intermediate nest outermost
+        # within a step, and an input may be held for one step. The winner of the hand schedules at 8^4 is this order, trace
+        # for trace: 5,312 transfers in seven words and 5,120 updates, where each stored box needs 73 words for x's own
+        # statement group and the same box without the span needs fifteen.
+        p = mttkrp(8, 8, 8, 8)
+        winner = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
+        self.assertEqual((winner.label, winner.within_step), ("u in boxes of i by 4, l by 1, x made in the box, w held for jk", "li"))
+        self.assertEqual(list(winner.trace(p)), list(recompute_x_in_box(p, 4, 1, hold={"w": "jk"})))
+        ones = [[1] * 8 for _ in range(8)]
+        run = replay(p, {"t": [[[1] * 8 for _ in range(8)] for _ in range(8)], "v": ones, "w": ones}, 8, winner.trace(p))
+        self.assertEqual((run.outputs, run.traffic, run.peak, run.updates), ({"u": [[64] * 8 for _ in range(8)]}, 5312, 7, 5120))
+        bare = BoxOrder("u", {"i": 4, "l": 1}, supply="x", within_step="li")
+        counted = [replay(p, None, p.total_words, order.trace(p)).peak for order in (BoxOrder("u", {"i": 1, "l": 4}), bare)]
+        self.assertEqual(counted, [73, 15])
+        # The family selects that order as best in the supplied family: at 8 by 3 by 3 by 3, where it replays in two
+        # seconds, it wins at seven and eight words. The family holds the two statement orders, twelve boxes, each stored
+        # and made again under four spans: t[i,j,k] is read within one step, so v and w are the tensors a span can narrow.
+        q = mttkrp(8, 3, 3, 3)
+        ones = [[1] * 3 for _ in range(3)]
+        data = {"t": [[[1] * 3 for _ in range(3)] for _ in range(8)], "v": ones, "w": ones}
+        for capacity in (7, 8):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(q, capacity=capacity)
+                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [14, 62])  # No supplied box repeats nothing.
+                self.assertEqual(report.strategies[1].orders[5].within_step, "li")
+                chosen = report.candidate()
+                self.assertIsInstance(chosen, Candidate)
+                self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                                 ("recompute", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 312, 7, 270))
+                run = replay(q, data, capacity, report.candidate_trace(), recomputation=report.recomputation)
+                self.assertEqual((run.outputs, run.traffic, run.peak), ({"u": [[9] * 3 for _ in range(8)]}, 312, 7))
+                self.assertGreaterEqual(run.traffic, report.lower_bound)
+        # A box that repeats nothing belongs to the compute-once family: with four rows the 4 by 1 box makes each x once
+        # and is selected under the strict rule at seven words, and nothing narrower is offered there. Where every box
+        # repeats x, the strict family offers none, and four words then give the structured no-fit; the default rule,
+        # which permits x again, fits the one-word box with w held.
+        tiny = mttkrp(4, 2, 2, 2)
+        strict = analyze_io(tiny, capacity=7, recomputation=False)
+        again = [order for order in strict.strategies[0].orders if isinstance(order, BoxOrder) and order.supply]
+        self.assertEqual(sorted((order.sides["i"], order.sides["l"]) for order in again), [(4, 1)] * 4 + [(4, 2)] * 4)  # Four spans each.
+        chosen = strict.candidate()
+        self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                         ("reuse", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 52, 7, 40))
+        narrow = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False)
+        self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in narrow.strategies[0].orders))
+        outcome = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False).candidate()
+        self.assertIsInstance(outcome, NoFit)
+        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
+                         [("statement order, store and release", 11), ("statement order, retain intermediates", 11), ("u in boxes of i by 1, l by 1", 6)])
+        chosen = analyze_io(mttkrp(8, 2, 2, 2), capacity=4).candidate()
+        self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                         ("recompute", "u in boxes of i by 1, l by 1, x made in the box, w held for jk", 176, 4, 128))
 
     def test_an_unfamiliar_exponent_one_statement_reports_its_floor_and_replays_a_box(self):
         # RI-TJ's first statement, Eq. 9 of the RI paper with the transformed integrals supplied: V[p] = sum_{i,j} E[p,i,j] D[i,j].
