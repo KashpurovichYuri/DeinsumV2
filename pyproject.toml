@@ -8,5 +8,8 @@ version = "0.1.0"
 description = "Sequential I/O analysis and replay for ordered dense contractions"
 requires-python = ">=3.10"
 
+[project.optional-dependencies]
+solver = ["scipy>=1.7"]
+
 [tool.setuptools.packages.find]
 where = ["src"]

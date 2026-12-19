@@ -478,7 +478,12 @@ def optimal_cover(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction]
     answer = ask(proposer, rows, h)
     if answer is None:
         return None
-    return Cover.certify(rows, h, *answer, name)
+    if answer[1] is None:
+        raise ValueError(f"{name} proposed no tile lengths, so no pair certifies the exponent; the cover is refused")
+    try:
+        return Cover.certify(rows, h, *answer, name)
+    except ValueError as refusal:
+        raise ValueError(f"{name} proposed a pair that fails the exact check and is refused: {refusal}") from refusal
 
 
 def cover_family(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction] | None = None, *, solver=None) -> tuple[Cover, ...]:
