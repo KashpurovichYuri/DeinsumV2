@@ -3,7 +3,10 @@
 from fractions import Fraction
 import unittest
 
-from deinsum import Access, Candidate, Infeasible, NoFit, Point, Program, Statement, Word, analyze_io, gemm, mttkrp, replay
+from deinsum import (
+    Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, gemm,
+    mttkrp, replay,
+)
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -52,6 +55,34 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value), (17, "compulsory floor", 17))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
 
+    def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
+        p = gemm(8, 8, 8)
+        report = analyze_io(p, capacity=8)
+        (group,) = report.groups
+        self.assertEqual((group.tile.statement, group.tile.sides), ("C", {"i": 2, "j": 2}))  # The reference tile sqrt(8), floored.
+        chosen = report.candidate()
+        self.assertIsInstance(chosen, Candidate)
+        self.assertIsInstance(chosen.order, BoxOrder)
+        self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                         ("C in boxes of i by 2, j by 2", 576, 7, 512))  # Best in the supplied family; the kernel tiler needs eight words.
+        ones = [[1] * 8 for _ in range(8)]
+        run = replay(p, {"A": ones, "B": ones}, 8, report.candidate_trace())
+        self.assertEqual((run.outputs, run.traffic, run.peak), ({"C": [[8] * 8 for _ in range(8)]}, 576, 7))
+        # An unequal product clips its last box at each edge: three rows and five columns in boxes of two and three.
+        q = gemm(3, 5, 4)
+        report = analyze_io(q, capacity=8)
+        self.assertEqual(report.groups[0].tile.sides, {"i": 2, "j": 2})  # The same reference tile sqrt(8), floored.
+        chosen = report.candidate()
+        self.assertIsInstance(chosen, Candidate)
+        boxes = [box for box in candidate_orders(q, "reuse") if isinstance(box, BoxOrder)]
+        self.assertEqual(len(boxes), 12)  # Sides one to four on i (capped at the extent three) and one to four on j.
+        trace = list(report.candidate_trace())
+        self.assertEqual(sum(isinstance(op, Point) for op in trace), q.work)
+        data = {"A": [[i + k for k in range(4)] for i in range(3)], "B": [[k + 2 * j for j in range(5)] for k in range(4)]}
+        run = replay(q, data, 8, trace)
+        self.assertEqual(run.outputs, {"C": [[sum((i + k) * (k + 2 * j) for k in range(4)) for j in range(5)] for i in range(3)]})
+        self.assertEqual((run.traffic, run.peak), (chosen.counted.traffic, chosen.counted.peak))
+
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
         for rule in (False, True, {"h": True}):
             with self.subTest(rule=rule):
@@ -60,7 +91,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
                 self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
-                                 ("statement order, store and release", 16, 5, 8))
+                                 ("h in boxes of i by 2", 16, 4, 8))  # The fallback's 16 transfers in four words, not five.
                 run = replay(weighted, data, 5, report.candidate_trace(), recomputation=report.recomputation)
                 self.assertEqual(run.outputs, {"score": 15})
                 self.assertLessEqual(report.lower_bound, run.traffic)
@@ -76,7 +107,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(list(report.candidate_trace()), list(report.candidate_trace()))
         for _ in range(2):
             run = replay(weighted, data, 5, report.candidate_trace(), recomputation=report.recomputation)
-            self.assertEqual((run.outputs, run.traffic, run.peak), ({"score": 15}, 16, 5))
+            self.assertEqual((run.outputs, run.traffic, run.peak), ({"score": 15}, 16, 4))
         self.assertIs(report.candidate(), report.candidate())  # Selected once, then kept.
 
     def test_an_update_that_cannot_fit_is_proved_infeasible_and_named(self):
@@ -90,19 +121,22 @@ class AnalyzeIoTests(unittest.TestCase):
         scalar = Program({}, [Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")], ("x",))
         self.assertIsInstance(analyze_io(scalar, capacity=2).candidate(), Candidate)
 
-    def test_a_capacity_no_generated_order_fits_is_a_no_fit_not_a_proof(self):
-        report = analyze_io(gemm(2, 2, 2), capacity=4)  # A three-word output tile fits here, so infeasibility is not proved.
-        outcome = report.candidate()
-        self.assertIsInstance(outcome, NoFit)
-        # In loop order i, j, k the update (0, 1, 0) finds A[0,0], B[0,0], A[0,1], B[1,0] resident, loads B[0,1] and creates C[0,1].
-        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses],
+    def test_a_capacity_the_statement_orders_miss_is_served_by_a_one_word_box(self):
+        p = gemm(2, 2, 2)
+        report = analyze_io(p, capacity=3)
+        chosen = report.candidate()
+        self.assertIsInstance(chosen, Candidate)  # A one-word output box fits three words, so infeasibility is not proved.
+        self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak),
+                         ("C in boxes of i by 1, j by 1", 20, 3))
+        # Both statement orders peak at six words: in loop order i, j, k the update (0, 1, 0) finds these six resident.
+        misses = tuple(Miss(order, replay(p, None, p.total_words, order.trace(p))) for order in candidate_orders(p, "reuse")[:2])
+        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in misses],
                          [("statement order, store and release", 6), ("statement order, retain intermediates", 6)])
-        self.assertEqual((outcome.misses[0].counted.resident_at_peak, outcome.misses[0].counted.peak_at),
+        self.assertEqual((misses[0].counted.resident_at_peak, misses[0].counted.peak_at),
                          ((Word("A", (0, 0)), Word("A", (0, 1)), Word("B", (0, 0)), Word("B", (0, 1)), Word("B", (1, 0)),
                            Word("C", (0, 1))), Point("C", (0, 1, 0))))
-        with self.assertRaisesRegex(ValueError, r"statement order, store and release peaks at 6 words with "
-                                                r"A\[0,0\], A\[0,1\], B\[0,0\], B\[0,1\], B\[1,0\], C\[0,1\] resident"):
-            report.candidate_trace()
+        outcome = NoFit(misses)
+        self.assertEqual([miss.order.label for miss in outcome.misses], ["statement order, store and release", "statement order, retain intermediates"])
 
     def test_strategies_follow_the_rule_and_an_unknown_one_is_refused(self):
         strict = analyze_io(weighted, capacity=5, recomputation=False)
@@ -116,9 +150,11 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual(report.recomputation, {"h": True})
                 self.assertEqual([report.candidate(s).strategy for s in ("reuse", "recompute")], ["reuse", "recompute"])
         (only,) = strict.strategies
-        self.assertEqual((only.lower_bound, only.hypotheses, [order.label for order in only.orders]),
-                         (12, (), ["statement order, store and release", "statement order, retain intermediates"]))
-        self.assertEqual(list(only.orders[0].trace(weighted)), list(strict.candidate_trace()))  # An order reaches its trace.
+        self.assertEqual((only.lower_bound, only.hypotheses), (12, ()))
+        self.assertEqual([order.label for order in only.orders], ["statement order, store and release",
+                                                                  "statement order, retain intermediates", "h in boxes of i by 1",
+                                                                  "h in boxes of i by 2"])  # score has no free axis to box.
+        self.assertEqual(list(only.orders[-1].trace(weighted)), list(strict.candidate_trace()))  # An order reaches its trace.
 
     def test_the_report_alone_does_not_enumerate_the_declaration(self):
         report = analyze_io(mttkrp(10**6, 10**6, 10**6, 10**6), capacity=8)  # t has 10**18 words.
@@ -137,10 +173,10 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.candidate().counted.traffic), (12, 16))
         run = replay(renamed, {"M": [[1, 2, 3], [4, 0, 1]], "q": [2, -1, 1], "r": [-1, 2]}, 5,
                      report.candidate_trace(), recomputation=report.recomputation)
-        self.assertEqual((run.outputs, run.traffic, run.peak), ({"total": 15}, 16, 5))
+        self.assertEqual((run.outputs, run.traffic, run.peak), ({"total": 15}, 16, 4))
         transposed = Program({"i": 2, "k": 3}, (
             Statement(Access("A", "ki"), Access("v", "k"), Access("h", "i"), "k"),
             Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i")), ("score",))
         report = analyze_io(transposed, capacity=5)
         run = replay(transposed, {"A": [[1, 4], [2, 0], [3, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5, report.candidate_trace())
-        self.assertEqual((report.lower_bound, run.outputs, run.traffic, run.peak), (12, {"score": 15}, 16, 5))
+        self.assertEqual((report.lower_bound, run.outputs, run.traffic, run.peak), (12, {"score": 15}, 16, 4))

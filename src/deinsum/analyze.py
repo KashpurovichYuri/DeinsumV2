@@ -9,7 +9,7 @@
 (12, 12, 'compulsory floor')
 >>> chosen = report.candidate()
 >>> chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak
-('reuse', 'statement order, store and release', 16, 5)
+('reuse', 'h in boxes of i by 2', 16, 4)
 >>> replay(weighted, {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5,
 ...        report.candidate_trace(), recomputation=report.recomputation).outputs
 {'score': 15}
@@ -25,7 +25,8 @@ from .covers import Cover, WorkCap, rational_power, tile_constants, tensor_weigh
 from .graphs import SymbolicGraph, symbolic_graph
 from .model import Access, Move, Point, Program, Word
 from .replay import Replay, Rule, describe_rule, resolve_rule
-from .schedules import STRATEGIES, StatementOrder, candidate_orders, least_cost, replay_candidates
+from .schedules import STRATEGIES, BoxOrder, StatementOrder, candidate_orders, least_cost, replay_candidates
+from .schedules import Order
 
 # The branches upstream's ``SoapStatement.solve`` returns through, named as its recorder names them.
 NO_FREE_SYMBOLS = "no_free_symbols"
@@ -125,7 +126,7 @@ class Group:
     >>> from deinsum import gemm
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
     >>> group.statements, [access.name for access in group.projections], group.tile
-    (('C',), ['A', 'B', 'C'], None)
+    (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}))
     >>> group.bound.value, [cover.proposer for cover in group.covers]
     (39, ['vertex enumeration'])
     """
@@ -135,7 +136,7 @@ class Group:
     explanation: str
     covers: tuple[Cover, ...]
     bound: PhaseBound | None
-    tile: None = None  # A tile type arrives with the box orders.
+    tile: BoxOrder | None = None  # The integer box nearest the continuous reference; the selected candidate may differ.
 
 
 @dataclass(frozen=True)
@@ -146,12 +147,12 @@ class Strategy:
     >>> (reuse,) = analyze_io(fusion(2, 3, 5), capacity=4, recomputation=False).strategies
     >>> reuse.name, reuse.lower_bound, reuse.hypotheses
     ('reuse', 40, ())
-    >>> [order.label for order in reuse.orders]
+    >>> [order.label for order in reuse.orders][:2]
     ['statement order, store and release', 'statement order, retain intermediates']
     """
 
     name: str
-    orders: tuple[StatementOrder, ...]
+    orders: tuple[Order, ...]
     lower_bound: int
     hypotheses: tuple[str, ...]
     certificate: Certificate
@@ -168,7 +169,7 @@ class Candidate:
     """
 
     strategy: str
-    order: StatementOrder
+    order: Order
     counted: Replay
 
 
@@ -176,15 +177,23 @@ class Candidate:
 class Miss:
     """Report one generated order that exceeded the capacity, with the words resident at its peak.
 
-    >>> from deinsum import gemm
-    >>> (miss, _) = analyze_io(gemm(2, 2, 2), capacity=4).candidate().misses
+    A report returns a ``NoFit`` of these when none of its orders fits. The
+    generated family gives every reduced statement with a free axis a box of
+    side one, which fits whenever one of its updates fits, so a report
+    reaches a no-fit outcome only when some statement has no such box and
+    its statement order misses.
+
+    >>> from deinsum import gemm, replay, schedule_in_statement_order
+    >>> p = gemm(2, 2, 2)
+    >>> trace = schedule_in_statement_order(p, release_between_statements=True)
+    >>> miss = Miss(StatementOrder(release=True), replay(p, None, p.total_words, trace))
     >>> miss.order.label, miss.counted.peak, miss.counted.peak_at
     ('statement order, store and release', 6, Point(statement='C', indices=(0, 1, 0)))
     >>> len(miss.counted.resident_at_peak)
     6
     """
 
-    order: StatementOrder
+    order: Order
     counted: Replay
 
 
@@ -192,10 +201,11 @@ class Miss:
 class NoFit:
     """Report that no generated order fits the capacity, which does not prove the program infeasible.
 
-    >>> from deinsum import gemm
-    >>> outcome = analyze_io(gemm(2, 2, 2), capacity=4).candidate()
-    >>> isinstance(outcome, NoFit), [miss.counted.peak for miss in outcome.misses]
-    (True, [6, 6])
+    >>> from deinsum import gemm, replay, schedule_in_statement_order
+    >>> p = gemm(2, 2, 2)
+    >>> misses = tuple(Miss(order, replay(p, None, p.total_words, order.trace(p))) for order in candidate_orders(p, "reuse")[:2])
+    >>> [miss.counted.peak for miss in misses]
+    [6, 6]
     """
 
     misses: tuple[Miss, ...]
@@ -243,7 +253,7 @@ class Report:
     (12, mappingproxy({'h': True}))
     >>> chosen = report.candidate()
     >>> chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak
-    ('reuse', 'statement order, store and release', 16, 5)
+    ('reuse', 'h in boxes of i by 2', 16, 4)
     >>> replay(weighted, {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5,
     ...        report.candidate_trace(), recomputation=report.recomputation).outputs
     {'score': 15}
@@ -258,7 +268,7 @@ class Report:
     soap_reference: tuple[SoapReference, ...]
     certificate: Certificate
     _impossible: Infeasible | None = field(repr=False, compare=False)
-    _counts: dict[str, list[tuple[StatementOrder, Replay]]] = field(default_factory=dict, repr=False, compare=False)
+    _counts: dict[str, list[tuple[Order, Replay]]] = field(default_factory=dict, repr=False, compare=False)
     _selections: dict[str | None, Outcome] = field(default_factory=dict, repr=False, compare=False)
 
     def candidate(self, strategy: str | None = None) -> Outcome:
@@ -285,11 +295,12 @@ class Report:
         (name, order), run = best
         return Candidate(name, order, run)
 
-    def _counts_of(self, strategy: str) -> list[tuple[StatementOrder, Replay]]:
+    def _counts_of(self, strategy: str) -> list[tuple[Order, Replay]]:
         """Count a strategy's orders without values under its rule, once, each replayed to the end so its peak is known."""
         if strategy not in self._counts:
             rule = False if strategy == "reuse" else self.recomputation
-            traces = ((order, order.trace(self.program)) for order in candidate_orders(self.program, strategy))
+            tiles = {group.tile.statement: group.tile for group in self.groups if group.tile is not None}
+            traces = ((order, order.trace(self.program)) for order in candidate_orders(self.program, strategy, tiles))
             self._counts[strategy] = replay_candidates(self.program, None, self.program.total_words, traces, recomputation=rule)
         return self._counts[strategy]
 
@@ -317,7 +328,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     (12, 'compulsory floor', ['reuse', 'recompute'])
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> report.lower_bound, report.certificate.claimed, [g.tile for g in report.groups]
-    (39, 'phase count of C', [None])
+    (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1})])
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
@@ -329,7 +340,8 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     reuse = _certificate(program, rule, analyzed, lambda statement: True)
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     premises = _premises(analyzed)
-    strategies = tuple(Strategy(name, candidate_orders(program, name), reuse.lower_bound if name == "reuse" else every.lower_bound,
+    tiles = {statement.group.tile.statement: statement.group.tile for statement in analyzed if statement.group.tile is not None}
+    strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), reuse.lower_bound if name == "reuse" else every.lower_bound,
                                 premises if name == "reuse" else (), reuse if name == "reuse" else every) for name in names)
     return Report(program, capacity, rule, every.lower_bound, tuple(statement.group for statement in analyzed), strategies,
                   tuple(statement.reference for statement in analyzed), every, _infeasible(program, capacity))
@@ -355,8 +367,22 @@ def _analyze(program: Program, name: str, capacity: int, solver, permitted: froz
                                        strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
     reference = _reference(program, name, capacity, counts)
     group = Group((name,), statement.accesses, _explain(program, certificate, reference, graph),
-                  tuple(count.cover for count in counts), strongest, None)
+                  tuple(count.cover for count in counts), strongest, _tile_order(program, name, reference))
     return _Analyzed(group, certificate, reference, not any(tensor in permitted for tensor in marked))
+
+
+def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrder | None:
+    """Propose the integer box nearest the continuous reference: each tile length floored and clipped, on a statement with a reduction.
+
+    >>> from deinsum import gemm
+    >>> _tile_order(gemm(8, 8, 8), "C", analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
+    BoxOrder(statement='C', sides={'i': 2, 'j': 2})
+    """
+    if reference.branch != SOLVER or reference.inner_tile is None or not program.statements[name].reduction:
+        return None
+    free = [axis for axis in program.axes[name] if axis not in program.statements[name].reduction]
+    return BoxOrder(name, {axis: max(1, min(program.extents[axis], reference.inner_tile[program.axes[name].index(axis)][1].numerator
+                                           // reference.inner_tile[program.axes[name].index(axis)][1].denominator)) for axis in free})
 
 
 def _premises(analyzed: tuple[_Analyzed, ...]) -> tuple[str, ...]:

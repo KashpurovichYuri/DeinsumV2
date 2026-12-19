@@ -258,30 +258,134 @@ class StatementOrder:
         return schedule_in_statement_order(program, release_between_statements=self.release)
 
 
+# Largest side of the boxes the candidate family tries around the reference tile, in any axis.
+BOX_SIDE = 4
+
+
+@dataclass(frozen=True)
+class BoxOrder:
+    """Visit one statement's updates box by box over its free axes, streaming the reduction steps, as one candidate order.
+
+    Boxes tile the free axes from zero in steps of ``sides``, one per free
+    axis, and are clipped at the extents. Each box is one group of the
+    emitter, visited reduction step by reduction step in the declared order,
+    so every output word receives its steps in order and the order is legal
+    wherever a box lies. The other statements run in statement order around
+    the boxes, one group each, so an intermediate the boxed statement reads
+    is stored and loaded back. The memory moves do not depend on the rule.
+
+    >>> from deinsum import gemm, replay
+    >>> p = gemm(2, 3, 2)
+    >>> order = BoxOrder("C", {"i": 1, "j": 2})
+    >>> order.label
+    'C in boxes of i by 1, j by 2'
+    >>> replay(p, {"A": [[1, 2], [3, 4]], "B": [[5, 6, 7], [8, 9, 10]]}, 6, order.trace(p))
+    Replay(outputs={'C': [[21, 24, 27], [47, 54, 61]]}, reads=20, writes=6, peak=4, updates=12)
+    >>> BoxOrder("C", {"i": 0, "j": 2})
+    Traceback (most recent call last):
+        ...
+    ValueError: box sides are positive integers, one per free axis of the statement
+    """
+
+    statement: str
+    sides: Mapping[str, int]
+
+    def __post_init__(self) -> None:
+        """Check that the sides are positive integers over at least one axis."""
+        if not self.sides or any(type(side) is not int or side < 1 for side in self.sides.values()):
+            raise ValueError("box sides are positive integers, one per free axis of the statement")
+
+    @property
+    def label(self) -> str:
+        """Name the order by its statement and its side lengths."""
+        return f"{self.statement} in boxes of " + ", ".join(f"{axis} by {side}" for axis, side in self.sides.items())
+
+    def trace(self, program: Program) -> Iterator[Move | Point]:
+        """Make a fresh trace: the other statements in statement order, the boxed statement box by clipped box."""
+        if self.statement not in program.statements:
+            raise ValueError(f"unknown statement {self.statement!r}; the program declares {tuple(program.statements)}")
+        names = tuple(program.statements)
+        position = names.index(self.statement)
+        groups = [program.points(name) for name in names[:position]]
+        groups += list(self.boxes(program))
+        groups += [program.points(name) for name in names[position + 1:]]
+        return emit_moves_for_grouped_updates(program, groups)
+
+    def boxes(self, program: Program) -> Iterator[tuple[Point, ...]]:
+        """Yield each clipped box's updates, tiling the free axes from zero in steps of the sides."""
+        statement = program.statements[self.statement]
+        free = [axis for axis in program.axes[self.statement] if axis not in statement.reduction]
+        if set(self.sides) != set(free):
+            raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {self.statement}")
+        for starts in product(*(range(0, program.extents[axis], self.sides[axis]) for axis in free)):
+            box = {axis: range(start, start + self.sides[axis]) for axis, start in zip(free, starts, strict=True)}
+            yield tuple(box_updates(program, self.statement, box))
+
+
 # The strategies a report can offer, and the orders every declaration supports, in tie-breaking order.
 STRATEGIES = ("reuse", "recompute")
 STATEMENT_ORDERS = (StatementOrder(release=True), StatementOrder(release=False))
+Order = StatementOrder | BoxOrder
 
 
-def candidate_orders(program: Program, strategy: str) -> tuple[StatementOrder, ...]:
+def box_sides(program: Program, name: str, reference: Mapping[str, int] | None = None) -> dict[str, tuple[int, ...]]:
+    """List the side lengths each free axis of a statement tries: one to ``BOX_SIDE``, capped at the extent, with the reference side.
+
+    The reference tile's side on an axis and its two neighbours are added,
+    so the integer box nearest the continuous reference is always a
+    candidate and the family stays finite and documented.
+
+    >>> from deinsum import gemm
+    >>> box_sides(gemm(3, 5, 2), "C", {"i": 2, "j": 7})
+    {'i': (1, 2, 3), 'j': (1, 2, 3, 4)}
+    >>> box_sides(gemm(9, 9, 2), "C", {"i": 6, "j": 1})
+    {'i': (1, 2, 3, 4, 5, 6, 7), 'j': (1, 2, 3, 4)}
+    """
+    statement = program.statements.get(name)
+    if statement is None:
+        raise ValueError(f"unknown statement {name!r}; the program declares {tuple(program.statements)}")
+    sides = {}
+    for axis in (axis for axis in program.axes[name] if axis not in statement.reduction):
+        extent = program.extents[axis]
+        tried = set(range(1, min(BOX_SIDE, extent) + 1))
+        if reference is not None and axis in reference:
+            tried |= {side for side in (reference[axis] - 1, reference[axis], reference[axis] + 1) if 1 <= side <= extent}
+        sides[axis] = tuple(sorted(tried))
+    return sides
+
+
+def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrder] | None = None) -> tuple[Order, ...]:
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
     Both strategies start from statement order: released between statements,
-    the fallback that needs the least fast memory, then retained. Later
-    analyses add orders derived from the declaration.
+    the fallback that needs the least fast memory, then retained. Then each
+    statement with a reduction is visited box by box over its free axes with
+    every combination of the side lengths ``box_sides`` lists, near the
+    reference tile ``tiles`` gives for it when one was derived, in ascending
+    sides and declared statement order. A statement without a reduction, or
+    without a free axis, has nothing to stream inside a box and gets none.
+    A tie between candidates goes to the earlier order.
 
-    >>> from deinsum import fusion
-    >>> p = fusion(2, 2, 2)
-    >>> [order.label for order in candidate_orders(p, "reuse")]
-    ['statement order, store and release', 'statement order, retain intermediates']
+    >>> from deinsum import gemm
+    >>> p = gemm(8, 8, 8)
+    >>> orders = candidate_orders(p, "reuse", {"C": BoxOrder("C", {"i": 2, "j": 2})})
+    >>> [order.label for order in orders][:4]
+    ['statement order, store and release', 'statement order, retain intermediates', 'C in boxes of i by 1, j by 1', 'C in boxes of i by 1, j by 2']
     >>> candidate_orders(p, "spill")
     Traceback (most recent call last):
-    ...
+        ...
     ValueError: unknown strategy 'spill'; the candidates are ('reuse', 'recompute')
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {strategy!r}; the candidates are {STRATEGIES}")
-    return STATEMENT_ORDERS
+    reference = tiles or {}
+    orders: list[Order] = list(STATEMENT_ORDERS)
+    for name, statement in program.statements.items():
+        sides = box_sides(program, name, reference[name].sides if name in reference else None) if statement.reduction else {}
+        if sides:  # A statement needs both a reduction to stream and a free axis to tile.
+            for lengths in product(*sides.values()):
+                orders.append(BoxOrder(name, dict(zip(sides, lengths, strict=True))))
+    return tuple(orders)
 
 
 def best_feasible_candidate_by_replay(

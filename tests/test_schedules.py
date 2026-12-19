@@ -73,7 +73,7 @@ class ScheduleTests(unittest.TestCase):
         p = fusion(2, 2, 2)
         for strategy in ("reuse", "recompute"):
             with self.subTest(strategy=strategy):
-                release, retain = candidate_orders(p, strategy)
+                release, retain = candidate_orders(p, strategy)[:2]  # The statement orders come first; the boxes follow.
                 self.assertEqual((release.label, retain.label),
                                  ("statement order, store and release", "statement order, retain intermediates"))
                 released = list(release.trace(p))

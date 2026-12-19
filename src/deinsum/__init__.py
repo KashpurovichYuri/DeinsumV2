@@ -25,17 +25,17 @@ from .kernels.mttkrp import (
 from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
 from .schedules import (
-    STRATEGIES, StatementOrder, best_feasible_candidate_by_replay, box_updates, candidate_orders,
+    BOX_SIDE, STRATEGIES, BoxOrder, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_updates, candidate_orders,
     emit_moves_for_grouped_updates, least_cost, replay_candidates, schedule_in_statement_order,
 )
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
-    "Access", "AccessEdge", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt", "Dependency", "Group",
-    "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Point", "Program", "PROPOSERS", "Replay", "Report",
-    "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
+    "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt",
+    "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Point", "Program", "PROPOSERS", "Replay",
+    "Report", "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
-    "best_feasible_candidate_by_replay", "box_updates", "candidate_orders", "candidate_schedules", "consume_each_h",
+    "best_feasible_candidate_by_replay", "box_sides", "box_updates", "candidate_orders", "candidate_schedules", "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer",
     "dependency_excerpt",
     "emit_moves_for_grouped_updates", "fusion", "gemm", "least_cost", "legal_orders", "live_counts",

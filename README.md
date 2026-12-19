@@ -83,12 +83,12 @@ for group in report.groups:
     print(group.statements, group.projections, group.explanation, group.tile)
 
 chosen = report.candidate()  # a Candidate, a NoFit or an Infeasible
-assert chosen.order.label == "statement order, store and release"
+assert chosen.order.label == "h in boxes of i by 2"  # the fallback's 16 transfers in four words
 
 data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}
 run = replay(program, data, capacity=capacity, trace=report.candidate_trace(), recomputation=report.recomputation)
 assert run.outputs == {"score": 15}
-assert run.peak <= capacity
+assert run.peak == chosen.counted.peak == 4
 assert 12 <= report.lower_bound <= run.traffic  # 11 input reads and one final store are compulsory
 assert run.traffic == chosen.counted.traffic == 16
 ```
