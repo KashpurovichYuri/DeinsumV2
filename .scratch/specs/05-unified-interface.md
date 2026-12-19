@@ -21,7 +21,7 @@ Declare any supported ordered dense program once. Use that declaration to inspec
 
 - Use the declared tensor axis order for inputs and final outputs, including permutations. Retire the old prototype imports after migrating callers; git history retains them.
 - Keep general declaration, replay, schedule construction and threshold operations independent of kernel names. Keep specialized tilings and proof assumptions explicit. Size a phase with SOAP-style analysis; a suggested shape still needs a feasible schedule (COSMA); a grouping in Deinsum's SDG is distinct from a scalar execution order.
-- Publish one import interface and one command with three example choices. Installation and execution need no DaCe, MATLAB or scientific Python packages.
+- Publish one import interface and one command with three example choices. Installation and execution need no DaCe, MATLAB or scientific Python packages. Amended on 2026-12-19 by the [08/02 decisions](../tickets/08-analyze-io/02-projections-and-tile.md): the package still installs and runs on the standard library alone, and has one solver seam, a cover proposer behind an optional extra, whose answers the exact primal/dual check alone admits.
 
 ## Testing decisions
 

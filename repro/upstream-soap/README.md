@@ -5,8 +5,11 @@ any optimizer is generalized. The pinned DaCe revision builds its statement grap
 three programs, compares statement groups, and asks a solver for each group's intensity and tile.
 Everything it computes along the way is written to `observed/`; a failure records its stage.
 
-It is kept apart from the installed package: the package needs only the standard library, and this
-needs a 2022 DaCe, which does not import on current Python.
+It is kept apart from the installed package: the package needs only the standard library to install and run, and this
+needs a 2022 DaCe, which does not import on current Python. The package's optional `solver` extra, an adapter to SciPy's
+HiGHS [decided for 08/02](../../.scratch/tickets/08-analyze-io/02-projections-and-tile.md), is not part of this
+environment file; this environment has SciPy for its own numerical checks, so the adapter's tests, once they
+exist, run with this environment's interpreter from the repository root, with `PYTHONPATH=src`.
 
 ## What is pinned
 

@@ -107,16 +107,21 @@ and the measured traffic.
 |---|---|
 | `model.py` | declaration; gains clipped-box enumeration and projection sizes per box |
 | `replay.py` | the authority on legality; version rule; `updates` |
-| `covers.py` (new) | exact covers, work caps, exact integer floors, continuous budget, reference tile |
+| `covers.py` (new) | exact covers, work caps, exact integer floors, continuous budget, reference tile; the exact check of a proposed primal/dual pair |
+| `solvers.py` (new, decided 2026-12-19) | the solver seam: the cover-proposer protocol, exact vertex enumeration by default, the optional HiGHS adapter behind the extra `solver`; the only module that may import a non-standard package, and only lazily |
 | `graphs.py` | symbolic dependence graph from the declaration; candidate statement groups |
 | `bounds.py` | phase proofs per rule and strategy; value, certificate, explanation |
 | `schedules.py` | order to moves at a capacity; strategies; integer tile family; selection by replay |
-| `analyze.py` (new) | `analyze_io(program, capacity, recomputation=True)` returning the report |
+| `analyze.py` (new) | `analyze_io(program, capacity, recomputation=True, solver=None)` returning the report |
 | `exact.py` | unchanged; covers `recomputation=False` |
 
-Seams: one external seam, the rule (`False`, `True`, mapping are its three
-adapters), consumed by `replay`, the bounds and the generator. No solver seam
-inside the package; the reproduction keeps its own (`capture.py --solver`).
+Seams: two external seams. The rule (`False`, `True`, mapping are its three
+adapters), consumed by `replay`, the bounds and the generator. The cover
+proposer, added by the [08/02 decisions](../tickets/08-analyze-io/02-projections-and-tile.md)
+on 2026-12-19: a proposer suggests a primal/dual pair and the exact check alone
+admits it; the default enumerates vertices and an adapter to SciPy's HiGHS sits
+behind the optional extra `solver`. The reproduction keeps its own solver seam
+(`capture.py --solver`), which answers upstream's request format.
 
 Report: `lower_bound`, `groups` (statements, projections, explanation, tile),
 `strategies`, `soap_reference`, `certificate`, `candidate_trace(strategy=None)`.
@@ -287,7 +292,9 @@ Keep the headline lower bound relative to the **declared arithmetic, capacity an
 A proof for a larger execution set also bounds every subset; a compute-once proof needs its premise
 checked before it can apply under a permissive rule. Report a phase-local result with its extra premise.
 The continuous SOAP reference, the cost of the best supplied candidate and a tiny exhaustive optimum
-are separate results. Keep the installed package standard-library only and the existing single-letter axes.
+are separate results. Keep the installed package installable and runnable on the
+standard library alone, with the solver seam of the [08/02 decisions](../tickets/08-analyze-io/02-projections-and-tile.md),
+and the existing single-letter axes.
 
 1. **[08/01 — Compulsory floor and fallback](../tickets/08-analyze-io/01-report-and-fallback.md).**
    Build the symbolic report from declared accesses, including accumulator self-edges. No scalar
