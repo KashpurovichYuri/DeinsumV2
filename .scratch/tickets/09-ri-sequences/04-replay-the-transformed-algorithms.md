@@ -9,6 +9,8 @@
 **Status:** blocked by 01.
 
 - [ ] For `TJ`, streaming by `p` and blocks of separated `V[p]` are candidates counted at equal capacities with actual widths, edge blocks and final stores. The plan's leading estimates `5PM` and `(2+3/S)PM` are printed beside the measured costs and marked as estimates.
+- [ ] For `TJ`, the paper's own loop is a candidate too: Algorithm 4's two passes over the AO index with every auxiliary together. Replayed in two passes it reads the integrals twice, 38, 134, 304 and 1,168 transfers at `(N_AO,P)` of `(2,3)`, `(4,3)`, `(4,8)` and `(8,8)`, in `P+2` words; with the integrals resident it attains the floor and peaks at `PM+P+1`. The p-slab order is printed beside it at the same capacities.
+- [ ] For `TJK` the paper has no loop of its own, since Algorithms 4 and 5 each end in their own reduction; its family is the pairing of the two paper loops and the slab-interleaved order of [03](03-thresholds-of-ri-tk-and-ri-tjk.md).
 - [ ] For `TK`, the paper's loop structure, the first contraction by `p` and then the last, is an order family; its measured traffic at equal capacities is reported, with the typed no-fit outcome where a candidate does not fit.
 - [ ] Each candidate is replayed numerically against a plain-loop reference, and its cost is labelled as the best in the supplied family, never as a minimum.
 - [ ] The comparison is printed by `python -m deinsum ri` and shown in the README, with the number of candidates the family holds.
