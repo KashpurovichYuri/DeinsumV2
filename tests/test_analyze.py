@@ -181,6 +181,9 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual(run.outputs, {"score": 15})
                 self.assertLessEqual(report.lower_bound, run.traffic)
                 self.assertLessEqual(run.peak, 5)
+                # Each group's explanation names the intermediate once, with its reader, after the counts it claims.
+                self.assertEqual([group.explanation.count("Intermediates:") for group in report.groups], [1, 1])
+                self.assertTrue(report.groups[1].explanation.endswith(" Intermediates: h is made by statement h and read by score."))
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
         rule = {"h": True}

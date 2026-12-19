@@ -557,5 +557,4 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
     elif reference.branch == CONSTANT_INTENSITY:
         text += (f" Continuous reference: exponent one, so the intensity tends to {_approximate(reference.intensity)} and no "
                  "continuous budget exists.")
-    made = (" Intermediates: " + made + ".") if made else ""
     return text + f" {sizes}{made}"
