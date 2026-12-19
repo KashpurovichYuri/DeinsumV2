@@ -99,6 +99,33 @@ class PhaseCountTests(unittest.TestCase):
                 self.assertEqual((bound.value, bound.budget, bound.artificial, bound.compulsory),
                                  (count(best, work, cap, artificial, floor), best, artificial, floor))
         self.assertEqual([(b.value, b.budget) for b in phase_bounds(p, "u", 8)], [(2498, 22), (1551, 19), (3212, 19)])
+        # The stopping rule against the full scan, on the matrix square, MTTKRP's compute-once count, its mixed sum of two caps
+        # and a linear cap: the scan agrees in value and, where its maximum is unique, in budget, and the rule stops far short.
+        square = WorkCap.from_weights((Fraction(1), Fraction(1, 2)))  # 2 (X/3)^(3/2)
+        fused = WorkCap.from_weights((Fraction(2, 3), Fraction(1, 3), Fraction(1, 3), Fraction(1, 3)))
+        half = WorkCap.from_weights((Fraction(1, 2),) * 3)
+        linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))  # X / 2
+        for bound, cap, artificial, work, rule, expected in [
+            (phase_bound(8, 512, (square,), floor=128), square.floor, 0, 512, "envelope", None),
+            (phase_bounds(p, "u", 8)[0], g, 512, 4096, "envelope", (2498, 22)),
+            (phase_bound(8, 4096, (fused, half)), lambda x: f(x) + g(x), 0, 4096, "envelope", (1551, 19)),
+            (phase_bound(8, 512, (linear,)), linear.floor, 0, 512, "closed form", (1015, 1023)),
+        ]:
+            with self.subTest(rule=rule, work=work):
+                scanned = [(count(x, work, cap, artificial), x) for x in range(9, 2000)]
+                top = max(value for value, _ in scanned)
+                winners = [x for value, x in scanned if value == top]
+                end = next(x for value, x in scanned if x > winners[-1] and cap(x) >= work)
+                self.assertEqual((bound.value, bound.stop.rule), (top, rule))
+                self.assertIn(bound.budget, winners)  # A strongest budget: the first the rule reaches.
+                if len(winners) == 1:
+                    self.assertEqual(bound.budget, winners[0])
+                if expected:
+                    self.assertEqual((bound.value, bound.budget), expected)
+                self.assertLess(bound.stop.evaluated, (end - 8) // 4)  # Far short of the full scan.
+                if rule == "envelope":
+                    self.assertLessEqual(bound.stop.estimate[0], bound.stop.estimate[1])
+                    self.assertLessEqual(bound.stop.estimate[1], bound.value)  # The enclosed estimate has fallen to the count.
 
     def test_counts_at_one_budget_compare_before_the_budget_changes(self):
         p = mttkrp(8, 8, 8, 8)
