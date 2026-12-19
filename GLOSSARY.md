@@ -88,6 +88,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Compulsory-traffic threshold** ($S_0$): The least **capacity** attaining **compulsory traffic**. At a smaller feasible capacity the unavoidable additional traffic is $\Delta(S)=Q_{\min}(S)-Q_0>0$; knowing $S_0$ alone does not determine it.
 
+**Capacity term**: The lower bound on **traffic** that a **phase** count gives at one **capacity**: the compulsory floor or $(X-S)\,(\lceil W/c(X)\rceil-1)-A$, whichever is larger, over integer **projection budgets** $X>S$. $W$ is the **work** counted, $c(X)$ the sum of the exact **work cap** floors at $X$, one per cap, and $A$ the **artificial charges**. It is one certified part of $Q_{\min}(S)$ and names the **traces** it covers; a proof of $\Delta(S)$ may add to it below $S_0$.
+
 **Phase**, or counting phase: A contiguous segment of a **trace** chosen by a counting proof, not by the **schedule**: counting marks from the start of the trace, a new phase starts just before each (X−S+1)th **mark** since the previous cut, so that every phase but the last holds exactly X−S marks. A schedule tile or slab is instead chosen to execute the work, and a **group** is chosen for the **emitter**. The proof bounds the updates one phase can hold and relates its charges back to physical **traffic**.
 
 **Mark**: An event a **phase** count charges: a load, or the first creation of a final output word, paid for by its mandatory store. A mark without a corresponding physical transfer is an **artificial charge** that must be accounted for separately.

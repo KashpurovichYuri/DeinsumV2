@@ -1,6 +1,8 @@
 # Deinsum V2: plan from milestone 06 to automatic I/O analysis
 
-Agreed on 2026-12-14; updated on 2026-12-19 after the pre-08 review. Sections 2–6
+Agreed on 2026-12-14; updated on 2026-12-19 after the pre-08 review, and on the same day in
+section 7 (the 08/02 decisions) and [section 8](#8-after-the-baseline-analysis) (one question
+for every contraction, the measured regimes and the stages after 08). Sections 2–6
 record the design and work leading up to 08. Milestones 06 and 07 are closed;
 the [handoff](../HANDOFF.md#review-of-the-pre-08-corrections) records the verified revisions.
 
@@ -360,7 +362,40 @@ and the existing single-letter axes.
 
 ## 8. After the baseline analysis
 
-**Joint MTTKRP budget (a strengthening after 08/04).** For the canonical declaration with
+**One question, one answer shape.** Every declared program, from linear algebra or from
+chemistry, is asked how much traffic every schedule must pay at a capacity: $Q_{\min}(S)$.
+The report certifies the larger of the compulsory floor $Q_0$ and the capacity term, and a
+replayed schedule bounds the minimum from above. For every finite program there is a
+compulsory-traffic threshold $S_0$ from which $Q_0$ is attainable, and an excess
+$\Delta(S)>0$ below it. Programs differ only in which ingredient is informative. Measured on
+2026-12-19 with the half-weight cover through `phase_bounds`:
+
+| Program | $Q_0$ | Least exponent | Capacity term above $Q_0$ | $S_0$ | Replayed cost |
+|---|---|---|---|---|---|
+| GEMM $8^3$ | 192 | $3/2$ | from 3 to 27 words; 374 at $S=8$ | tiny search only | 576 at $S=8$ |
+| MTTKRP $8^4$ | 704 | $3/2$ or $5/3$ for the consumer, $1$ for the product | yes: 1,551, 2,498 and 3,212 by scope | 11 at $2^4$, by exhaustion | the hand families |
+| Weighted sum (fusion) | 12 | $1$ | only at 3 words | 6 words at the tiny size, by exhaustion | 16 at $S=5$; 14 at six |
+| Dense RI-TJ | $PM+2M$ | $1$ in both statements | only at 3 words | $2M+2$ for $P=2$ and $3M+1$ for $P\ge3$, attained | the p-slab order at $S_0$ |
+
+The stages that follow share this shape.
+
+- **Stage 1, milestone 08: one automatic answer for any declared sequence.**
+  [02](../tickets/08-analyze-io/02-projections-and-tile.md) for a single statement,
+  [03](../tickets/08-analyze-io/03-statement-groups.md) for statement groups and
+  [04](../tickets/08-analyze-io/04-shared-products.md) for shared products, each checked
+  against the pinned DaCe records where they exist.
+- **Stage 2, [09 — thresholds](../specs/09-capacity-thresholds.md), drafted:** make the
+  constant-intensity regime speak. The threshold $S_0$ and the excess $\Delta(S)$ become one
+  reported ingredient with a certificate, developed through dense RI-TJ and reported for
+  fusion, MTTKRP and GEMM as well.
+- **Stage 3, the RI family as contraction sequences through the same call:** dense RI-TJ
+  (Eq. 9), then raw RI-J (Eq. 6), whose metric stage is GEMM-like; the transform (Eq. 8),
+  also GEMM-like; and RI-K (Eq. 10), whose products are shared as MTTKRP's are. The RI
+  paper's algorithms are the schedules to replay; no SOAP record exists for them.
+- **Stage 4, deferred:** Lean certificate checking, a combined work and traffic cost model,
+  a MATLAB comparison and distributed execution.
+
+**Joint MTTKRP budget (a strengthening after 08/04, independent of milestone 09).** For the canonical declaration with
 distinct tensors, let $n_t,n_u$ count the charged address unions across both supply classes,
 $n_v,n_w$ the local factors, and $n_x$ the incoming products. The five counts share one budget
 $\sum n\le X$. The local and incoming classes can use the **same** `t` and `u` words. Bound
@@ -374,20 +409,23 @@ as controls. Before generalizing, prove the shared budget for each supported ten
 and bound the cost of its maximization. The integer maximum is for a work cap; it proves
 neither an attaining schedule nor that `X=19` is best. A wider hand-schedule sweep can wait.
 
-**First chemistry milestone: dense RI-TJ (Kashpurovich et al., Eq. 9).** With transformed
+**First chemistry milestone: dense RI-TJ (Kashpurovich et al., Eq. 9), [spec 09](../specs/09-capacity-thresholds.md).** With transformed
 `E[p,i,j]` supplied, declare `V[p] = Σᵢⱼ E[p,i,j] D[i,j]` followed by
 `J[i,j] = Σₚ E[p,i,j] V[p]`, with `J` the only final output. Keep both AO indices explicit.
-Writing $M=N_{\rm AO}^2$, $P=N_{\rm aux}$, the compulsory floor is $Q_0=PM+2M$.
-Each statement has a projection covering every axis ($\alpha=1$); a capacity threshold for
-that floor needs a liveness argument. Run `min_capacity_at_compulsory_traffic` on the two
-statements, emit moves for its order, and replay under `False`: at `N_AO=2` the threshold
-is **10** for `P=2` (`Q₀=16`) and **13** for `P=3` (`Q₀=20`).
-Test the proposed thresholds $2M+2$ for $P=2$ and $3M+1$ for $P\ge3$ with a cut lower bound
-and an attaining schedule under the same rule. In general `V[p]` has multiple readers; a
-strict witness alone cannot establish necessity under recomputation. Compare `p`-streaming
-with separated `V[p]` blocks by replay at equal `S`; the proposed small-memory costs
-`5PM` and `(2+3/S)PM`, respectively, are leading estimates to check with actual block
-widths, edge blocks and final stores.
+Writing $M=N_{\rm AO}^2$, $P=N_{\rm aux}$, the compulsory floor is $Q_0=PM+2M$, exactly as
+the package counts it. Each statement has a projection covering every axis ($\alpha=1$), so
+the capacity term exceeds the floor only at three words; the rest of $Q_{\min}(S)$ below
+$S_0$ needs a residence argument. `min_capacity_at_compulsory_traffic` on the two
+statements, with moves emitted for its order and replayed under `False`, gives **10** at
+`N_AO=2` for `P=2` (`Q₀=16`), **13** for `P=3` (`Q₀=20`) and **13** for `P=4`. The
+p-slab order, one emitter group that for each $p$ finishes $V[p]$ from all $(i,j)$ and then
+updates every $J[i,j]$, attains the floor with the right numbers and peaks at **2M+2** for
+$P=2$ and **3M+1** for $P\ge3$: 13, 28, 49 and 193 words at $(N_{\rm AO},P)$ of $(2,3)$,
+$(3,3)$, $(4,5)$ and $(8,8)$. Necessity beyond two AOs is the cut bound still to prove; in
+general `V[p]` has multiple readers, so a strict witness alone cannot establish necessity
+under recomputation. Compare `p`-streaming with separated `V[p]` blocks by replay at equal
+`S`; the proposed small-memory costs `5PM` and `(2+3/S)PM`, respectively, are leading
+estimates to check with actual block widths, edge blocks and final stores.
 
 **Keep raw RI-J (Eq. 6) separate.** In the path $R_c=\sum_{ij} E_{cij}D_{ij}$,
 $W_b=\sum_c (V^{-1})_{bc}R_c$, $J_{ij}=\sum_b E_{bij}W_b$, a metric contraction
