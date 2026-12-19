@@ -83,6 +83,34 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(run.outputs, {"C": [[sum((i + k) * (k + 2 * j) for k in range(4)) for j in range(5)] for i in range(3)]})
         self.assertEqual((run.traffic, run.peak), (chosen.counted.traffic, chosen.counted.peak))
 
+    def test_an_unfamiliar_exponent_one_statement_reports_its_floor_and_replays_a_box(self):
+        # RI-TJ's first statement, Eq. 9 of the RI paper with the transformed integrals supplied: V[p] = sum_{i,j} E[p,i,j] D[i,j].
+        # At two auxiliaries and two AOs, E has 8 words, D 4 and V 2; 8 updates; compulsory traffic 14.
+        ritj = Program({"p": 2, "i": 2, "j": 2}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
+        report = analyze_io(ritj, capacity=3)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (14, "compulsory floor", 14))
+        (proof,) = report.certificate.statements
+        self.assertEqual([(count.cover.exponent, count.value, count.cover.proposer) for count in proof.counts],
+                         [(1, 14, "vertex enumeration"), (Fraction(3, 2), 14, "equal half weights")])  # The least cover needs only E.
+        self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget, report.groups[0].tile),
+                         ("constant_intensity", None, None))  # Exponent one: no continuous budget, so no proposed tile.
+        self.assertIn("exponent 1, the least, certified by a primal/dual pair", report.groups[0].explanation)
+        self.assertIn("the floor is claimed for every legal trace under this rule", report.groups[0].explanation)
+        chosen = report.candidate()
+        self.assertIsInstance(chosen, Candidate)
+        self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak), ("V in boxes of p by 1", 18, 3))
+        data = {"E": [[[p + 2 * i + 3 * j for j in range(2)] for i in range(2)] for p in range(2)], "D": [[i - j for j in range(2)] for i in range(2)]}
+        run = replay(ritj, data, 3, report.candidate_trace())
+        self.assertEqual(run.outputs, {"V": [sum((p + 2 * i + 3 * j) * (i - j) for i in range(2) for j in range(2)) for p in range(2)]})
+        self.assertEqual((run.traffic, run.peak), (18, 3))
+        self.assertIsInstance(analyze_io(ritj, capacity=2).candidate(), Infeasible)  # An update needs E, D and V.
+        # At eight AOs and eight auxiliaries the half-weight cover counts two updates per phase at X=6: 3 marks in each of
+        # ceil(512/2) - 1 = 255 full phases give 765, above the compulsory floor of 512 + 64 + 8 = 584 words.
+        large = Program({"p": 8, "i": 8, "j": 8}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
+        report = analyze_io(large, capacity=3)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.statements[0].counts[0].cover.proposer),
+                         (765, "phase count of V", "equal half weights"))
+
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
         for rule in (False, True, {"h": True}):
             with self.subTest(rule=rule):

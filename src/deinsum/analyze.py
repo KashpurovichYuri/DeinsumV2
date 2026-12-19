@@ -177,11 +177,12 @@ class Candidate:
 class Miss:
     """Report one generated order that exceeded the capacity, with the words resident at its peak.
 
-    A report returns a ``NoFit`` of these when none of its orders fits. The
-    generated family gives every reduced statement with a free axis a box of
-    side one, which fits whenever one of its updates fits, so a report
-    reaches a no-fit outcome only when some statement has no such box and
-    its statement order misses.
+    A report returns a ``NoFit`` of these when none of its orders fits,
+    which does not prove the program infeasible: only an update whose own
+    distinct words exceed the capacity does. The generated family gives
+    every reduced statement with a free axis a box of side one whose peak is
+    that update's words, so with the present orders a report reaches this
+    outcome only if its families change; it stays distinct from ``Infeasible``.
 
     >>> from deinsum import gemm, replay, schedule_in_statement_order
     >>> p = gemm(2, 2, 2)
