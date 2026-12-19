@@ -30,6 +30,27 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((reference.group, reference.branch, reference.responder, reference.budget), ("C", "solver", "vertex enumeration", 9))
         self.assertEqual((reference.count.value, reference.count.budget), (30, 9))  # The continuous budget 3S, counted exactly.
         self.assertEqual(reference.required_data, "i*k + k*j + i*j")
+        # The controls as data: the eight-by-eight product, also with its inputs transposed and its tensors renamed, claims
+        # 374 at X=19 and counts 368 at its reference budget X=24; the matrix square keeps (1, 1/2) on (A, C); the dot
+        # product stops at its floor and names exponent one.
+        renamed = gemm(8, 8, 8, left=Access("U", "ki"), right=Access("V", "jk"), output=Access("R", "ji"))
+        for program, names in [(gemm(8, 8, 8), ("A", "B", "C")), (renamed, ("U", "V", "R"))]:
+            with self.subTest(tensors=names):
+                report = analyze_io(program, capacity=8)
+                (count,) = report.certificate.statements[0].counts
+                self.assertEqual((report.lower_bound, count.value, count.budget, count.cap), (374, 374, 19, 15))
+                self.assertEqual((report.soap_reference[0].budget, report.soap_reference[0].count.value), (24, 368))
+                self.assertEqual([tensor for tensor, _ in count.charged], list(names))
+        square = Program(dict(i=8, j=8, k=8), [Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")], ("C",))
+        (count,) = analyze_io(square, capacity=8).certificate.statements[0].counts
+        self.assertEqual((count.cover.weights, count.charged, count.budget, count.cap, count.value),
+                         ((Fraction(1, 2),) * 3, (("A", Fraction(1)), ("C", Fraction(1, 2))), 22, 39, 182))  # cap 2(X/3)^(3/2)
+        dot = Program({"r": 8}, [Statement(Access("a", "r"), Access("b", "r"), Access("s", ""), "r")], ("s",))
+        report = analyze_io(dot, capacity=3)
+        counts = report.certificate.statements[0].counts
+        self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])  # The optimal cover first on a tie.
+        self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value), (17, "compulsory floor", 17))
+        self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
 
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
         for rule in (False, True, {"h": True}):
