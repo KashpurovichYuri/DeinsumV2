@@ -377,21 +377,15 @@ $\Delta(S)>0$ below it. Programs differ only in which ingredient is informative.
 | Weighted sum (fusion) | 12 | $1$ | only at 3 words | 6 words at the tiny size, by exhaustion | 16 at $S=5$; 14 at six |
 | Dense RI-TJ | $PM+2M$ | $1$ in both statements | only at 3 words | $2M+2$ for $P=2$ and $3M+1$ for $P\ge3$, attained | the p-slab order at $S_0$ |
 
-The stages that follow share this shape.
+The stages that follow share this shape. The RI paper's other five sequences are measured in [spec 09](../specs/09-ri-sequences.md): every Coulomb statement has exponent one and every exchange statement $3/2$.
 
 - **Stage 1, milestone 08: one automatic answer for any declared sequence.**
   [02](../tickets/08-analyze-io/02-projections-and-tile.md) for a single statement,
   [03](../tickets/08-analyze-io/03-statement-groups.md) for statement groups and
   [04](../tickets/08-analyze-io/04-shared-products.md) for shared products, each checked
   against the pinned DaCe records where they exist.
-- **Stage 2, [09 — thresholds](../specs/09-capacity-thresholds.md), drafted:** make the
-  constant-intensity regime speak. The threshold $S_0$ and the excess $\Delta(S)$ become one
-  reported ingredient with a certificate, developed through dense RI-TJ and reported for
-  fusion, MTTKRP and GEMM as well.
-- **Stage 3, the RI family as contraction sequences through the same call:** dense RI-TJ
-  (Eq. 9), then raw RI-J (Eq. 6), whose metric stage is GEMM-like; the transform (Eq. 8),
-  also GEMM-like; and RI-K (Eq. 10), whose products are shared as MTTKRP's are. The RI
-  paper's algorithms are the schedules to replay; no SOAP record exists for them.
+- **Stage 2, [09 — the RI contraction sequences](../specs/09-ri-sequences.md):** the six sequences of the RI paper, raw and transformed, for Coulomb, for exchange and for both, declared on the paper's paths and analyzed through the same call, transformed first. The threshold $S_0$ and the excess $\Delta(S)$ become one reported ingredient with a certificate, and the earlier examples report their thresholds too.
+- **Stage 3, after 09:** the transform (Eq. 8, Algorithm 3) as a program of its own, a GEMM-like stage; permutational symmetry and triangular domains; the SCF loop that repeats the builds. The RI paper's algorithms are the schedules to replay; no SOAP record exists for them.
 - **Stage 4, deferred:** Lean certificate checking, a combined work and traffic cost model,
   a MATLAB comparison and distributed execution.
 
@@ -409,7 +403,7 @@ as controls. Before generalizing, prove the shared budget for each supported ten
 and bound the cost of its maximization. The integer maximum is for a work cap; it proves
 neither an attaining schedule nor that `X=19` is best. A wider hand-schedule sweep can wait.
 
-**First chemistry milestone: dense RI-TJ (Kashpurovich et al., Eq. 9), [spec 09](../specs/09-capacity-thresholds.md).** With transformed
+**First chemistry milestone: the six RI sequences, transformed first ([spec 09](../specs/09-ri-sequences.md)).** They follow Algorithms 4 and 5 of the RI paper; dense RI-TJ is the first. With transformed
 `E[p,i,j]` supplied, declare `V[p] = Σᵢⱼ E[p,i,j] D[i,j]` followed by
 `J[i,j] = Σₚ E[p,i,j] V[p]`, with `J` the only final output. Keep both AO indices explicit.
 Writing $M=N_{\rm AO}^2$, $P=N_{\rm aux}$, the compulsory floor is $Q_0=PM+2M$, exactly as
@@ -427,18 +421,18 @@ under recomputation. Compare `p`-streaming with separated `V[p]` blocks by repla
 `S`; the proposed small-memory costs `5PM` and `(2+3/S)PM`, respectively, are leading
 estimates to check with actual block widths, edge blocks and final stores.
 
-**Keep raw RI-J (Eq. 6) separate.** In the path $R_c=\sum_{ij} E_{cij}D_{ij}$,
+**Raw RI-J (Eq. 6), in [09/05](../tickets/09-ri-sequences/05-thresholds-of-the-raw-sequences.md).** In the path $R_c=\sum_{ij} E_{cij}D_{ij}$,
 $W_b=\sum_c (V^{-1})_{bc}R_c$, $J_{ij}=\sum_b E_{bij}W_b$, a metric contraction
-intervenes. At `N_AO=P=2`, strict statement order **without a release between statements**
+intervenes, and it is what separates the raw and transformed sequences: every $R_c$ must be
+complete before any $W_b$, so the integrals stay resident. The exact strict thresholds at
+two AOs and one occupied orbital are 12, 17 and 22 for $P=2,3,4$, and 22 at three AOs and
+$P=2$, against $2M+2$ or $3M+1$ for the transformed sequence; they fit $PM+P+2$, which
+[09/05](../tickets/09-ri-sequences/05-thresholds-of-the-raw-sequences.md) is to prove. At `N_AO=P=2`, strict statement order **without a release between statements**
 replays at `S=13` with 16 reads and four writes: all raw `E` words are read just once.
-Any claim that `S=3M+1` forces a reread must specify the range of `P` and the path.
-For `P≥3`, examine the cut at completion of the last first-stage contraction: no final
-update could yet have consumed `E`, and the last multiply needs its own density word and
-accumulator. This is a question about physical residence, not the exponent of a cover.
+This is a question about physical residence, not the exponent of a cover.
 
-The joint-budget study is independent of starting RI-TJ. After Eq. 9, the transform
-(Eq. 8) and RI-TK (Eq. 10) are candidates for separate specs: identify the GEMM-like
-stages and their covers on the chosen path. The Irbis `N=1` wall times in Tables 2–5
+The joint-budget study is independent of milestone 09. After it, the transform (Eq. 8) is a candidate for a separate
+spec: identify the GEMM-like stage and its cover on the chosen path. The Irbis `N=1` wall times in Tables 2–5
 (14,703 s transform, 6,553 s RI-K, 3,213 s RI-TK, 34 s RI-J/TJ) motivate later targets;
 they measure the paper's implementation, not transfers in the dense sequential model.
 Reassociation or split reductions would need their own arithmetic semantics and accounting
