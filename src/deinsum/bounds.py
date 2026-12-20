@@ -55,15 +55,15 @@ class PhaseBound:
     In every trace of ``scope``, a counting phase holds at most ``cap``
     updates of the statement on a budget of ``budget`` words, and all but the
     last phase carry ``budget - capacity`` marks. Each mark is one transfer
-    except the ``artificial`` ones, so ``value`` is the larger of
-    ``compulsory`` and ``(budget - capacity) * full_phases - artificial``.
-    ``charged`` names each tensor whose addresses a phase charges with the
-    weight it receives from ``cover``, the certified cover the count used,
-    and ``stop`` justifies the budget.
+    except the ``artificial`` ones, so ``term`` is ``(budget - capacity) *
+    full_phases - artificial`` and ``value`` is the larger of ``compulsory``
+    and ``term``. ``charged`` names each tensor whose addresses a phase
+    charges with the weight it receives from ``cover``, the certified cover
+    the count used, and ``stop`` justifies the budget.
 
     >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, "traces that make each x once")
-    >>> (bound.budget - bound.capacity) * bound.full_phases - bound.artificial
-    2498
+    >>> bound.term, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE).term
+    (2498, 28)
     """
 
     value: int
@@ -77,6 +77,11 @@ class PhaseBound:
     charged: tuple[tuple[str, Fraction], ...] = ()
     cover: Cover | None = None
     stop: Stop | None = None
+
+    @property
+    def term(self) -> int:
+        """Return the capacity term alone, before the compulsory floor raises it."""
+        return (self.budget - self.capacity) * self.full_phases - self.artificial
 
 
 def phase_bound(
@@ -129,7 +134,7 @@ def phase_bound(
     if budget is not None:
         return at(budget, Stop(STATED, 1, budget))
     if all(limit.exponent == 1 for limit in caps):
-        return _linear(capacity, work, caps, cap, at)
+        return _linear(capacity, work, artificial, caps, cap, at)
     x = capacity + 1
     best = at(x, Stop(ENVELOPE, 1, x))
     while cap(x) < work:
@@ -159,12 +164,12 @@ def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artifici
     return (span / (high - k) - artificial, estimate) if estimate <= best else None
 
 
-def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at) -> PhaseBound:
+def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], cap, at) -> PhaseBound:
     """Take the strongest count of caps that are all linear in the budget: a closed form, or the right ends of the count steps.
 
     With ``c(X) = sum floor(C_j X)`` and ``C = sum C_j`` over ``k`` caps,
     ``C X - k < c(X) <= C X``. Any budget of count ``p`` therefore satisfies
-    ``V(X) < (W + k p) / C - S p``, a bound affine in ``p``. When
+    ``V(X) < (W + k p) / C - S p - A``, a bound affine in ``p``. When
     ``C (S - 1) >= 2k`` it decreases in ``p`` and is below the count at the
     last budget ``X1 - 1`` below the work, which is then the maximizer, and
     ``X1`` is found by bisection between ``W / C`` and ``(W + k) / C``.
@@ -213,7 +218,7 @@ def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at) -> Phase
         x = y - 1
         following = ceil(Fraction(work, cap(x))) - 1
         visited += 1
-        if decreasing and Fraction(work + k * following) / low - capacity * following <= best.value:
+        if decreasing and Fraction(work + k * following) / low - capacity * following - artificial <= best.value:
             return replace(best, stop=Stop(RIGHT_ENDS, visited, x))
         candidate = at(x, None)
         if candidate.value > best.value:

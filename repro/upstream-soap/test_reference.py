@@ -17,9 +17,10 @@ sys.path.insert(0, str(HERE.parent.parent / "src"))  # the package's source, rea
 
 import sympy  # noqa: E402
 
-from deinsum import analyze_io, gemm  # noqa: E402
+from deinsum import analyze_io, fusion, gemm  # noqa: E402
 
 GEMM = json.loads((HERE / "observed" / "gemm-open" / "gemm.json").read_text())
+FUSION = json.loads((HERE / "observed" / "fusion-open" / "fusion.json").read_text())
 
 
 def encloses(enclosure, value):
@@ -72,6 +73,29 @@ class ReferenceTests(unittest.TestCase):
         # The finite certificate at the recorded budget: 368 at X=24, the count notes 1 and 3 publish.
         self.assertEqual((reference.count.value, reference.count.budget), (368, 24))
         self.assertEqual((reference.responder, reference.count.cover.proposer), ("vertex enumeration", "vertex enumeration"))
+
+    def test_fusions_direct_returns_are_derived_from_its_statements(self):
+        # Upstream returns each of fusion's statements at a constant intensity without a solver exchange, in its statement
+        # solves and its selected groups; the package derives the same return from each statement's least cover, whose
+        # exponent is one. Work, branch, intensity and leading term are compared as recorded. Upstream's Dom of the first
+        # statement omits its k access, which the package's required_data keeps, so that access is added back there.
+        capacity = 8
+        references = dict(zip(("h", "y"), analyze_io(fusion(*([capacity] * 3)), capacity=capacity).soap_reference, strict=True))
+        names = {"contraction_inp0_inp1": "h", "out0_1": "h", "contraction_out0_inp2": "y", "out1_1": "y"}
+        for solve in FUSION["solves"]:
+            if ";" in solve["name"]:
+                continue  # The two-statement group is the declaration of ticket 08/03, not one statement's reference.
+            reference = references[names[solve["name"]]]
+            with self.subTest(solve=solve["name"]):
+                self.assertEqual((reference.branch, reference.work), (solve["branch"], solve["H_size"]))
+                self.assertEqual((solve["rhoOpts"], solve["exchanges"], reference.budget, reference.responder), ("1", [], None, None))
+                self.assertTrue(encloses(reference.intensity, solve["rhoOpts"]))
+                self.assertEqual(terms(reference.required_data), terms(solve["Dom_size"] + (" + k" if names[solve["name"]] == "h" else "")))
+        selected = FUSION["stages"]["analysis"]["selected"]
+        self.assertEqual(sorted(names[group["name"]] for group in selected), ["h", "y"])
+        for group in selected:
+            self.assertTrue(encloses(references[names[group["name"]]].leading_term, at_instance(group["Q"], capacity, [8] * 3)))
+            self.assertEqual(group["rhoOpts"], "1")
 
 
 if __name__ == "__main__":

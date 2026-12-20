@@ -517,12 +517,16 @@ def cover_family(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction] 
     >>> ritj = ((1, 1, 1), (0, 1, 1), (1, 0, 0))  # E[p,i,j], D[i,j], V[p]: the optimal cover needs no D or V.
     >>> [(cover.weights, cover.exponent, cover.optimal) for cover in cover_family(ritj)]
     [((Fraction(1, 1), Fraction(0, 1), Fraction(0, 1)), Fraction(1, 1), True), ((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), Fraction(3, 2), False)]
-    >>> cover_family(((0,), (0,), (0,)))
+    >>> cover_family(((0,), (0,), (0,)))  # No access depends on the axis: nothing covers it.
+    ()
+    >>> cover_family(((), (), ()))  # A statement without axes does one update; no cover bounds it.
     ()
     """
+    h = (Fraction(1),) * len(incidence[0]) if powers is None else _exact_vector(powers, "work powers")
+    if not h:
+        return ()
     optimal = optimal_cover(incidence, powers, solver=solver)
     family = [] if optimal is None else [optimal]
-    h = (Fraction(1),) * len(incidence[0]) if powers is None else _exact_vector(powers, "work powers")
     equal = (Fraction(1, 2),) * len(incidence)
     if all(covered >= power for covered, power in zip(covered_weights(incidence, equal), h, strict=True)):
         if optimal is None or equal != optimal.weights:

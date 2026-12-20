@@ -15,6 +15,29 @@ weighted = Program({"i": 2, "k": 3}, (
 data = {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}  # h = [3, 9], so score = -3 + 18 = 15.
 
 
+def declared_product(program, terms):
+    """Multiply by the declaration alone: each output coordinate sums the terms' product over the reduction axis."""
+    (statement,) = program.statements.values()
+    extents = program.extents
+
+    def built(axes, environment, term):
+        """Materialize one tensor along its declared axes, in nest order, from its term."""
+        if not axes:
+            return term(environment)
+        return [built(axes[1:], {**environment, axes[0]: index}, term) for index in range(extents[axes[0]])]
+
+    def summed(axes, environment):
+        """Sum the product over the reduction axis at one output coordinate."""
+        if axes:
+            return [summed(axes[1:], {**environment, axes[0]: index}) for index in range(extents[axes[0]])]
+        return sum(terms[statement.left.name]({**environment, statement.reduction: step})
+                   * terms[statement.right.name]({**environment, statement.reduction: step})
+                   for step in range(extents[statement.reduction]))
+
+    return ({access.name: built(access.axes, {}, terms[access.name]) for access in (statement.left, statement.right)},
+            {statement.output.name: summed(statement.output.axes, {})})
+
+
 class AnalyzeIoTests(unittest.TestCase):
     def test_the_smallest_case_claims_its_strongest_integer_budget_and_names_its_cover(self):
         report = analyze_io(gemm(3, 3, 3), capacity=3)
@@ -33,10 +56,14 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((reference.group, reference.branch, reference.responder, reference.budget), ("C", "solver", "vertex enumeration", 9))
         self.assertEqual((reference.count.value, reference.count.budget), (30, 9))  # The continuous budget 3S, counted exactly.
         self.assertEqual(reference.required_data, "i*k + k*j + i*j")
+        self.assertRegex(report.groups[0].explanation, r"tile 1\.732 by 1\.732 by 1\.732 on \([ijk, ]+\), of which k is streamed in its "
+                         r"stated order and not cut")  # The reduction's length is named; only the free axes are cut.
         # The controls as data: the eight-by-eight product, also with its inputs transposed and its tensors renamed, claims
-        # 374 at X=19 and counts 368 at its reference budget X=24; the matrix square keeps (1, 1/2) on (A, C); the dot
-        # product stops at its floor and names exponent one.
+        # 374 at X=19 and counts 368 at its reference budget X=24, and its selected box replays the declared product on data
+        # that tells a transposed operand apart; the matrix square keeps (1, 1/2) on (A, C); the dot product stops at its
+        # floor, names exponent one and reports its capacity term before the floor raises it.
         renamed = gemm(8, 8, 8, left=Access("U", "ki"), right=Access("V", "jk"), output=Access("R", "ji"))
+        terms = {"left": lambda env: 10 * env["i"] + env["k"], "right": lambda env: 10 * env["k"] + env["j"]}
         for program, names in [(gemm(8, 8, 8), ("A", "B", "C")), (renamed, ("U", "V", "R"))]:
             with self.subTest(tensors=names):
                 report = analyze_io(program, capacity=8)
@@ -44,6 +71,11 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual((report.lower_bound, count.value, count.budget, count.cap), (374, 374, 19, 15))
                 self.assertEqual((report.soap_reference[0].budget, report.soap_reference[0].count.value), (24, 368))
                 self.assertEqual([tensor for tensor, _ in count.charged], list(names))
+                chosen = report.candidate()
+                self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak), (f"{names[2]} in boxes of i by 2, j by 2", 576, 7))
+                values, expected = declared_product(program, {names[0]: terms["left"], names[1]: terms["right"]})
+                run = replay(program, values, 8, report.candidate_trace())
+                self.assertEqual((run.outputs, run.traffic, run.peak), (expected, 576, 7))
         square = Program(dict(i=8, j=8, k=8), [Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")], ("C",))
         (count,) = analyze_io(square, capacity=8).certificate.statements[0].counts
         self.assertEqual((count.cover.weights, count.charged, count.budget, count.cap, count.value),
@@ -52,8 +84,15 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(dot, capacity=3)
         counts = report.certificate.statements[0].counts
         self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])  # The optimal cover first on a tie.
-        self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value), (17, "compulsory floor", 17))
+        self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value, counts[0].term), (17, "compulsory floor", 17, 12))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
+        self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17; the floor is "
+                      "claimed for every legal trace under this rule. Also evaluated: weights 1/2, 1/2, 1/2, exponent 3/2, a term "
+                      "of at most 7 at X=4", report.groups[0].explanation)
+        # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
+        self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
+                         [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
+                          ("y", "constant_intensity", (Fraction(1), Fraction(1)), None, None)])
 
     def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
         p = gemm(8, 8, 8)
@@ -65,9 +104,6 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIsInstance(chosen.order, BoxOrder)
         self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                          ("C in boxes of i by 2, j by 2", 576, 7, 512))  # Best in the supplied family; the kernel tiler needs eight words.
-        ones = [[1] * 8 for _ in range(8)]
-        run = replay(p, {"A": ones, "B": ones}, 8, report.candidate_trace())
-        self.assertEqual((run.outputs, run.traffic, run.peak), ({"C": [[8] * 8 for _ in range(8)]}, 576, 7))
         # An unequal product clips its last box at each edge: three rows and five columns in boxes of two and three.
         q = gemm(3, 5, 4)
         report = analyze_io(q, capacity=8)
@@ -101,12 +137,15 @@ class AnalyzeIoTests(unittest.TestCase):
         counted = [replay(p, None, p.total_words, order.trace(p)).peak for order in (BoxOrder("u", {"i": 1, "l": 4}), bare)]
         self.assertEqual(counted, [73, 15])
         # The family selects that order as best in the supplied family: at 8 by 3 by 3 by 3, where it replays in two
-        # seconds, it wins at seven and eight words. The family holds the two statement orders, twelve boxes, each stored
-        # and made again under four spans: t[i,j,k] is read within one step, so v and w are the tensors a span can narrow.
+        # seconds, it wins at seven and eight words, and at nine words a box that holds nothing wins with fewer transfers.
+        # The family holds the two statement orders, twelve boxes, each stored and made again under four spans: t[i,j,k] is
+        # read within one step, so v and w are the tensors a span can narrow.
         q = mttkrp(8, 3, 3, 3)
         ones = [[1] * 3 for _ in range(3)]
         data = {"t": [[[1] * 3 for _ in range(3)] for _ in range(8)], "v": ones, "w": ones}
-        for capacity in (7, 8):
+        held = "u in boxes of i by 4, l by 1, x made in the box, w held for jk"
+        for capacity, label, traffic, peak, updates in [(7, held, 312, 7, 270), (8, held, 312, 7, 270),
+                                                        (9, "u in boxes of i by 3, l by 1, x made in the box", 294, 9, 297)]:
             with self.subTest(capacity=capacity):
                 report = analyze_io(q, capacity=capacity)
                 self.assertEqual([len(strategy.orders) for strategy in report.strategies], [14, 62])  # Every supplied box repeats x here.
@@ -114,9 +153,9 @@ class AnalyzeIoTests(unittest.TestCase):
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
                 self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
-                                 ("recompute", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 312, 7, 270))
+                                 ("recompute", label, traffic, peak, updates))
                 run = replay(q, data, capacity, report.candidate_trace(), recomputation=report.recomputation)
-                self.assertEqual((run.outputs, run.traffic, run.peak), ({"u": [[9] * 3 for _ in range(8)]}, 312, 7))
+                self.assertEqual((run.outputs, run.traffic, run.peak), ({"u": [[9] * 3 for _ in range(8)]}, traffic, peak))
                 self.assertGreaterEqual(run.traffic, report.lower_bound)
         # A box that repeats nothing belongs to the compute-once family: with four rows the 4 by 1 box makes each x once
         # and is selected under the strict rule at seven words, and nothing narrower is offered there. Where every box
@@ -210,9 +249,20 @@ class AnalyzeIoTests(unittest.TestCase):
             Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
         with self.assertRaisesRegex(ValueError, r"update C\[0,0,1\] needs A\[0,1\], A\[1,0\], C\[0,0\]: 3 words"):
             report.candidate_trace()
-        # Two tensor names can be two words: the scalar square fits where the matrix square cannot.
+        # Two tensor names can be two words: the scalar square fits where the matrix square cannot. It has no axis, so no
+        # cover bounds its one update and the reference takes upstream's no_free_symbols return; a reduction axis that no
+        # access depends on leaves the budget a free parameter, upstream's free_parameter return.
         scalar = Program({}, [Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")], ("x",))
-        self.assertIsInstance(analyze_io(scalar, capacity=2).candidate(), Candidate)
+        report = analyze_io(scalar, capacity=2)
+        self.assertIsInstance(report.candidate(), Candidate)
+        self.assertEqual((report.soap_reference[0].branch, report.certificate.statements[0].counts), ("no_free_symbols", ()))
+        self.assertIn("Compulsory traffic only for x: it has no axis, so no cover bounds the work of a phase.", report.groups[0].explanation)
+        repeated = Program({"n": 3}, [Statement(Access("a", ""), Access("b", ""), Access("score", ""), "n")], ("score",))
+        report = analyze_io(repeated, capacity=4)
+        self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].intensity, report.certificate.statements[0].counts),
+                         ("free_parameter", None, ()))
+        self.assertIn("Compulsory traffic only for score: no access depends on axis 'n', so no cover bounds the work of a phase.",
+                      report.groups[0].explanation)
 
     def test_a_capacity_the_statement_orders_miss_is_served_by_a_one_word_box(self):
         p = gemm(2, 2, 2)
@@ -240,6 +290,17 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual([s.name for s in report.strategies], ["reuse", "recompute"])
                 self.assertEqual(report.recomputation, {"h": True})
                 self.assertEqual([report.candidate(s).strategy for s in ("reuse", "recompute")], ["reuse", "recompute"])
+                # The compute-once family is counted under the strict rule, with the premise that carries its bound to the
+                # report's rule; the permitted family's certificate is the report's own, which covers every trace.
+                reuse, again = report.strategies
+                self.assertEqual((reuse.certificate.rule, reuse.hypotheses), ({"h": False}, (
+                    "traces of this family make each h once, so the strict rule's counts cover them under the report's rule",)))
+                self.assertEqual((again.certificate.rule, again.hypotheses), ({"h": True}, ()))
+                self.assertIs(again.certificate, report.certificate)
+        # Two statements mark x, so its premise is stated once; it carries a bound the report's rule alone does not give.
+        report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
+        reuse, again = report.strategies
+        self.assertEqual((len(reuse.hypotheses), reuse.lower_bound > again.lower_bound, again.certificate is report.certificate), (1, True, True))
         (only,) = strict.strategies
         self.assertEqual((only.lower_bound, only.hypotheses), (12, ()))
         self.assertEqual([order.label for order in only.orders], ["statement order, store and release",

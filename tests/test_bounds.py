@@ -126,6 +126,12 @@ class PhaseCountTests(unittest.TestCase):
                 if rule == "envelope":
                     self.assertLessEqual(bound.stop.estimate[0], bound.stop.estimate[1])
                     self.assertLessEqual(bound.stop.estimate[1], bound.value)  # The enclosed estimate has fallen to the count.
+        # The right-ends test carries the artificial charge, as the note states it. The charge moves the bound and the best
+        # count together above the floor, so it shortens a walk only where the floor clamps the count: here by one budget.
+        linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
+        charged = phase_bound(3, 10, (linear,), artificial=17)
+        self.assertEqual((charged.value, charged.budget, charged.term, charged.stop.rule, charged.stop.evaluated), (0, 19, -1, "right ends", 3))
+        self.assertEqual((phase_bound(3, 10, (linear,)).stop.rule, phase_bound(3, 10, (linear,)).stop.evaluated), ("right ends", 4))
 
     def test_counts_at_one_budget_compare_before_the_budget_changes(self):
         p = mttkrp(8, 8, 8, 8)

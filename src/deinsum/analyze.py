@@ -59,9 +59,10 @@ class StatementCertificate:
 class Certificate:
     """Certify a reported lower bound: the compulsory floor, each statement's counts and the term claimed.
 
-    ``rule`` spells the recomputation rule the counts are read under and
-    ``claimed`` names the term reported: the compulsory floor, or the phase
-    count of one statement. ``explanation`` says which term is claimed and why.
+    ``rule`` spells the recomputation rule the counts are read under, the
+    strict rule for the compute-once family's certificate, and ``claimed``
+    names the term reported: the compulsory floor, or the phase count of one
+    statement. ``explanation`` says which term is claimed and why.
 
     >>> from deinsum import gemm
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
@@ -145,12 +146,23 @@ class Group:
 class Strategy:
     """Describe one named family of candidate orders with the bound that covers their traces.
 
-    >>> from deinsum import fusion
+    The ``reuse`` family makes each intermediate once, so its certificate is
+    read under the strict rule and its ``hypotheses`` say what carries that
+    bound to the report's rule. The ``recompute`` family's certificate is the
+    report's own, read under the report's rule and covering every trace, so
+    it needs no hypothesis.
+
+    >>> from deinsum import fusion, mttkrp
     >>> (reuse,) = analyze_io(fusion(2, 3, 5), capacity=4, recomputation=False).strategies
     >>> reuse.name, reuse.lower_bound, reuse.hypotheses
     ('reuse', 40, ())
     >>> [order.label for order in reuse.orders][:2]
     ['statement order, store and release', 'statement order, retain intermediates']
+    >>> reuse, again = analyze_io(mttkrp(8, 8, 8, 8), capacity=8).strategies
+    >>> (reuse.lower_bound, dict(reuse.certificate.rule), reuse.hypotheses)
+    (2498, {'x': False}, ("traces of this family make each x once, so the strict rule's counts cover them under the report's rule",))
+    >>> again.lower_bound, dict(again.certificate.rule), again.hypotheses
+    (704, {'x': True}, ())
     """
 
     name: str
@@ -347,9 +359,10 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     graph = symbolic_graph(program)
     analyzed = tuple(_analyze(program, name, capacity, solver, permitted, graph) for name in program.statements)
     every = _certificate(program, rule, analyzed, lambda statement: statement.every_trace)
-    reuse = _certificate(program, rule, analyzed, lambda statement: True)
-    # The compute-once family needs each made-once premise stated; the permitted family needs none and covers every trace.
-    certificates = {"reuse": (reuse.lower_bound, (), reuse), "recompute": (every.lower_bound, _premises(analyzed), every)}
+    # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
+    # once; its premises carry that bound to the report's rule. The permitted family's certificate is the report's own.
+    reuse = _certificate(program, describe_rule(program, frozenset()), analyzed, lambda statement: True)
+    certificates = {"reuse": (reuse.lower_bound, _premises(analyzed), reuse), "recompute": (every.lower_bound, (), every)}
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     tiles = _tiles(statement.group for statement in analyzed)
     strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), *certificates[name]) for name in names)
@@ -402,10 +415,11 @@ def _tiles(groups: Iterable[Group]) -> dict[str, BoxOrder]:
 
 
 def _premises(analyzed: tuple[_Analyzed, ...]) -> tuple[str, ...]:
-    """State the premise each compute-once count needs from traces outside the strict rule."""
-    return tuple(f"traces of this family make each {', '.join(statement.certificate.marked)} once, which the counts assume and "
-                 "counting under the strict rule guarantees" for statement in analyzed
-                 if statement.certificate.marked and not statement.every_trace)
+    """State, once per intermediate, the premise each compute-once count needs from a trace outside the strict rule."""
+    marked = tuple(dict.fromkeys(statement.certificate.marked for statement in analyzed
+                                 if statement.certificate.marked and not statement.every_trace))
+    return tuple(f"traces of this family make each {', '.join(tensors)} once, so the strict rule's counts cover them under "
+                 "the report's rule" for tensors in marked)
 
 
 def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], covers) -> Certificate:
@@ -530,9 +544,11 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
     if not certificate.counts:
-        uncovered = "".join(axis for axis in program.axes[name] if all(axis not in access.axes for access in accesses))
-        return (f"Compulsory traffic only for {name}: no access depends on axis {uncovered!r}, so no cover bounds the work of a "
-                f"phase. {sizes}{made} {FALLBACK}")
+        axes = program.axes[name]
+        reason = "it has no axis" if not axes else (
+            "no access depends on axis "
+            + repr("".join(axis for axis in axes if all(axis not in access.axes for access in accesses))))
+        return f"Compulsory traffic only for {name}: {reason}, so no cover bounds the work of a phase. {sizes}{made} {FALLBACK}"
     count = certificate.counts[0]
     cover = count.cover
     text = (f"Phase count of {name}: weights {_weights(cover.weights)} on ({', '.join(access.name for access in accesses)}) sum by "
@@ -543,15 +559,18 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
                  f"of {count.full_phases} full phases" + (f" less {count.artificial} artificial" if count.artificial else "")
                  + f" bound traffic below by {count.value} transfers for {count.scope}. This exceeds the compulsory floor {floor}.")
     else:
-        text += (f"Its capacity term is at most {count.value} transfers, at X={count.budget}, which does not exceed the compulsory "
+        text += (f"Its capacity term is at most {count.term} transfers, at X={count.budget}, which does not exceed the compulsory "
                  f"floor {floor}; the floor is claimed for every legal trace under this rule.")
     for other in certificate.counts[1:]:
-        text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}, {other.value}"
-                 f" at X={other.budget}, proposed by {other.cover.proposer}.")
+        text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}, a term of at most "
+                 f"{other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
     if reference.branch == SOLVER:
-        tile = "no attaining tile" if reference.inner_tile is None else "tile " + " by ".join(_approximate(length) for length in reference.inner_tile)
+        tile = "no attaining tile" if reference.inner_tile is None else (
+            "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")
+        streamed = program.statements[name].reduction
         text += (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
-                 f"{tile}, a leading term of about {_approximate(reference.leading_term)} transfers")
+                 f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
+                 + f", a leading term of about {_approximate(reference.leading_term)} transfers")
         if reference.count is not None:
             text += f"; the count at that budget is {reference.count.value}"
         text += "."
