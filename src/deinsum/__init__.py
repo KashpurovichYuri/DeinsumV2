@@ -25,17 +25,18 @@ from .kernels.mttkrp import (
 from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
 from .schedules import (
-    BOX_SIDE, STRATEGIES, BoxOrder, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_updates,
-    candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates, schedule_in_statement_order, supplies,
+    BOX_SIDE, STRATEGIES, BoxOrder, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
+    box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
+    schedule_in_statement_order,
 )
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt",
-    "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Point", "Program", "PROPOSERS", "Replay",
+    "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "Report", "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
-    "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_updates", "candidate_orders", "candidate_schedules",
+    "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_orders", "candidate_schedules",
     "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer",
     "dependency_excerpt",
@@ -43,7 +44,7 @@ __all__ = [
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
     "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows",
-    "schedule_in_statement_order", "store_x_then_tile_u", "supplies", "symbolic_graph", "tensor_weights", "three_projection_bound",
+    "schedule_in_statement_order", "store_x_then_tile_u", "symbolic_graph", "tensor_weights", "three_projection_bound",
     "tile_constants", "tile_gemm_output", "uncovered_axes", "WorkCap",
     "each_intermediate_feeds_one_consumer",
 ]

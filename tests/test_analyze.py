@@ -4,10 +4,9 @@ from fractions import Fraction
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, gemm,
-    mttkrp, replay,
+    Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, fusion, gemm,
+    mttkrp, recompute_x_in_box, replay,
 )
-from deinsum.kernels.mttkrp import recompute_x_in_box
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -110,7 +109,7 @@ class AnalyzeIoTests(unittest.TestCase):
         for capacity in (7, 8):
             with self.subTest(capacity=capacity):
                 report = analyze_io(q, capacity=capacity)
-                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [14, 62])  # No supplied box repeats nothing.
+                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [14, 62])  # Every supplied box repeats x here.
                 self.assertEqual(report.strategies[1].orders[5].within_step, "li")
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
@@ -130,12 +129,14 @@ class AnalyzeIoTests(unittest.TestCase):
         chosen = strict.candidate()
         self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                          ("reuse", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 52, 7, 40))
-        narrow = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False)
-        self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in narrow.strategies[0].orders))
-        outcome = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False).candidate()
+        narrow_report = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False)
+        self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in narrow_report.strategies[0].orders))
+        outcome = narrow_report.candidate()
         self.assertIsInstance(outcome, NoFit)
         self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
                          [("statement order, store and release", 11), ("statement order, retain intermediates", 11), ("u in boxes of i by 1, l by 1", 6)])
+        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 11 words with .* resident; "):
+            narrow_report.candidate_trace()
         chosen = analyze_io(mttkrp(8, 2, 2, 2), capacity=4).candidate()
         self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                          ("recompute", "u in boxes of i by 1, l by 1, x made in the box, w held for jk", 176, 4, 128))
@@ -176,14 +177,18 @@ class AnalyzeIoTests(unittest.TestCase):
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
                 self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
-                                 ("h in boxes of i by 2", 16, 4, 8))  # The fallback's 16 transfers in four words, not five.
+                                 ("h in boxes of i by 2", 16, 4, 8))  # The statement orders' 16 transfers in four words, not five.
                 run = replay(weighted, data, 5, report.candidate_trace(), recomputation=report.recomputation)
                 self.assertEqual(run.outputs, {"score": 15})
                 self.assertLessEqual(report.lower_bound, run.traffic)
                 self.assertLessEqual(run.peak, 5)
-                # Each group's explanation names the intermediate once, with its reader, after the counts it claims.
+                # Each group's explanation names the intermediate once, with its reader, after the counts it claims, and
+                # identifies the fallback; so does the certificate's explanation of a compulsory-only result.
                 self.assertEqual([group.explanation.count("Intermediates:") for group in report.groups], [1, 1])
-                self.assertTrue(report.groups[1].explanation.endswith(" Intermediates: h is made by statement h and read by score."))
+                self.assertIn(" Intermediates: h is made by statement h and read by score. Fallback: statement order, store and "
+                              "release, which every declaration supports.", report.groups[1].explanation)
+                self.assertIn("Fallback: statement order", report.certificate.explanation)
+                self.assertIn("Fallback: statement order", analyze_io(fusion(2, 3, 5), capacity=4).groups[1].explanation)  # No tile.
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
         rule = {"h": True}
@@ -223,8 +228,6 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((misses[0].counted.resident_at_peak, misses[0].counted.peak_at),
                          ((Word("A", (0, 0)), Word("A", (0, 1)), Word("B", (0, 0)), Word("B", (0, 1)), Word("B", (1, 0)),
                            Word("C", (0, 1))), Point("C", (0, 1, 0))))
-        outcome = NoFit(misses)
-        self.assertEqual([miss.order.label for miss in outcome.misses], ["statement order, store and release", "statement order, retain intermediates"])
 
     def test_strategies_follow_the_rule_and_an_unknown_one_is_refused(self):
         strict = analyze_io(weighted, capacity=5, recomputation=False)

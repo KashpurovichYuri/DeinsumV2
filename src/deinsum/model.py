@@ -199,7 +199,37 @@ class Program:
     @property
     def work(self) -> int:
         """Count all prescribed scalar updates."""
-        return sum(prod(self.extents[a] for a in axes) for axes in self.axes.values())
+        return sum(self.work_of(name) for name in self.statements)
+
+    def statement(self, name: str) -> Statement:
+        """Return the statement that produces a tensor, refusing a name the program does not declare.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
+        >>> Program({"k": 2}, [dot], ("s",)).statement("s") is dot
+        True
+        >>> Program({"k": 2}, [dot], ("s",)).statement("C")
+        Traceback (most recent call last):
+            ...
+        ValueError: unknown statement 'C'; the program declares ('s',)
+        """
+        if name not in self.statements:
+            raise ValueError(f"unknown statement {name!r}; the program declares {tuple(self.statements)}")
+        return self.statements[name]
+
+    def work_of(self, name: str) -> int:
+        """Count the prescribed scalar updates of one statement.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
+        >>> program = Program({"k": 3}, [dot], ("s",))
+        >>> program.work_of("s"), program.work
+        (3, 3)
+        >>> program.work_of("v")
+        Traceback (most recent call last):
+            ...
+        ValueError: unknown statement 'v'; the program declares ('s',)
+        """
+        self.statement(name)
+        return prod(self.extents[axis] for axis in self.axes[name])
 
     def same_as(self, other: "Program") -> bool:
         """Compare two declarations by extents, statement order and outputs, ignoring extent insertion order.
@@ -347,8 +377,7 @@ class Program:
             ...
         ValueError: unknown statement 'A'; the program declares ('C',)
         """
-        if name not in self.statements:
-            raise ValueError(f"unknown statement {name!r}; the program declares {tuple(self.statements)}")
+        self.statement(name)
         return tuple(tuple(int(axis in access.axes) for axis in self.axes[name]) for access in self.statements[name].accesses)
 
     def address_groups(self, points: Iterable[Point]) -> dict[Word, set[Point]]:

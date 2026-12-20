@@ -1,22 +1,25 @@
 """Print the tables of research note 5 and check its statements by integer arithmetic.
 
-Run ``PYTHONPATH=src python papers/notes/strongest_budget.py``. Each table of
-the note is printed from the installed code, and beside it the same quantity
-is recomputed here without the package's stopping rule: a full scan of the
+Run ``PYTHONPATH=src python papers/notes/strongest_budget.py``; add
+``--all`` to replay the family of box orders at 8^4, which takes about a
+minute, and to time the vertex enumeration at each size. Each table of the
+note is printed from the installed code, and beside it the same quantity is
+recomputed here without the package's stopping rule: a full scan of the
 budgets and an integer-only skip. The last section prints the family of box
 orders that the report selects, at a size that replays in seconds, and
 checks note 4's winning order trace for trace against the hand schedule.
 """
 
+import argparse
 from fractions import Fraction
-from itertools import product
-from math import ceil, exp, log
+from itertools import combinations
+from math import ceil, comb, exp, log
+from time import perf_counter
 
 from deinsum import (
-    BOX_SIDE, Access, BoxOrder, Program, Statement, WorkCap, analyze_io, candidate_orders, mttkrp, optimal_cover,
-    phase_bound, phase_bounds, replay, tile_constants,
+    BOX_SIDE, Access, BoxOrder, Program, Statement, WorkCap, analyze_io, candidate_orders, mttkrp, optimal_cover, phase_bound,
+    phase_bounds, recompute_x_in_box, replay, tile_constants,
 )
-from deinsum.kernels.mttkrp import recompute_x_in_box
 
 HALF = WorkCap.from_weights((Fraction(1, 2),) * 3)
 SQUARE = WorkCap.from_weights((Fraction(1), Fraction(1, 2)))
@@ -56,9 +59,17 @@ def skip(S, W, caps, artificial=0, floor=0):
             x += 1
 
 
-def cover_table():
-    """Print Part A's controls: two optimal vertices with their midpoint, and the matrix square charged by tensor."""
+def cover_table(timed):
+    """Print Part A's controls: two optimal vertices with their midpoint, the matrix square charged by tensor, and the enumeration's size."""
     print("Part A. Covers, their exponents and the constants of their caps")
+    for n in (3, 4, 6, 8):
+        cycle = tuple(tuple(int(a in (m, (m + 1) % n)) for a in range(n)) for m in range(n))  # Each access reads two axes in a cycle.
+        seconds = ""
+        if timed:
+            started = perf_counter()
+            cover = optimal_cover(cycle)
+            seconds = f", {cover.exponent} by vertex enumeration in {perf_counter() - started:.1f} s"
+        print(f"  {n} accesses and {n} axes: {2 * comb(2 * n, n)} systems{seconds}")
     for weights in [(Fraction(1), Fraction(1), 0, 0), (Fraction(1, 2),) * 4]:
         alpha = sum(weights)
         entropy = -sum(w / alpha * log(w / alpha) for w in weights if w)
@@ -117,19 +128,28 @@ def bijection_table():
         assert at_three == predicted and at_four == floor and (at_three > floor) == condition
 
 
-def box_table():
-    """Print Part D: the winners of the box family at a size that replays in seconds, and note 4's winner as one order."""
-    print("Part D. Best order in the supplied family, by capacity")
-    q = mttkrp(8, 3, 3, 3)
+def winners(program, capacities):
+    """Replay the box family of one program without values and print its best order at each capacity."""
     rows = []
-    for order in candidate_orders(q, "recompute"):
-        run = replay(q, None, q.total_words, order.trace(q))
+    for order in candidate_orders(program, "recompute"):
+        run = replay(program, None, program.total_words, order.trace(program))
         rows.append((run.traffic, run.peak, run.updates, order.label))
-    for capacity in range(4, 11):
+    for capacity in capacities:
         fitting = [row for row in rows if row[1] <= capacity]
         best = min(fitting, key=lambda row: (row[0], row[1], row[2], rows.index(row)))
-        print(f"  8x3x3x3 at S={capacity}: {best[0]} transfers, peak {best[1]}, {best[2]} updates | {best[3]}")
+        extents = "x".join(str(program.extents[axis]) for axis in "ijkl")
+        print(f"  {extents} at S={capacity}: {best[0]} transfers, peak {best[1]}, {best[2]} updates | {best[3]}")
+    return rows
+
+
+def box_table(all_sizes):
+    """Print Part D: the winners of the box family at a size that replays in seconds, and note 4's winner as one order."""
+    print("Part D. Best order in the supplied family, by capacity")
+    winners(mttkrp(8, 3, 3, 3), range(4, 11))
     large = mttkrp(8, 8, 8, 8)
+    if all_sizes:
+        rows = winners(large, range(5, 13))
+        assert [(rows and min((r for r in rows if r[1] <= s), key=lambda r: (r[0], r[1], r[2], rows.index(r))))[:3] for s in (7, 8, 9)] == [(5312, 7, 5120)] * 3
     winner = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
     same = list(winner.trace(large)) == list(recompute_x_in_box(large, 4, 1, hold={"w": "jk"}))
     run = replay(large, None, large.total_words, winner.trace(large))
@@ -142,7 +162,10 @@ def box_table():
 
 
 if __name__ == "__main__":
-    cover_table()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--all", action="store_true", help="also replay the box family at 8^4 (about a minute) and time the enumeration")
+    arguments = parser.parse_args()
+    cover_table(arguments.all)
     stopping_table()
     bijection_table()
-    box_table()
+    box_table(arguments.all)

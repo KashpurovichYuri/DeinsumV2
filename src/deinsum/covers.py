@@ -11,7 +11,7 @@ from fractions import Fraction
 from math import lcm, prod
 
 from .model import Access
-from .solvers import ask, cover_proposer
+from .solvers import cover_proposer, solve_exact
 
 # Bits of absolute precision in the dyadic enclosure of an irrational cap.
 BITS = 64
@@ -150,12 +150,18 @@ def rational_power(rational: Fraction, exponent: Fraction) -> tuple[Fraction, Fr
     (True, True)
     >>> rational_power(Fraction(0), Fraction(1, 2))
     (Fraction(0, 1), Fraction(0, 1))
+    >>> rational_power(Fraction(4), Fraction(-1, 2))  # A negative exponent inverts the base exactly.
+    (Fraction(1, 2), Fraction(1, 2))
+    >>> rational_power(Fraction(0), Fraction(-1))
+    Traceback (most recent call last):
+        ...
+    ValueError: a certified power is of a nonnegative rational, positive when its exponent is not positive
     """
-    if rational < 0 or exponent < 0:
-        raise ValueError("a certified power is of a nonnegative rational with a nonnegative exponent")
+    if rational < 0 or (rational == 0 and exponent <= 0):
+        raise ValueError("a certified power is of a nonnegative rational, positive when its exponent is not positive")
     if rational == 0:
         return Fraction(0), Fraction(0)
-    raised = rational ** exponent.numerator
+    raised = rational ** exponent.numerator  # A negative numerator inverts a positive rational exactly.
     return _enclose_root(raised.numerator, raised.denominator, exponent.denominator)
 
 
@@ -179,6 +185,15 @@ def _enclose_root(numerator: int, denominator: int, degree: int) -> tuple[Fracti
             high = middle
     exact = low**degree * denominator == scale**degree * numerator
     return Fraction(low, scale), Fraction(low if exact else high, scale)
+
+
+def covered_weights(incidence: Sequence[Sequence[int]], weights: Sequence[Fraction]) -> tuple[Fraction, ...]:
+    """Sum, per axis, the weights of the accesses that depend on it.
+
+    >>> covered_weights(((1, 0, 1), (0, 1, 1), (1, 1, 0)), (Fraction(1, 2),) * 3)
+    (Fraction(1, 1), Fraction(1, 1), Fraction(1, 1))
+    """
+    return tuple(sum(weight * row[a] for weight, row in zip(weights, incidence, strict=True)) for a in range(len(incidence[0])))
 
 
 def uncovered_axes(domain: str, projections: Iterable[Access], weights: Iterable[Fraction]) -> str:
@@ -255,8 +270,16 @@ class Cover:
     @property
     def covered(self) -> tuple[Fraction, ...]:
         """Return the weight each axis receives from the accesses that depend on it."""
-        return tuple(sum(weight * row[a] for weight, row in zip(self.weights, self.incidence, strict=True))
-                     for a in range(len(self.powers)))
+        return covered_weights(self.incidence, self.weights)
+
+    def cap(self, accesses: Sequence[Access]) -> WorkCap:
+        """Form the work cap of this cover over accesses, its weights summed by tensor over each tensor's charged addresses.
+
+        >>> square = optimal_cover(((1, 0, 1), (0, 1, 1), (1, 1, 0))).cap((Access("A", "ik"), Access("A", "kj"), Access("C", "ij")))
+        >>> (square.weights, square.exponent), square.floor(24)  # Charged (1, 1/2) on (A, C): 2(X/3)^(3/2).
+        (((Fraction(1, 1), Fraction(1, 2)), Fraction(3, 2)), 45)
+        """
+        return WorkCap.from_weights(weight for _, weight in tensor_weights(accesses, self.weights))
 
     @classmethod
     def certify(cls, incidence: Sequence[Sequence[int]], powers: Sequence[Fraction], weights: Sequence[Fraction],
@@ -290,8 +313,7 @@ class Cover:
             raise ValueError(f"expected one cover weight per access and one column per axis, not {len(w)} weights for {len(rows)} accesses")
         if any(weight < 0 for weight in w):
             raise ValueError("cover weights are not negative")
-        for a, power in enumerate(h):
-            covered = sum(weight * row[a] for weight, row in zip(w, rows, strict=True))
+        for a, (covered, power) in enumerate(zip(covered_weights(rows, w), h, strict=True)):
             if covered < power:
                 raise ValueError(f"the cover leaves axis {a} at weight {covered}, below {power}")
         if e is None:
@@ -417,18 +439,10 @@ def _least_norm(rows: Sequence[Sequence[Fraction]], targets: Sequence[Sequence[F
 
 def _solve_square(rows: Sequence[Sequence[Fraction]], values: Sequence[Fraction]) -> list[Fraction]:
     """Solve a square rational system with a unique solution."""
-    width = len(values)
-    reduced = [[Fraction(x) for x in row] + [Fraction(value)] for row, value in zip(rows, values, strict=True)]
-    for column in range(width):
-        pivot = next(r for r in range(column, width) if reduced[r][column] != 0)
-        reduced[column], reduced[pivot] = reduced[pivot], reduced[column]
-        scale = reduced[column][column]
-        reduced[column] = [x / scale for x in reduced[column]]
-        for r in range(width):
-            if r != column and reduced[r][column] != 0:
-                factor = reduced[r][column]
-                reduced[r] = [x - factor * y for x, y in zip(reduced[r], reduced[column])]
-    return [row[width] for row in reduced]
+    solved = solve_exact(rows, values)
+    if solved is None:
+        raise ValueError("the Gram matrix of a kernel basis is singular")
+    return list(solved)
 
 
 def _exact_vector(values: Sequence[Fraction | int | str], role: str) -> tuple[Fraction, ...]:
@@ -475,7 +489,7 @@ def optimal_cover(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction]
     if not h:
         return None  # A statement without axes does one update; no cover bounds it.
     name, proposer = cover_proposer(solver)
-    answer = ask(proposer, rows, h)
+    answer = proposer.propose(rows, h)
     if answer is None:
         return None
     if answer[1] is None:
@@ -510,8 +524,7 @@ def cover_family(incidence: Sequence[Sequence[int]], powers: Sequence[Fraction] 
     family = [] if optimal is None else [optimal]
     h = (Fraction(1),) * len(incidence[0]) if powers is None else _exact_vector(powers, "work powers")
     equal = (Fraction(1, 2),) * len(incidence)
-    if all(sum(weight * row[a] for weight, row in zip(equal, incidence, strict=True)) >= power
-           for a, power in enumerate(h)):
+    if all(covered >= power for covered, power in zip(covered_weights(incidence, equal), h, strict=True)):
         if optimal is None or equal != optimal.weights:
             family.append(Cover.certify(incidence, h, equal, None, "equal half weights"))
     return tuple(family)

@@ -27,7 +27,22 @@ ONE = Fraction(1)
 
 
 class CoverProposer(Protocol):
-    """Name the one method a cover proposer implements: answer an incidence and work powers, or ``None`` without a cover."""
+    """Name the two members a cover proposer implements: a ``name`` for the certificate and ``propose``, which answers an incidence and work powers or returns ``None`` without a cover.
+
+    The incidence has one row per access and one column per axis; the answer
+    gives one rational weight per access and one budget exponent per axis.
+    Whatever a proposer answers is admitted only by the exact check.
+
+    >>> from fractions import Fraction
+    >>> from deinsum import optimal_cover
+    >>> class Halves:
+    ...     name = "halves"
+    ...     def propose(self, incidence, powers):
+    ...         return [Fraction(1, 2)] * len(incidence), [Fraction(1, 2)] * len(powers)
+    >>> cover = optimal_cover(((1, 0, 1), (0, 1, 1), (1, 1, 0)), solver=Halves())
+    >>> (cover.weights, cover.exponent, cover.optimal, cover.proposer)
+    ((Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)), Fraction(3, 2), True, 'halves')
+    """
 
     name: str
 
@@ -45,7 +60,9 @@ class VertexProposer:
     keeping the feasible points is complete. The primal optimum and the dual
     optimum must agree, which is checked rather than assumed. The result is
     the centroid of the optimal vertices, a rational cover of optimal weight;
-    it is not claimed to be the tightest such cover.
+    it is not claimed to be the tightest such cover. An answer is kept by
+    instance, as upstream keeps replies by request string; the exact check
+    still decides on every use.
 
     >>> VertexProposer().propose(((1, 0, 1), (0, 1, 1), (1, 1, 0)), (ONE, ONE, ONE))
     ([Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)], [Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)])
@@ -73,21 +90,27 @@ class HighsProposer:
     name = "SciPy HiGHS"
 
     def propose(self, incidence: Sequence[Sequence[int]], powers: Sequence[Fraction]) -> tuple[list[Fraction], list[Fraction]] | None:
-        """Return HiGHS's cover and tile as rationals, or ``None`` when no cover exists."""
-        try:
-            from scipy.optimize import linprog
-        except ImportError as error:
-            raise ImportError("the HiGHS proposer needs the optional extra of the package: python -m pip install 'deinsum[solver]'") from error
-        rows, columns = len(incidence), len(powers)
-        result = linprog([1] * rows, A_ub=[[-incidence[m][a] for m in range(rows)] for a in range(columns)],
-                         b_ub=[-power for power in powers], bounds=(0, None), method="highs")
-        if result.status == 2:
-            return None
-        if not result.success:
-            raise ValueError(f"HiGHS did not solve the cover problem: {result.message}")
-        weights = [Fraction(float(value)).limit_denominator(10**6) for value in result.x]
-        lengths = [Fraction(float(-value)).limit_denominator(10**6) for value in result.ineqlin.marginals]
-        return weights, lengths
+        """Return HiGHS's cover and tile as rationals, or ``None`` when no cover exists; the answer is kept by instance."""
+        return _highs(tuple(tuple(row) for row in incidence), tuple(powers))
+
+
+@cache
+def _highs(incidence: tuple[tuple[int, ...], ...], powers: tuple[Fraction, ...]) -> tuple[list[Fraction], list[Fraction]] | None:
+    """Make the one HiGHS call for an instance and rationalize its cover and its negated inequality marginals."""
+    try:
+        from scipy.optimize import linprog
+    except ImportError as error:
+        raise ImportError("the HiGHS proposer needs the optional extra of the package: python -m pip install 'deinsum[solver]'") from error
+    rows, columns = len(incidence), len(powers)
+    result = linprog([1] * rows, A_ub=[[-incidence[m][a] for m in range(rows)] for a in range(columns)],
+                     b_ub=[-power for power in powers], bounds=(0, None), method="highs")
+    if result.status == 2:
+        return None
+    if not result.success:
+        raise ValueError(f"HiGHS did not solve the cover problem: {result.message}")
+    weights = [Fraction(float(value)).limit_denominator(10**6) for value in result.x]
+    lengths = [Fraction(float(-value)).limit_denominator(10**6) for value in result.ineqlin.marginals]
+    return weights, lengths
 
 
 PROPOSERS = {"vertices": VertexProposer(), "highs": HighsProposer()}
@@ -120,23 +143,6 @@ def cover_proposer(solver) -> tuple[str, CoverProposer]:
     return getattr(solver, "name", type(solver).__name__), solver
 
 
-def ask(proposer: CoverProposer, incidence: tuple[tuple[int, ...], ...], powers: tuple[Fraction, ...]):
-    """Keep a registered proposer's answer by the exact instance, as upstream keeps replies by request string.
-
-    A proposer passed as an object is asked on every call, so a test double
-    can answer differently each time; the exact check decides on every use.
-    """
-    if proposer not in PROPOSERS.values():
-        return proposer.propose(incidence, powers)
-    return _asked(proposer.name, incidence, powers, proposer)
-
-
-@cache
-def _asked(name: str, incidence: tuple[tuple[int, ...], ...], powers: tuple[Fraction, ...], proposer: CoverProposer):
-    """Hold one answer per proposer name and instance; the exact check still decides on every use."""
-    return proposer.propose(incidence, powers)
-
-
 @cache
 def _enumerate(incidence: tuple[tuple[int, ...], ...], powers: tuple[Fraction, ...]) -> tuple[list[Fraction], list[Fraction]] | None:
     """Return the centroid of the optimal primal vertices and of the optimal dual vertices, or ``None``."""
@@ -166,14 +172,20 @@ def _basic(rows: Sequence[Sequence[int]], limits: Sequence[Fraction]) -> list[tu
     constraints += [(tuple(Fraction(-int(i == m)) for i in range(width)), Fraction(0)) for m in range(width)]
     found = set()
     for chosen in combinations(range(len(constraints)), width):
-        point = _solve([constraints[i][0] for i in chosen], [constraints[i][1] for i in chosen])
+        point = solve_exact([constraints[i][0] for i in chosen], [constraints[i][1] for i in chosen])
         if point is not None and all(sum(x * a for x, a in zip(point, row)) <= limit for row, limit in constraints):
             found.add(point)
     return [tuple(point) for point in sorted(found)]
 
 
-def _solve(rows: Sequence[Sequence[Fraction]], values: Sequence[Fraction]) -> tuple[Fraction, ...] | None:
-    """Solve a square rational system exactly, or return ``None`` when it is singular."""
+def solve_exact(rows: Sequence[Sequence[Fraction]], values: Sequence[Fraction]) -> tuple[Fraction, ...] | None:
+    """Solve a square rational system exactly, or return ``None`` when it is singular.
+
+    >>> solve_exact(((1, 1), (1, -1)), (3, 1))
+    (Fraction(2, 1), Fraction(1, 1))
+    >>> solve_exact(((1, 1), (2, 2)), (3, 1)) is None
+    True
+    """
     width = len(values)
     rows = [[Fraction(x) for x in row] + [Fraction(value)] for row, value in zip(rows, values, strict=True)]
     for column in range(width):

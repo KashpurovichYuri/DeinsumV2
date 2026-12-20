@@ -18,10 +18,10 @@
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from math import prod
+from math import floor, prod
 
 from .bounds import EVERY_TRACE, PhaseBound, cover_counts, phase_bound
-from .covers import Cover, WorkCap, rational_power, tile_constants, tensor_weights
+from .covers import Cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, symbolic_graph
 from .model import Access, Move, Point, Program, Word
 from .replay import Replay, Rule, describe_rule, resolve_rule
@@ -33,6 +33,8 @@ NO_FREE_SYMBOLS = "no_free_symbols"
 CONSTANT_INTENSITY = "constant_intensity"
 FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
+# The order every declaration supports, named in every explanation as the fallback it is.
+FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
 
 
 @dataclass(frozen=True)
@@ -308,8 +310,7 @@ class Report:
         """Count a strategy's orders without values under its rule, once, each replayed to the end so its peak is known."""
         if strategy not in self._counts:
             rule = False if strategy == "reuse" else self.recomputation
-            tiles = {group.tile.statement: group.tile for group in self.groups if group.tile is not None}
-            traces = ((order, order.trace(self.program)) for order in candidate_orders(self.program, strategy, tiles))
+            traces = ((order, order.trace(self.program)) for order in candidate_orders(self.program, strategy, _tiles(self.groups)))
             self._counts[strategy] = replay_candidates(self.program, None, self.program.total_words, traces, recomputation=rule)
         return self._counts[strategy]
 
@@ -347,11 +348,11 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     analyzed = tuple(_analyze(program, name, capacity, solver, permitted, graph) for name in program.statements)
     every = _certificate(program, rule, analyzed, lambda statement: statement.every_trace)
     reuse = _certificate(program, rule, analyzed, lambda statement: True)
+    # The compute-once family needs each made-once premise stated; the permitted family needs none and covers every trace.
+    certificates = {"reuse": (reuse.lower_bound, (), reuse), "recompute": (every.lower_bound, _premises(analyzed), every)}
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
-    premises = _premises(analyzed)
-    tiles = {statement.group.tile.statement: statement.group.tile for statement in analyzed if statement.group.tile is not None}
-    strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), reuse.lower_bound if name == "reuse" else every.lower_bound,
-                                premises if name == "reuse" else (), reuse if name == "reuse" else every) for name in names)
+    tiles = _tiles(statement.group for statement in analyzed)
+    strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), *certificates[name]) for name in names)
     return Report(program, capacity, rule, every.lower_bound, tuple(statement.group for statement in analyzed), strategies,
                   tuple(statement.reference for statement in analyzed), every, _infeasible(program, capacity))
 
@@ -368,11 +369,11 @@ class _Analyzed:
 
 def _analyze(program: Program, name: str, capacity: int, solver, permitted: frozenset[str], graph: SymbolicGraph) -> _Analyzed:
     """Count one statement's phases under its certified covers and derive its continuous reference."""
-    statement = program.statements[name]
+    statement = program.statement(name)
     counts = cover_counts(program, name, capacity, solver=solver)
     marked = tuple(access.name for access in statement.accesses if access.name in program.intermediates)
     strongest = counts[0] if counts else None
-    certificate = StatementCertificate(name, prod(program.extents[axis] for axis in program.axes[name]), marked,
+    certificate = StatementCertificate(name, program.work_of(name), marked,
                                        strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
     reference = _reference(program, name, capacity, counts)
     group = Group((name,), statement.accesses, _explain(program, certificate, reference, graph),
@@ -387,11 +388,17 @@ def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrd
     >>> _tile_order(gemm(8, 8, 8), "C", analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
     BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None)
     """
-    if reference.branch != SOLVER or reference.inner_tile is None or not program.statements[name].reduction:
+    if reference.branch != SOLVER or reference.inner_tile is None or not program.statement(name).reduction:
         return None
     free = [axis for axis in program.axes[name] if axis not in program.statements[name].reduction]
-    return BoxOrder(name, {axis: max(1, min(program.extents[axis], reference.inner_tile[program.axes[name].index(axis)][1].numerator
-                                           // reference.inner_tile[program.axes[name].index(axis)][1].denominator)) for axis in free})
+    # Each length is the floor of its enclosure's upper end, at least one and at most the extent.
+    return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[program.axes[name].index(axis)][1])))
+                           for axis in free})
+
+
+def _tiles(groups: Iterable[Group]) -> dict[str, BoxOrder]:
+    """Map each statement to the box nearest its reference tile, for those with one."""
+    return {group.tile.statement: group.tile for group in groups if group.tile is not None}
 
 
 def _premises(analyzed: tuple[_Analyzed, ...]) -> tuple[str, ...]:
@@ -413,7 +420,7 @@ def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], c
     best = max(claims, key=lambda claim: claim[0], default=None)
     if best is None or best[0] <= compulsory:
         claimed, explanation = "compulsory floor", (
-            f"Compulsory traffic claimed: {floor_text}. No phase count above it holds for every trace under this rule.")
+            f"Compulsory traffic claimed: {floor_text}. No phase count above it holds for every trace under this rule. {FALLBACK}")
         return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, claimed,
                            tuple(statement.certificate for statement in analyzed), explanation)
     claimed = f"phase count of {best[1].certificate.statement}"
@@ -424,7 +431,7 @@ def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], c
 
 def _reference(program: Program, name: str, capacity: int, counts: tuple[PhaseBound, ...]) -> SoapReference:
     """Derive the continuous reference of one statement from its optimal cover, naming the branch by the same test as upstream."""
-    statement = program.statements[name]
+    statement = program.statement(name)
     axes = program.axes[name]
     inputs = tuple(dict.fromkeys(access.name for access in statement.accesses if access.name in program.inputs))
     reference = SoapReference(name, (name,), inputs, tuple(axes), " + ".join("*".join(access.axes) or "1" for access in statement.accesses),
@@ -434,8 +441,8 @@ def _reference(program: Program, name: str, capacity: int, counts: tuple[PhaseBo
         return reference
     if optimal is None:
         return replace(reference, branch=FREE_PARAMETER)
-    cap = WorkCap.from_weights(weight for _, weight in tensor_weights(statement.accesses, optimal.weights))
-    work = prod(program.extents[axis] for axis in axes)
+    cap = optimal.cap(statement.accesses)
+    work = program.work_of(name)
     low, high = cap.intensity(capacity)
     if optimal.exponent == 1:
         return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high),
@@ -458,16 +465,10 @@ def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fr
         return None
     tile = []
     for a in range(axes):
-        factors = [_reciprocal(rational_power(Fraction(prime), -exponent)) if exponent < 0
-                   else rational_power(Fraction(prime), exponent) for prime, exponent in constants[a].items()]
+        factors = [rational_power(Fraction(prime), exponent) for prime, exponent in constants[a].items()]
         factors.append(rational_power(budget, cover.lengths[a]))
         tile.append((prod((low for low, _ in factors), start=Fraction(1)), prod((high for _, high in factors), start=Fraction(1))))
     return tuple(tile)
-
-
-def _reciprocal(enclosure: tuple[Fraction, Fraction]) -> tuple[Fraction, Fraction]:
-    """Invert an enclosure of a positive quantity."""
-    return Fraction(1) / enclosure[1], Fraction(1) / enclosure[0]
 
 
 def _offered(strategies: tuple[Strategy, ...], strategy: str | None) -> tuple[str | None, tuple[str, ...]]:
@@ -531,7 +532,7 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
     if not certificate.counts:
         uncovered = "".join(axis for axis in program.axes[name] if all(axis not in access.axes for access in accesses))
         return (f"Compulsory traffic only for {name}: no access depends on axis {uncovered!r}, so no cover bounds the work of a "
-                f"phase. {sizes}{made}")
+                f"phase. {sizes}{made} {FALLBACK}")
     count = certificate.counts[0]
     cover = count.cover
     text = (f"Phase count of {name}: weights {_weights(cover.weights)} on ({', '.join(access.name for access in accesses)}) sum by "
@@ -557,4 +558,4 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
     elif reference.branch == CONSTANT_INTENSITY:
         text += (f" Continuous reference: exponent one, so the intensity tends to {_approximate(reference.intensity)} and no "
                  "continuous budget exists.")
-    return text + f" {sizes}{made}"
+    return text + f" {sizes}{made} {FALLBACK}"

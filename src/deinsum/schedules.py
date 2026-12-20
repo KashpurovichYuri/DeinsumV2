@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import chain, combinations, product
 from typing import TypeVar
 
+from .graphs import symbolic_graph
 from .model import Move, Point, Program, Word
 from .replay import Replay, Rule, Values, _replay_with_permissions, replay, resolve_rule
 
@@ -186,9 +187,7 @@ def box_updates(
     >>> [q.indices for q in box_updates(p, "u", {"i": range(1, 3), "l": range(0, 4)})]
     [(1, 0, 0, 0), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 1, 1), (1, 1, 0, 0), (1, 1, 0, 1), (1, 1, 1, 0), (1, 1, 1, 1)]
     """
-    if name not in program.statements:
-        raise ValueError(f"unknown statement {name!r}")
-    statement = program.statements[name]
+    statement = program.statement(name)
     free = [axis for axis in program.axes[name] if axis not in statement.reduction]
     if set(box) != set(free):
         raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {name}")
@@ -341,8 +340,7 @@ class BoxOrder:
 
     def trace(self, program: Program) -> Iterator[Move | Point]:
         """Make a fresh trace: the other statements in statement order, the boxed statement box by clipped box."""
-        if self.statement not in program.statements:
-            raise ValueError(f"unknown statement {self.statement!r}; the program declares {tuple(program.statements)}")
+        program.statement(self.statement)
         made = self._check_supply(program)
         names = tuple(program.statements)
         position = names.index(self.statement)
@@ -355,8 +353,7 @@ class BoxOrder:
         """Check that the supply is an intermediate that only the boxed statement reads, and name its statement."""
         if self.supply is None:
             return None
-        readers = tuple(name for name, statement in program.statements.items()
-                        if self.supply in (statement.left.name, statement.right.name))
+        readers = symbolic_graph(program).consumers(self.supply)
         if self.supply not in program.intermediates:
             raise ValueError(f"a box makes again an intermediate, not {self.supply!r}: it is "
                              + ("a final output" if self.supply in program.outputs else "an input"))
@@ -413,9 +410,7 @@ def box_sides(program: Program, name: str, reference: Mapping[str, int] | None =
     >>> box_sides(gemm(9, 9, 2), "C", {"i": 6, "j": 1})
     {'i': (1, 2, 3, 4, 5, 6, 7), 'j': (1, 2, 3, 4)}
     """
-    statement = program.statements.get(name)
-    if statement is None:
-        raise ValueError(f"unknown statement {name!r}; the program declares {tuple(program.statements)}")
+    statement = program.statement(name)
     sides = {}
     for axis in (axis for axis in program.axes[name] if axis not in statement.reduction):
         extent = program.extents[axis]
@@ -461,18 +456,17 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
     return tuple({tensor: offered[tensor] for tensor in chosen} for size in range(len(names) + 1) for chosen in combinations(names, size))
 
 
-def supplies(program: Program, name: str) -> tuple[str, ...]:
+def box_supplies(program: Program, name: str) -> tuple[str, ...]:
     """List the intermediates a box of one statement may make again: those it alone reads and that are not final outputs.
 
     >>> from deinsum import fusion, gemm, mttkrp
-    >>> supplies(mttkrp(8, 8, 8, 8), "u"), supplies(fusion(2, 2, 2), "y"), supplies(gemm(2, 2, 2), "C")
+    >>> box_supplies(mttkrp(8, 8, 8, 8), "u"), box_supplies(fusion(2, 2, 2), "y"), box_supplies(gemm(2, 2, 2), "C")
     (('x',), ('h',), ())
     """
-    statement = program.statements[name]
+    statement = program.statement(name)
+    graph = symbolic_graph(program)
     return tuple(tensor for tensor in program.intermediates
-                 if tensor in (statement.left.name, statement.right.name)
-                 and tuple(reader for reader, other in program.statements.items() if tensor in (other.left.name, other.right.name))
-                 == (name,))
+                 if tensor in (statement.left.name, statement.right.name) and graph.consumers(tensor) == (name,))
 
 
 def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: str) -> bool:
@@ -514,7 +508,7 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     sides and declared statement order. A statement without a reduction, or
     without a free axis, has nothing to stream inside a box and gets none.
     Each box is stored first, then makes again each intermediate it alone
-    reads (``supplies``), the axes that index it nesting outermost, and
+    reads (``box_supplies``), the axes that index it nesting outermost, and
     each comes with every span variant of ``box_spans``. A box that makes
     its supply again repeats work unless ``makes_once`` holds, so the
     recompute family gets all of them and the reuse family only those that
@@ -553,7 +547,7 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
                 box = dict(zip(sides, lengths, strict=True))
                 for spans in box_spans(program, name):
                     orders.append(BoxOrder(name, box, hold=spans))
-                for supply in supplies(program, name):
+                for supply in box_supplies(program, name):
                     nesting = _nesting(program, name, supply)
                     if strategy == "recompute" or makes_once(program, name, box, supply):
                         for spans in box_spans(program, name, supply):

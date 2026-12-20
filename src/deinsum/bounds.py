@@ -26,10 +26,9 @@ class Stop:
     upper estimate ``U(X) - A`` of every later budget, non-increasing from
     ``through`` on, has fallen to the best count, with ``estimate`` enclosing
     it there; ``closed form`` for linear caps when ``C (S - 1) >= 2k`` makes
-    the last budget below the work a maximizer; ``right ends`` when each
-    count step's right end was taken until the same estimate ended the walk;
-    and ``right ends, limit reached`` when ``evaluations`` cut that walk
-    short, which leaves a valid count that is not certified strongest.
+    the last budget below the work a maximizer; and ``right ends`` when each
+    count step's right end was taken, from the last below the work, until
+    the same affine estimate ended the walk at the first budget.
     ``evaluated`` counts the budgets whose count was taken.
 
     >>> Stop("envelope", 6, 9, (Fraction(38, 1), Fraction(39, 1)))
@@ -47,7 +46,6 @@ FITS = "work fits one phase"
 ENVELOPE = "envelope"
 CLOSED_FORM = "closed form"
 RIGHT_ENDS = "right ends"
-LIMIT_REACHED = "right ends, limit reached"
 
 
 @dataclass(frozen=True)
@@ -84,7 +82,6 @@ class PhaseBound:
 def phase_bound(
     capacity: int, work: int, caps: Sequence[WorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: str = "", charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
-    evaluations: int | None = None,
 ) -> PhaseBound:
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
 
@@ -132,7 +129,7 @@ def phase_bound(
     if budget is not None:
         return at(budget, Stop(STATED, 1, budget))
     if all(limit.exponent == 1 for limit in caps):
-        return _linear(capacity, work, caps, cap, at, evaluations)
+        return _linear(capacity, work, caps, cap, at)
     x = capacity + 1
     best = at(x, Stop(ENVELOPE, 1, x))
     while cap(x) < work:
@@ -140,13 +137,13 @@ def phase_bound(
         candidate = at(x, None)
         if candidate.value > best.value:
             best = candidate
-        fallen = _fallen(caps, capacity, work, artificial, x, best.value)
+        fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.value)
         if fallen is not None:
             return replace(best, stop=Stop(ENVELOPE, x - capacity, x, fallen))
     return replace(best, stop=Stop(FITS, x - capacity, x))
 
 
-def _fallen(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
+def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
     """Enclose ``U(x) - A`` when the envelope is non-increasing from ``x`` and the enclosure has fallen to ``best``; else ``None``."""
     low = high = slope = Fraction(0)
     for limit in caps:
@@ -162,7 +159,7 @@ def _fallen(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, 
     return (span / (high - k) - artificial, estimate) if estimate <= best else None
 
 
-def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at, evaluations: int | None) -> PhaseBound:
+def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at) -> PhaseBound:
     """Take the strongest count of caps that are all linear in the budget: a closed form, or the right ends of the count steps.
 
     With ``c(X) = sum floor(C_j X)`` and ``C = sum C_j`` over ``k`` caps,
@@ -171,11 +168,12 @@ def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at, evaluati
     ``C (S - 1) >= 2k`` it decreases in ``p`` and is below the count at the
     last budget ``X1 - 1`` below the work, which is then the maximizer, and
     ``X1`` is found by bisection between ``W / C`` and ``(W + k) / C``.
-    Otherwise the right end of each count step is taken, largest first, and
-    the same bound ends the walk once it falls to the best count so far,
-    which it does whenever ``S >= k / C``. The constants are enclosed, so
-    each test is certified by its lower bound and a walk is never cut short
-    of a budget that could win; ``evaluations`` caps the walk.
+    Otherwise the right end of each count step is taken, from the last
+    budget below the work, and the same bound ends the walk once it falls to
+    the best count so far, which it does whenever ``S >= k / C``; the walk
+    itself ends at the first budget, since each step moves to a smaller
+    budget. The constants are enclosed, so each test is certified by its
+    lower bound and a walk is never cut short of a budget that could win.
 
     >>> from fractions import Fraction
     >>> control = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))  # chi(X) = X / 2.
@@ -204,7 +202,7 @@ def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at, evaluati
         return best
     decreasing = capacity * low >= k
     visited, x = 1, lower - 1
-    while evaluations is None or visited < evaluations:
+    while True:
         p = ceil(Fraction(work, cap(x))) - 1
         # The next count step to the left has c(X) * (p + 1) < W; c(X) >= C X - k bounds its left end from above.
         y = ceil((Fraction(work, p + 1) + k) / low)
@@ -220,12 +218,11 @@ def _linear(capacity: int, work: int, caps: Sequence[WorkCap], cap, at, evaluati
         candidate = at(x, None)
         if candidate.value > best.value:
             best = candidate
-    return replace(best, stop=Stop(LIMIT_REACHED, visited, x))
 
 
 def _marked(program: Program, consumer: Statement) -> tuple[list[str], int, str]:
     """Name the intermediates whose creation a phase charges artificially, their word count and the scope that implies."""
-    marked = [access.name for access in consumer.accesses if access.name in program.statements and access.name not in program.outputs]
+    marked = [access.name for access in consumer.accesses if access.name in program.intermediates]
     scope = EVERY_TRACE if not marked else (
         f"every legal trace under the strict rule, and elsewhere only a trace that makes each {', '.join(marked)} once")
     return marked, sum(program.tensors[name].size for name in marked), scope
@@ -251,15 +248,13 @@ def cover_counts(
     >>> [(b.value, b.charged) for b in cover_counts(gemm(8, 8, 8), "C", 8, budget=24)]
     [(368, (('A', Fraction(1, 2)), ('B', Fraction(1, 2)), ('C', Fraction(1, 2))))]
     """
-    if statement not in program.statements:
-        raise ValueError(f"unknown statement {statement!r}; the program declares {tuple(program.statements)}")
-    consumer = program.statements[statement]
-    work = prod(program.extents[axis] for axis in program.axes[statement])
+    consumer = program.statement(statement)
+    work = program.work_of(statement)
     marked, artificial, scope = _marked(program, consumer)
     counts = []
     for cover in cover_family(program.incidence(statement), solver=solver):
         charged = tensor_weights(consumer.accesses, cover.weights)
-        counts.append(phase_bound(capacity, work, (WorkCap.from_weights(weight for _, weight in charged),),
+        counts.append(phase_bound(capacity, work, (cover.cap(consumer.accesses),),
                                   artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
                                   charged=charged, cover=cover))
     return tuple(sorted(counts, key=lambda count: -count.value))
@@ -303,9 +298,7 @@ def phase_bounds(
     """
     if type(capacity) is not int or capacity < 3:
         raise ValueError("the three distinct words require capacity of at least three")
-    if statement not in program.statements:
-        raise ValueError(f"unknown statement {statement!r}; the program declares {tuple(program.statements)}")
-    consumer = program.statements[statement]
+    consumer = program.statement(statement)
     counts = cover_counts(program, statement, capacity, budget=budget, solver=solver)
     if not counts:
         uncovered = "".join(axis for axis in program.axes[statement]
@@ -315,7 +308,7 @@ def phase_bounds(
     product_cap = _local_product_cap(program, consumer)
     if product_cap is not None:
         product, local = product_cap
-        work = prod(program.extents[axis] for axis in program.axes[statement])
+        work = program.work_of(statement)
         incoming = WorkCap.from_weights(THREE_PROJECTIONS)
         conditional = (f"only a trace whose every consumed {product} is made in its consumer's counting phase "
                        "at this budget, as phase_local_holds checks")
@@ -377,7 +370,7 @@ def three_projection_bound(program: Program, statement: str, capacity: int, *, b
     """
     consumer = _three_projection_statement(program, statement, capacity)
     _, artificial, scope = _marked(program, consumer)
-    work = prod(program.extents[axis] for axis in program.axes[statement])
+    work = program.work_of(statement)
     charged = tensor_weights(consumer.accesses, THREE_PROJECTIONS)
     count = phase_bound(capacity, work, (WorkCap.from_weights(weight for _, weight in charged),), artificial=artificial,
                         floor=program.compulsory, budget=3 * capacity if budget is None else budget, scope=scope, charged=charged)
@@ -388,9 +381,7 @@ def _three_projection_statement(program: Program, statement: str, capacity: int)
     """Require a consumer whose three distinct half-weight projections cover its domain and fit an update."""
     if type(capacity) is not int or capacity < 3:
         raise ValueError("the three distinct words require capacity of at least three")
-    if statement not in program.statements:
-        raise ValueError(f"unknown statement {statement!r}; the program declares {tuple(program.statements)}")
-    consumer = program.statements[statement]
+    consumer = program.statement(statement)
     if len({access.name for access in consumer.accesses}) != 3 or uncovered_axes(program.axes[statement], consumer.accesses, THREE_PROJECTIONS):
         raise ValueError("statement does not admit the three distinct half-weight projections")
     return consumer

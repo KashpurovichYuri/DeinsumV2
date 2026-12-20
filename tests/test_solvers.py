@@ -12,6 +12,8 @@ GEMM = ((1, 0, 1), (0, 1, 1), (1, 1, 0))
 FOUR_TERMS = ((1, 1, 0, 0), (0, 0, 1, 1), (1, 0, 1, 0), (0, 1, 0, 1))
 # MTTKRP's fused group charges t[i,j,k], u[i,l], v[j,l] and w[k,l], not the local product x.
 FUSED = ((1, 1, 1, 0), (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1))
+# A dot product a[k] b[k] over k: the least cover needs one operand and the result alone, so the exponent is one.
+DOT = ((1,), (1,), (0,))
 
 
 class Skewed:
@@ -69,9 +71,9 @@ class CoverOperationTests(unittest.TestCase):
             import scipy.optimize  # noqa: F401
         except ImportError:
             self.skipTest("SciPy is not installed; the reproduction's environment has it")
-        controls = [("gemm", GEMM), ("square", GEMM), ("four terms", FOUR_TERMS), ("fused", FUSED)]
+        controls = [("gemm", GEMM), ("dot", DOT), ("four terms", FOUR_TERMS), ("fused", FUSED)]
         default = {name: optimal_cover(incidence) for name, incidence in controls}
-        self.assertEqual([cover.exponent for cover in default.values()], [Fraction(3, 2), Fraction(3, 2), Fraction(2), Fraction(5, 3)])
+        self.assertEqual([cover.exponent for cover in default.values()], [Fraction(3, 2), Fraction(1), Fraction(2), Fraction(5, 3)])
         for name, incidence in controls:
             with self.subTest(control=name):
                 highs = optimal_cover(incidence, solver="highs")

@@ -22,15 +22,18 @@ finite documented family of such orders selects (Part D). A report at one
 capacity returns the floor or the strongest count with the traces it covers,
 the continuous reference, and on request the best order of its family with
 the replay that counted it. Run \texttt{PYTHONPATH=src python
-papers/notes/strongest\_budget.py} for every table below.
+papers/notes/strongest\_budget.py} for the tables of Parts B, C and D at a
+size that replays in seconds, with the scan and an integer-only skip beside
+the stopping rule; with \texttt{--all} it also replays the family at $8^4$,
+which takes about a minute, and times the enumeration of Part A.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
 \begin{center}{\Large Part A. The cover problem, certified}\end{center}
 
 \textbf{Two programs.} A statement has accesses $m=1,\dots,n$ and axes
-$a=1,\dots,d$; $E_{ma}=1$ when access $m$ depends on axis $a$, and $h_a=1$
-is the work an axis carries. Note 4, Theorem 1, bounds every tile by every
+$\beta=1,\dots,r$; $E_{m\beta}=1$ when access $m$ depends on axis
+$\beta$, and $h_\beta=1$ is the work an axis carries. Note 4, Theorem 1, bounds every tile by every
 cover, a vector $w\ge0$ with $E^{\top}w\ge h$, through its weight
 $\alpha=\sum_mw_m$. The least weight is therefore the least exponent that
 any cover certifies, and it solves
@@ -39,17 +42,18 @@ any cover certifies, and it solves
 \]
 whose dual is
 \[
- (D)\quad \max\ \sum_a h_ae_a \quad\text{subject to}\quad Ee\le\mathbf 1,\ \ e\ge0 .
+ (D)\quad \max\ \sum_\beta h_\beta e_\beta \quad\text{subject to}\quad Ee\le\mathbf 1,\ \ e\ge0 .
 \]
-A feasible $e$ is the vector of budget exponents of a tile $v_a=X^{e_a}$
-every one of whose accesses takes at most the whole budget; its work grows
-as $X^{\sum_a h_ae_a}$. This is the request \texttt{"<Dom>;<H>"} that
+A feasible $e$ is the vector of budget exponents of a tile
+$v_\beta=X^{e_\beta}$ every one of whose accesses takes at most the whole
+budget; its work grows as $X^{\sum_\beta h_\beta e_\beta}$. This is the request \texttt{"<Dom>;<H>"} that
 upstream's \texttt{SoapStatement.solve} hands to its solver.
 
 \textbf{Lemma 1 (a pair certifies).} For feasible $w$ and $e$,
-$\sum_mw_m\ \ge\ \sum_mw_m\sum_aE_{ma}e_a\ \ge\ \sum_ae_a\sum_mw_mE_{ma}\
-\ge\ \sum_ah_ae_a$. So a pair with $\sum_mw_m=\sum_ah_ae_a$ certifies that
-no cover has less weight and no tile grows faster: both are optimal. This
+$\sum_mw_m\ \ge\ \sum_mw_m\sum_\beta E_{m\beta}e_\beta\ \ge\
+\sum_\beta e_\beta\sum_mw_mE_{m\beta}\ \ge\ \sum_\beta h_\beta e_\beta$.
+So a pair with $\sum_mw_m=\sum_\beta h_\beta e_\beta$ certifies that no
+cover has less weight and no tile grows faster: both are optimal. This
 is the package's exact check. A proposer answers $w$ and $e$; the package
 admits the pair only if $w,e\ge0$, $E^{\top}w\ge h$, $Ee\le\mathbf 1$ and
 $\sum_mw_m=h^{\top}e$, all in rationals, refuses what fails any test and
@@ -67,16 +71,18 @@ feasible solutions. The primal optimum and the dual optimum so found agree,
 which the enumeration checks rather than assumes. The default proposer
 returns the centroid of each optimal set, a rational optimal point because
 the optimal face is convex; an adapter to HiGHS returns one vertex. The cost
-is $\binom{n+d}{n}$ rational systems:
+is $\binom{n+r}{n}$ rational systems for each program, twice that in all:
 
 \begin{center}\small
 \begin{tabular}{lrrrr}\toprule
 Incidence & $3\times3$ & $4\times4$ & $6\times6$ & $8\times8$\\\midrule
 Systems & 40 & 140 & 1{,}848 & 25{,}740\\
-Time & 6 ms & 23 ms & 0.5 s & 19 s\\\bottomrule
+Time, a cycle incidence & --- & --- & 0.6 s & 11 s\\\bottomrule
 \end{tabular}\end{center}
 
-A random $10\times10$ instance did not finish in ten minutes. No incidence
+The times are what the program measures for a cycle incidence, each access
+reading two axes; a random $10\times10$ instance did not finish in ten
+minutes. No incidence
 of the declarations planned through RI-TJ exceeds $6\times6$, so the exact
 default serves them, and the seam is ready before it is needed.
 
@@ -107,10 +113,10 @@ weight still bounds the work where no tile attains the cap.
 
 \textbf{Charge by tensor.} The cover is checked on the accesses, and its
 weights are summed by tensor over the union of that tensor's charged
-addresses. The matrix square reads $A$ twice; its three half weights become
-$(1,\tfrac12)$ on $(A,C)$ and the cap is $2(X/3)^{3/2}$, 45 at $X=24$.
-Charging the two reads as disjoint addresses would give 22, a cap too small
-because $A[i,k]$ and $A[k,j]$ overlap.
+addresses. The matrix square $C=MM$ reads $M$ twice, as $M[i,k]$ and
+$M[k,j]$; its three half weights become $(1,\tfrac12)$ on $(M,C)$ and the
+cap is $2(X/3)^{3/2}$, 45 at $X=24$. Charging the two reads as disjoint
+addresses would give 22, a cap too small because they overlap.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
@@ -199,11 +205,13 @@ budgets attain the maximum and the rule returns the first it reaches.
 \begin{center}{\Large Part C. A statement in bijection with one operand}\end{center}
 
 \textbf{Proposition.} Let a statement read an operand $T$, other inputs of
-$r$ words in all, and write an output of $A$ words; let its updates be in
-bijection with the addresses of $T$, so $W=|T|$ is its work; and let the
-equal half weights on its three accesses cover, with cap $(X/3)^{3/2}$. Let
-$Q_0\ge W+r$ be the compulsory traffic of the program. At capacity $S$ the
-half-weight term is $V(X)=(X-S)\bigl(\lceil W/\lfloor(X/3)^{3/2}\rfloor\rceil-1\bigr)-A$.
+$r$ words in all, and write an output; let its updates be in bijection with
+the addresses of $T$, so $W=|T|$ is its work; and let the equal half weights
+on its three accesses cover, with cap $(X/3)^{3/2}$. Let $A$ be the
+artificial charges of the count, the output's words when it is an
+intermediate made once and zero when it is a final output, and let $Q_0\ge W+r$
+be the compulsory traffic of the program. At capacity $S$ the half-weight
+term is $V(X)=(X-S)\bigl(\lceil W/\lfloor(X/3)^{3/2}\rfloor\rceil-1\bigr)-A$.
 \begin{itemize}\setlength\itemsep{2pt}
 \item[(a)] If $S\ge4$, then $V(X)<W\le Q_0$ at every budget of positive cap.
 \item[(b)] If $S=3$ and $W\ge18$, the strongest budget is $X=6$, where $V(6)=3(\lceil W/2\rceil-1)-A$.
@@ -297,12 +305,13 @@ and eight words with 312 transfers and 270 updates, the $1\times1$ box at
 four with 528 and 432.
 
 \textbf{Reproduce.} Run \texttt{PYTHONPATH=src python
-papers/notes/strongest\_budget.py} for the tables of Parts A, B, C and D
-with the scan and the skip beside the stopping rule. The tests
-\texttt{tests/test\_solvers.py} check the seam, the four-term control and
-HiGHS against the default; \texttt{tests/test\_covers.py} and
-\texttt{tests/test\_bounds.py} the exact check, the floors and the stopping
-rule against the scan; \texttt{tests/test\_analyze.py} the report, the box
+papers/notes/strongest\_budget.py} for the tables of Parts B, C and D with
+the scan and the skip beside the stopping rule, and with \texttt{--all} for
+the enumeration times and the family at $8^4$. The tests
+\texttt{tests/test\_solvers.py} check the seam, the exact check, the
+four-term control and HiGHS against the default; \texttt{tests/test\_covers.py}
+and \texttt{tests/test\_bounds.py} the caps' floors and the stopping rule
+against the scan; \texttt{tests/test\_analyze.py} the report, the box
 orders and the winner of note 4 as one order; and
 \texttt{repro/upstream-soap/test\_reference.py} GEMM's derived reference
 against the recorded reply, field for field.
