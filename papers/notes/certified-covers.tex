@@ -1,0 +1,309 @@
+\documentclass[10pt]{article}
+\pdfminorversion=7
+\usepackage[a4paper,margin=21mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\begin{document}
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
+\begin{center}{\LARGE Certified covers, the strongest integer budget and a box that supplies its intermediate}\end{center}
+
+\textbf{What this note adds.} Note 4 bounded the work of a counting
+phase by a cover and found the strongest integer budget by trying every
+budget. Four additions follow, each checked by the package. The cover is the
+solution of a linear program, which the package certifies in exact
+arithmetic instead of trusting a solver, and whose constant it reads as an
+entropy (Part A). The strongest budget is found without a scan, by three
+arguments (Part B). A statement whose updates are in bijection with the
+addresses of one operand stays at its compulsory floor at every capacity but
+three, and at three exactly under a stated condition (Part C). The winning
+order of note 4, Part C, is one order derived from the declaration, which a
+finite documented family of such orders selects (Part D). A report at one
+capacity returns the floor or the strongest count with the traces it covers,
+the continuous reference, and on request the best order of its family with
+the replay that counted it. Run \texttt{PYTHONPATH=src python
+papers/notes/strongest\_budget.py} for every table below.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
+\begin{center}{\Large Part A. The cover problem, certified}\end{center}
+
+\textbf{Two programs.} A statement has accesses $m=1,\dots,n$ and axes
+$a=1,\dots,d$; $E_{ma}=1$ when access $m$ depends on axis $a$, and $h_a=1$
+is the work an axis carries. Note 4, Theorem 1, bounds every tile by every
+cover, a vector $w\ge0$ with $E^{\top}w\ge h$, through its weight
+$\alpha=\sum_mw_m$. The least weight is therefore the least exponent that
+any cover certifies, and it solves
+\[
+ (P)\quad \min\ \sum_m w_m \quad\text{subject to}\quad E^{\top}w\ge h,\ \ w\ge0,
+\]
+whose dual is
+\[
+ (D)\quad \max\ \sum_a h_ae_a \quad\text{subject to}\quad Ee\le\mathbf 1,\ \ e\ge0 .
+\]
+A feasible $e$ is the vector of budget exponents of a tile $v_a=X^{e_a}$
+every one of whose accesses takes at most the whole budget; its work grows
+as $X^{\sum_a h_ae_a}$. This is the request \texttt{"<Dom>;<H>"} that
+upstream's \texttt{SoapStatement.solve} hands to its solver.
+
+\textbf{Lemma 1 (a pair certifies).} For feasible $w$ and $e$,
+$\sum_mw_m\ \ge\ \sum_mw_m\sum_aE_{ma}e_a\ \ge\ \sum_ae_a\sum_mw_mE_{ma}\
+\ge\ \sum_ah_ae_a$. So a pair with $\sum_mw_m=\sum_ah_ae_a$ certifies that
+no cover has less weight and no tile grows faster: both are optimal. This
+is the package's exact check. A proposer answers $w$ and $e$; the package
+admits the pair only if $w,e\ge0$, $E^{\top}w\ge h$, $Ee\le\mathbf 1$ and
+$\sum_mw_m=h^{\top}e$, all in rationals, refuses what fails any test and
+never repairs it, and records the proposer's name in the certificate. The
+pair certifies the exponent alone: the constant of the cap and a tile that
+attains it are evaluated separately, by note 4, Theorem 2.
+
+\textbf{Theorem 1 (the enumeration is complete).} Both feasible regions
+lie in the nonnegative orthant and contain no line. A linear program with
+a finite optimum over such a polyhedron attains its optimum at a vertex, and
+a vertex of $\{x:Ax\le b,\ x\ge0\}\subset\mathbb R^n$ has $n$ linearly
+independent tight constraints among the rows of $A$ and of $-I$. So the
+vertices are found by solving each choice of $n$ constraints and keeping the
+feasible solutions. The primal optimum and the dual optimum so found agree,
+which the enumeration checks rather than assumes. The default proposer
+returns the centroid of each optimal set, a rational optimal point because
+the optimal face is convex; an adapter to HiGHS returns one vertex. The cost
+is $\binom{n+d}{n}$ rational systems:
+
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+Incidence & $3\times3$ & $4\times4$ & $6\times6$ & $8\times8$\\\midrule
+Systems & 40 & 140 & 1{,}848 & 25{,}740\\
+Time & 6 ms & 23 ms & 0.5 s & 19 s\\\bottomrule
+\end{tabular}\end{center}
+
+A random $10\times10$ instance did not finish in ten minutes. No incidence
+of the declarations planned through RI-TJ exceeds $6\times6$, so the exact
+default serves them, and the seam is ready before it is needed.
+
+\textbf{The exponent is not the constant.} For a cover of weight $\alpha$
+note 4 gives $\chi_w(X)=CX^{\alpha}$ with $C=\prod_m(w_m/\alpha)^{w_m}$.
+With $\theta=w/\alpha$, a probability vector,
+\[
+ C\ =\ \exp\Bigl(-\alpha\,H(\theta)\Bigr),\qquad H(\theta)=-\sum_m\theta_m\log\theta_m ,
+\]
+so among covers of one weight the most spread is the tightest. Take
+$ab+cd+ac+bd\le X$ for the work $abcd$, the incidence
+$\bigl((1,1,0,0),(0,0,1,1),(1,0,1,0),(0,1,0,1)\bigr)$. Its optimal vertices
+are $(1,1,0,0)$ and $(0,0,1,1)$, of weight two, and their midpoint
+$(\tfrac12,\tfrac12,\tfrac12,\tfrac12)$:
+
+\begin{center}\small
+\begin{tabular}{llrrl}\toprule
+Weights & $\theta$ & $H$ & Cap & Attained\\\midrule
+$(1,1,0,0)$ & $(\tfrac12,\tfrac12,0,0)$ & $\log2$ & $X^2/4$ & by no tile: $ac$ and $bd$ receive no share\\
+$(\tfrac12,\tfrac12,\tfrac12,\tfrac12)$ & uniform & $\log4$ & $X^2/16$ & at $a=b=c=d=\sqrt X/2$, for $X\ge4$\\\bottomrule
+\end{tabular}\end{center}
+
+Either pair certifies the exponent two; at $X=16$ the vertex's cap is 64
+and the attained cap is 16, the tile of side two reading 16 words and doing
+16 updates. The open solver of the reproduction answers only from an
+all-positive optimal cover and refuses this request; a cover of optimal
+weight still bounds the work where no tile attains the cap.
+
+\textbf{Charge by tensor.} The cover is checked on the accesses, and its
+weights are summed by tensor over the union of that tensor's charged
+addresses. The matrix square reads $A$ twice; its three half weights become
+$(1,\tfrac12)$ on $(A,C)$ and the cap is $2(X/3)^{3/2}$, 45 at $X=24$.
+Charging the two reads as disjoint addresses would give 22, a cap too small
+because $A[i,k]$ and $A[k,j]$ overlap.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
+\begin{center}{\Large Part B. The strongest integer budget without a scan}\end{center}
+
+With $k$ caps $C_jX^{\alpha_j}$, write $c(X)=\sum_j\lfloor C_jX^{\alpha_j}\rfloor$
+for the exact work a phase holds at budget $X$. By note 4, Part B, the
+phase term is
+\[
+ V(X)\ =\ (X-S)\bigl(\lceil W/c(X)\rceil-1\bigr)-A ,
+\]
+with $A$ the artificial marks. Note 4 tried $X=S+1,S+2,\dots$ up to
+$X_1=\min\{X:c(X)\ge W\}$, where the work fits one phase: $X_1-S$ budgets.
+
+\textbf{The envelope.} Let $\chi(X)=\sum_jC_jX^{\alpha_j}$, so that
+$\chi(X)-k\le c(X)\le\chi(X)$. Whenever $c(X)>0$,
+\[
+ V(X)\ \le\ U(X)-A,\qquad U(X)=\frac{W(X-S)}{\chi(X)-k}.
+\]
+
+\textbf{Lemma 2.} Each summand of
+$N(X)=\sum_jC_jX^{\alpha_j-1}\bigl(\alpha_jS-(\alpha_j-1)X\bigr)$ is
+non-increasing for $X\ge S$, and $U$ is non-increasing from every $X$ with
+$N(X)\le k$.
+\emph{Proof.} $U'$ has the sign of $(\chi-k)-(X-S)\chi'=N(X)-k$, and
+$\frac{d}{dX}\bigl[CX^{\alpha-1}(\alpha S-(\alpha-1)X)\bigr]
+=-\alpha(\alpha-1)X^{\alpha-2}(X-S)\le0$ for $\alpha\ge1$. \hfill$\square$
+
+So once $N(X_0)\le k$, every later budget counts at most $U(X_0)-A$; the
+scan stops when that has fallen to the best count. The package stops when
+the sum is at most zero, which implies it. Each $C_jX^{\alpha_j}$ is a sum
+of roots of rationals; the package encloses each between two dyadic
+rationals certified by integer powers and stops on the upper end, so no
+budget that could win is skipped. The first budget the rule reaches is
+returned.
+
+\textbf{The integer skip.} Since $c$ is non-decreasing, every $Y\in[X,2X]$
+has $\lceil W/c(Y)\rceil-1\le p:=\lceil W/c(X)\rceil-1$ and counts at most
+$(2X-S)p-A$. When that is at most the best count, the scan may jump to
+$2X+1$. A budget with $c(X)=0$ licenses no jump: its term is vacuous, not
+zero. This rule is not implemented; a plain-integer version of it is run
+beside the others below.
+
+\textbf{Exponent one.} Let every $\alpha_j=1$. For the cap of an
+exponent-one cover $C_j=\prod_m(w_m/\alpha)^{w_m}\le\sum_mw_m^2\le1$, so
+$c(X+1)-c(X)\le k$, the count $p(X)$ is a non-increasing step function and
+$V$ rises on a step: the maximum sits at a right end $b_p=\max\{X:c(X)<W/p\}$.
+
+\textbf{Theorem 2 (a closed form).} Let $C=\sum_jC_j$ with every $C_j\le1$,
+and $X_1=\min\{X:c(X)\ge W\}$. If $C(S-1)\ge2k$ and $X_1-1>S$, then
+$X_1-1$ is a strongest budget, of count one and value $X_1-1-S-A$.
+\emph{Proof.} Since $c(X_1)-c(X_1-1)\le k$, $c(X_1-1)\ge W-k$; since
+$c(X)>CX-k$ and $X_1-1\ge S+1$, $c(X_1-1)>C(S+1)-k>k$. Hence
+$c(X_1-1)>\max(W-k,k)\ge W/2$, and as $c(X_1-1)<W$ the count there is one.
+At a budget of count $p\ge2$, $CX-k<c(X)<W/p$ gives
+$X<(W+kp)/(Cp)$ and $V(X)<W/C-p(S-k/C)-A\le W/C-2(S-k/C)-A$. At $X_1-1$
+the value is at least $W/C-1-S-A$, because $W\le c(X_1)\le CX_1$. The
+first is at most the second exactly when $2k/C\le S-1$. From $X_1$ on the
+count is zero. \hfill$\square$
+
+$X_1$ is found by bisection between $W/C$ and $(W+k)/C$. Without the
+condition the right ends are taken from $p(X_1-1)$ upward; the affine bound
+$W/C-p(S-k/C)$ then decreases in $p$ whenever $S\ge k/C$ and ends the walk
+once it falls to the best count, which it did in 934 of 1{,}000 random
+instances; the rest reach the walk's limit and return a valid count that is
+not certified strongest.
+
+\begin{center}\footnotesize
+\begin{tabular}{lrrrrrr}\toprule
+Control & Value & Budget & Rule & Package & Scan & Skip\\\midrule
+GEMM $8^3$, $S=8$ & 374 & 19 & envelope & 20 & 184 & 87\\
+GEMM $64^3$, $S=64$ & 65{,}532 & 191, 192 & envelope & 143 & 12{,}224 & 1{,}460\\
+GEMM $128^3$, $S=128$ & 370{,}851 & 385 & envelope & 268 & 49{,}024 & ---\\
+Square $2(X/3)^{3/2}$, $S=8$ & 182 & 22 & envelope & 21 & 113 & 70\\
+MTTKRP, each $x$ once, $S=8$ & 2498 & 22 & envelope & 18 & 760 & 161\\
+MTTKRP, mixed, $S=8$ & 1551 & 19 & envelope & 16 & 405 & 107\\
+Linear $X/2$, $S=8$ & 1015 & 1023 & closed form & 1 & 1016 & 1016\\\bottomrule
+\end{tabular}\end{center}
+
+The last three columns count budgets evaluated. Where the scan was run its
+value agrees, and its budget wherever the maximum is unique; at $64^3$ two
+budgets attain the maximum and the rule returns the first it reaches.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
+\begin{center}{\Large Part C. A statement in bijection with one operand}\end{center}
+
+\textbf{Proposition.} Let a statement read an operand $T$, other inputs of
+$r$ words in all, and write an output of $A$ words; let its updates be in
+bijection with the addresses of $T$, so $W=|T|$ is its work; and let the
+equal half weights on its three accesses cover, with cap $(X/3)^{3/2}$. Let
+$Q_0\ge W+r$ be the compulsory traffic of the program. At capacity $S$ the
+half-weight term is $V(X)=(X-S)\bigl(\lceil W/\lfloor(X/3)^{3/2}\rfloor\rceil-1\bigr)-A$.
+\begin{itemize}\setlength\itemsep{2pt}
+\item[(a)] If $S\ge4$, then $V(X)<W\le Q_0$ at every budget of positive cap.
+\item[(b)] If $S=3$ and $W\ge18$, the strongest budget is $X=6$, where $V(6)=3(\lceil W/2\rceil-1)-A$.
+\end{itemize}
+\emph{Proof.} (a) $X-(X/3)^{3/2}$ is largest at $X=12$, where it equals 4.
+So $\lfloor(X/3)^{3/2}\rfloor\ge X-S$ once $S\ge4$, and
+$V(X)<(X-S)W/c(X)\le W$. (b) At $X=6$ the cap is 2 and $V(6)\ge3W/2-3-A$.
+For $7\le X\le23$ the ratio $(X-3)/\lfloor(X/3)^{3/2}\rfloor$ is at most
+$4/3$, so $V(X)<4W/3\le3W/2-3$; for $X\ge24$ it is below one and $V(X)<W$;
+at $X=4$ and $5$ the caps are 1 and 2 and the counts are the smaller
+$W-1-A$ and $2(\lceil W/2\rceil-1)-A$. \hfill$\square$
+
+\textbf{Corollary (RI-TJ, Eq.\ 9).} For $V[p]=\sum_{ij}E[p,i,j]D[i,j]$
+followed by $J[i,j]=\sum_pE[p,i,j]V[p]$ with $p$ auxiliaries and $n$ AOs,
+$W=pn^2$, $Q_0=pn^2+2n^2$ and $A=p$: the count of $V$ exceeds the floor at
+three words exactly when $(p-4)n^2>2p+6$, and at no other capacity. The
+least cover $(1,0,0)$ has exponent one and cap $X$, whose term is below $W$
+at every capacity.
+
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+$p$, $n$ & Floor & Count of $V$ at $S=3$ & $(p-4)n^2>2p+6$ & Claim at $S=4$\\\midrule
+5, 4 & 112 & 112 & no & 112\\
+5, 5 & 175 & 181 & yes & 175\\
+8, 8 & 640 & 757 & yes & 640\\
+32, 8 & 2176 & 3037 & yes & 2176\\
+32, 32 & 34{,}816 & 49{,}117 & yes & 34{,}816\\\bottomrule
+\end{tabular}\end{center}
+
+Fusion's $h[i,j]=\sum_kT[i,j,k]v[k]$ is such a statement as well: at all
+extents eight its count at three words is 701 against a floor of 536. A
+report therefore claims the floor for such a statement at every capacity
+but three. At three it claims the count under the strict rule; under the
+default rule it keeps the floor when the output is an intermediate, because
+the count assumes that the output is made once.
+
+\newpage
+{\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
+\begin{center}{\Large Part D. A box that supplies its intermediate}\end{center}
+
+\textbf{Boxes are orders.} A box order names a statement and a side length
+on each of its free axes. Boxes tile the free axes from zero in steps of the
+sides and are clipped at the edges; each box is one group of the emitter of
+note 4, streamed reduction step by reduction step in the declared order, so
+every output word receives its steps in order wherever the box lies. The
+other statements run in statement order around the boxes. For GEMM at
+$8^3$ and $S=8$ the $2\times2$ box is note 1's schedule: 576 transfers in
+seven words.
+
+\textbf{Supply.} A box may name an intermediate that only its statement
+reads. The intermediate's statement then does not run before the boxes, and
+each box makes every word of it that its updates read once, right before
+the first update that reads it; no word is stored. Within a step the free
+axes that index the intermediate nest outermost, so one made word feeds the
+updates that read it in a run. Making it again needs a rule that permits it,
+unless no free axis the intermediate does not index is cut into several
+blocks: such a box makes every word once and belongs to the compute-once
+family. With four rows, the $4\times1$ box of MTTKRP at $4^4$ makes each
+$x$ once and moves 352 words in seven.
+
+\textbf{Spans.} An input whose uses straddle steps may be held for one step
+or from first to last touch; the empty span narrows nothing. For MTTKRP's
+consumer, $t[i,j,k]$ is read within one step and cannot be narrowed, while
+$v[j,\ell]$ and $w[k,\ell]$ straddle steps: four span variants for each box.
+Holding $w$ for one $(j,k)$ step trades reads for words, as note 4 remarks.
+
+\textbf{The family.} Two statement orders; then for each statement with a
+reduction and a free axis, every box of sides one to four on each free axis
+(near the reference tile, whose side and neighbours are added), each stored
+and then supplying its intermediate under each span variant. The comparison
+is by traffic, then peak, then executed updates, then the family's order;
+a winner is best in the supplied family. At $8^4$ the family holds 82
+orders and replays in about a minute. Every stored box needs 73 words there,
+because the intermediate's statement runs as one group; the stored column
+of note 4, Part C, splits that statement and is not reached.
+
+\begin{center}\footnotesize
+\begin{tabular}{llrrr}\toprule
+$S$ & Best order at $8^4$ & Transfers & Peak & Updates\\\midrule
+5 & $2\times1$, $w$ held for one step & 6464 & 5 & 6144\\
+6 & $3\times1$, $w$ held for one step & 5888 & 6 & 5632\\
+7, 8, 9 & $4\times1$, $w$ held for one step & 5312 & 7 & 5120\\
+10, 11, 12 & $2\times2$, $w$ held for one step & 4416 & 10 & 6144\\\bottomrule
+\end{tabular}\end{center}
+
+This is the recomputing column of note 4, Part C, found rather than written
+by hand: the $4\times1$ order with $w$ held is the hand schedule's trace,
+trace for trace. At $8\times3\times3\times3$, where the family replays in
+two seconds, the same selection appears: the $4\times1$ box wins at seven
+and eight words with 312 transfers and 270 updates, the $1\times1$ box at
+four with 528 and 432.
+
+\textbf{Reproduce.} Run \texttt{PYTHONPATH=src python
+papers/notes/strongest\_budget.py} for the tables of Parts A, B, C and D
+with the scan and the skip beside the stopping rule. The tests
+\texttt{tests/test\_solvers.py} check the seam, the four-term control and
+HiGHS against the default; \texttt{tests/test\_covers.py} and
+\texttt{tests/test\_bounds.py} the exact check, the floors and the stopping
+rule against the scan; \texttt{tests/test\_analyze.py} the report, the box
+orders and the winner of note 4 as one order; and
+\texttt{repro/upstream-soap/test\_reference.py} GEMM's derived reference
+against the recorded reply, field for field.
+\end{document}

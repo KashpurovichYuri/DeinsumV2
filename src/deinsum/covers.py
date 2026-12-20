@@ -1,4 +1,4 @@
-"""Cap the work of a tile exactly from a fractional cover of the domain axes (research note 4).
+"""Cap the work of a tile exactly from a fractional cover of the domain axes (research notes 4 and 5).
 
 A cover is proposed at the solver seam and admitted only by the exact check
 here: nothing a proposer returns is used unchecked.

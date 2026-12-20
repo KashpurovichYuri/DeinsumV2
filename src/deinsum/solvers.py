@@ -1,4 +1,4 @@
-"""Answer the cover problem at the solver seam: exactly by default, through SciPy's HiGHS on request.
+"""Answer the cover problem at the solver seam: exactly by default, through SciPy's HiGHS on request (research note 5, Part A).
 
 A *cover proposer* receives the incidence matrix ``E``, one row per access and
 one column per axis, and the work powers ``h``, and returns rational weights
