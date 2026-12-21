@@ -395,6 +395,22 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("h is created by h and read by y inside this group, charged artificially and made once, and by z later, for "
                       "whom it is stored or made again under the rule", producer.explanation)
 
+    def test_a_reducing_statement_without_a_free_axis_gets_its_reference_and_no_box(self):
+        # s = sum_{k,l} A[k] B[l]: no access touches both axes, so the cover has exponent two and the reference a continuous
+        # tile; nothing is cut, both lengths streaming in the reduction's order, so no box is derived or offered and the report
+        # answers with a no-fit below six words, where the statement orders hold A and B from first to last touch, and with the
+        # statement order at six.
+        outer = Program({"k": 4, "l": 4}, [Statement(Access("A", "k"), Access("B", "l"), Access("s", ""), "kl")], ("s",))
+        report = analyze_io(outer, capacity=6)
+        self.assertIsInstance(analyze_io(outer, capacity=5).candidate(), NoFit)
+        self.assertEqual((report.soap_reference[0].branch, report.groups[0].tile), ("solver", None))
+        self.assertIn("of which kl is streamed in its stated order and not cut", report.groups[0].explanation)
+        self.assertIn("no box is derived, the statement having no free axis to cut", report.groups[0].explanation)
+        self.assertFalse(any(isinstance(order, BoxOrder) for order in candidate_orders(outer, "reuse")))
+        self.assertEqual((report.candidate().order.label, report.candidate().counted.traffic), ("statement order, store and release", outer.compulsory))
+        run = replay(outer, {"A": [1, 2, 3, 4], "B": [1, -1, 2, 0]}, 6, report.candidate_trace())
+        self.assertEqual((run.outputs, run.traffic), ({"s": 10 * 2}, outer.compulsory))
+
     def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
         # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,
         # which stores h and loads it back, costs 22. Where no derived order fits, the fallback's own replay says why.

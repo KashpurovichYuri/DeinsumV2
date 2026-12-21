@@ -472,6 +472,8 @@ def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrd
     if reference.branch != SOLVER or reference.inner_tile is None or not program.statement(name).reduction:
         return None
     free = list(program.free_axes(name))
+    if not free:  # Every length of the tile streams in the reduction's order, so there is nothing to cut.
+        return None
     # Each length is the floor of its enclosure's upper end, at least one and at most the extent.
     return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[program.axes[name].index(axis)][1])))
                            for axis in free})
@@ -843,9 +845,10 @@ def _reference_text(program: Program, certificate: GroupCertificate, reference: 
         tile = "no attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")
         streamed = program.statements[group[0]].reduction if len(group) == 1 else ""
+        uncut = "; no box is derived, the statement having no free axis to cut" if len(group) == 1 and not program.free_axes(group[0]) else ""
         text = (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
                 f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
-                + f", a leading term of about {_approximate(reference.leading_term)} transfers{fused}")
+                + f", a leading term of about {_approximate(reference.leading_term)} transfers{fused}{uncut}")
         if reference.count is not None:
             text += f"; the count at that budget is {reference.count.value}"
         text += "."
