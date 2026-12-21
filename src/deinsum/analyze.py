@@ -117,10 +117,13 @@ class SoapReference:
     stand beside it, under their members' covers.
 
     ``required_data`` counts every projection outside the group.
-    ``recorded_data`` is the same data as the pinned code states it
-    (``_recorded``): what is read at its size and what is written at its
-    output size when its statement reduces, then the terms of low degree
-    dropped.
+    ``recorded_data`` is that data as the pinned code's simplification
+    keeps it (``_recorded``): one entry per array and access, the output of
+    a reduction-free member dropped and of a reducing one kept at its size,
+    then the terms of low degree dropped. Where the declaration does not
+    settle what the pinned pass itself would sum, the group's explanation
+    says so beside it (``_data_scope``) instead of attributing the data to
+    the pinned code.
 
     >>> from deinsum import fusion, mttkrp
     >>> [(r.required_data, r.recorded_data) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference]
@@ -454,10 +457,10 @@ def _analyze_group(
     strongest = counts[0] if counts else None
     certificate = GroupCertificate(group, sum(program.work_of(statement.output.name) for statement in statements), marked,
                                    strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
-    reference = _reference(program, group, capacity, counts, graph, solver)
+    reference, data = _reference(program, group, capacity, counts, graph, solver)
     covers = tuple(dict.fromkeys(cover for count in counts for cover in (count.covers or (count.cover,))))
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
-                      _explain(program, certificate, reference, graph), covers, strongest,
+                      _explain(program, certificate, reference, data, graph), covers, strongest,
                       _tile_order(program, group[0], reference) if len(group) == 1 else None)
     return _Analyzed(described, certificate, reference, not any(tensor in permitted for tensor in marked))
 
@@ -519,10 +522,43 @@ def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], c
     return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, best.strongest.value, claimed, groups, explanation)
 
 
+def _product(axes: str) -> tuple[str, ...]:
+    """Return the axis names of one product, sorted: the key two spellings of one access share."""
+    return tuple(sorted(axis for axis in axes if axis.isalpha()))
+
+
+def _order(axis: str) -> tuple[int, str, int]:
+    """Order one axis name as the pinned code's SymPy does: by the class it gives the name, then the name, then the name's index."""
+    name = axis.rstrip("0123456789")
+    kind = next((base + ord(name) - ord(first) for first, last, base in (("x", "z", 124), ("p", "w", 216), ("a", "o", 301))
+                 if len(name) == 1 and first <= name <= last), 1000)
+    return kind, name, int(axis[len(name):] or 0)
+
+
+@dataclass(frozen=True)
+class _Input:
+    """One entry of a group's data as the pinned pass forms it: an array at one access, with the statement writing the array at that access, if any."""
+
+    array: str
+    axes: tuple[str, ...]
+    spelled: str
+    writer: str | None
+
+
+@dataclass(frozen=True)
+class _Data:
+    """A group's data as the pinned code keeps it: the expression, the products kept with their counts, the intermediates among them and what the pass may state beyond them."""
+
+    recorded: str
+    kept: Mapping[tuple[str, ...], int]
+    internal: tuple[str, ...]
+    limit: str | None
+
+
 def _reference(
     program: Program, group: tuple[str, ...], capacity: int, counts: tuple[PhaseBound, ...], graph: SymbolicGraph, solver,
-) -> SoapReference:
-    """Derive the continuous reference of one group, naming the branch by the same test as upstream.
+) -> tuple[SoapReference, _Data]:
+    """Derive the continuous reference of one group, with its data as the pinned code keeps it, naming the branch by the same test as upstream.
 
     A group of one statement is read through the optimal cover of its own
     accesses, the one its counts were taken under. A group of several is read
@@ -539,10 +575,11 @@ def _reference(
     variables = tuple(axis for axis in program.extents if any(axis in program.axes[statement.output.name] for statement in statements))
     inputs = tuple(dict.fromkeys(access.name for access in accesses if access.name in program.inputs))
     data = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
+    kept = _kept_data(program, statements, inside, graph)
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
-                              recorded_data=_recorded(statements, inside), work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS)
+                              recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS)
     if not variables:
-        return reference
+        return reference, kept
     if len(group) == 1:
         optimal = next((count.cover for count in counts if count.cover.optimal), None)
         work = program.work_of(group[0])
@@ -551,12 +588,12 @@ def _reference(
         optimal = optimal_cover(incidence, solver=solver)
         work = prod(program.extents[axis] for axis in variables)
     if optimal is None:
-        return replace(reference, branch=FREE_PARAMETER)
+        return replace(reference, branch=FREE_PARAMETER), kept
     cap = optimal.cap(accesses)
     low, high = cap.intensity(capacity)
     leading = (Fraction(work) / high, Fraction(work) / low)
     if optimal.exponent == 1:
-        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading)
+        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading), kept
     budget = cap.continuous_budget(capacity)
     at_budget = None
     if len(group) == 1 and budget.denominator == 1:
@@ -564,67 +601,118 @@ def _reference(
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                                 scope=strongest.scope, charged=strongest.charged, cover=optimal)
     return replace(reference, branch=SOLVER, responder=optimal.proposer, intensity=(low, high), budget=budget,
-                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, len(variables)), leading_term=leading, count=at_budget)
+                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, len(variables)), leading_term=leading, count=at_budget), kept
 
 
-def _recorded(statements: Sequence[Statement], internal: Sequence[str]) -> str:
-    """Simplify a group's data as the pinned code does: what is read at its size, what is written at its output size when its statement reduces, then the terms of low degree dropped.
+def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: Sequence[str]) -> tuple[_Input, ...]:
+    """List the accesses the pinned pass sums for a group, one per array and access, in the order met.
 
-    The pinned code sums the data over a statement's input edges, the
-    accumulate edge of a written array among them
-    (``calculate_dominator_size``): every read access counts once at its
-    size, a tensor two statements read at the same access included, and a
-    written array counts at its output size exactly when its statement
-    reduces, since only then does it have an accumulate edge; the output of
-    a reduction-free statement counts for nothing, and an unread reducing
-    output still counts. An intermediate only the group reads counts in
-    neither role. What remains keeps its terms within one degree of the
-    leading term under lexicographic order in the axis names, that degree
-    capped at three (``simplify_dom_size``), with like terms added. The
-    package orders the axis names alphabetically where the pinned code takes
-    SymPy's generator order, which is not always alphabetical; on every
-    recorded expression both pick a leading term of the same degree. No
-    record covers a final output that a later statement of its group also
-    reads, which this rule counts twice, once as read and once as written.
+    A statement's inputs are what it reads and, when it reduces, the
+    accumulate edge of its own output. A merged statement drops the output
+    of a member that does not reduce and keeps any other at one entry,
+    whether a member reads it or its statement accumulates it, two spellings
+    of one access being one entry (``concatenate_sdg_statements``).
+    """
+    inputs: dict[tuple[str, tuple[str, ...]], _Input] = {}
+    for statement in statements:
+        for access in (statement.left, statement.right) + ((statement.output,) if statement.reduction else ()):
+            if access.name in internal and not program.statement(access.name).reduction:
+                continue
+            axes = _product(access.axes)
+            written = access.name in program.statements and axes == _product(program.statement(access.name).output.axes)
+            inputs.setdefault((access.name, axes), _Input(access.name, axes, "*".join(access.axes) or "1", access.name if written else None))
+    return tuple(inputs.values())
+
+
+def _recorded(inputs: Sequence[_Input], omitted: Sequence[_Input] = ()) -> tuple[str, dict[tuple[str, ...], int]]:
+    """Keep of a group's data the terms the pinned code keeps: those within one degree of the leading one, that degree capped at three, like terms added.
+
+    The leading term is the greatest under the pinned code's order of the
+    axis names (``simplify_dom_size``), and the products kept come back with
+    their counts; ``omitted`` names the entries the pass counts at nothing.
 
     >>> from deinsum import mttkrp
-    >>> program = mttkrp(2, 2, 2, 2)
-    >>> [_recorded((program.statements[name],), ()) for name in ("x", "u")]  # x is written without reducing: it is not counted.
-    ['j*l + k*l', 'i*j*k + j*k*l + i*l']
+    >>> [reference.recorded_data for reference in analyze_io(mttkrp(2, 2, 2, 2), capacity=8).soap_reference]
+    ['j*l + k*l', 'i*j*k + j*k*l + i*l', 'j*l + k*l + i*j*k + i*l']
     """
-    counted: dict[tuple[str, ...], list] = {}  # Each product of axes: its spelling at first count, then its count.
-    seen = set()
-    for statement in statements:
-        for access in (statement.left, statement.right):
-            if access.name not in internal and (access.name, access.axes) not in seen:
-                seen.add((access.name, access.axes))
-                _count(counted, access.axes)
-        if statement.reduction and statement.output.name not in internal:
-            _count(counted, statement.output.axes)
-    if not counted:
-        return "0"
-    axes = sorted({axis for key in counted for axis in key})
-    leading = max(counted, key=lambda key: tuple(int(axis in key) for axis in axes))
+    spellings: dict[tuple[str, ...], str] = {}
+    sizes: Counter = Counter()
+    for entry in inputs:
+        if entry not in omitted:
+            spellings.setdefault(entry.axes, entry.spelled)
+            sizes[entry.axes] += 1
+    axes = sorted({axis for key in sizes for axis in key}, key=_order)
+    leading = max(sizes, key=lambda key: tuple(int(axis in key) for axis in axes))
     top = min(len(leading), 3)
-    return " + ".join((f"{count}*" if count > 1 else "") + spelling
-                      for key, [spelling, count] in counted.items() if len(key) >= top - 1)
+    kept = {key: count for key, count in sizes.items() if len(key) >= top - 1}
+    return " + ".join((f"{count}*" if count > 1 else "") + spellings[key] for key, count in kept.items()), kept
 
 
-def _count(counted: dict[tuple[str, ...], list], axes: str) -> None:
-    """Add one count to a product of axes, spelled as first written."""
-    key = tuple(sorted(axes))
-    if key not in counted:
-        counted[key] = ["*".join(axes) or "1", 0]
-    counted[key][1] += 1
+def _data_scope(
+    program: Program, statements: Sequence[Statement], inputs: Sequence[_Input], internal: Sequence[str], graph: SymbolicGraph,
+) -> tuple[str | None, tuple[_Input, ...]]:
+    """Return what the pinned pass may state beyond a group's data and the entries it counts at nothing, or ``(None, ())`` where the declaration settles every access.
+
+    The pass counts an access at its size unless a scope writes its array
+    at that access: the loops of the scope that the access does not index
+    then become its SSA dimensions, chosen by the SDFG's loop structure
+    (``_get_SSA_dim``), and outside the pass's first regime such an access
+    counts its size times one more than the first of them, or its size when
+    the statement itself updates the array and nothing when that entry
+    carries no dimension (``calculate_dominator_size``). In that regime
+    every array counts at its size: no input touches every axis, and each
+    array's dimensions are all output axes. So the declaration settles an
+    access that nothing writes, that indexes every loop of its readers,
+    that takes that regime, or that is a member's own accumulate edge. An
+    array a member writes and another reads counts nothing or its size by
+    the reader's loops, and a statement of a scalar output gets none.
+    """
+    if any(not statement.output.axes for statement in statements):
+        return "the pinned pass states no data for a statement with a scalar output", ()
+    if any(not graph.consumers(tensor) for tensor in internal):
+        return "the pinned pass removes an intermediate nothing reads before it states any data", ()
+    members = {statement.output.name for statement in statements}
+    outputs = {axis for statement in statements for axis in statement.output.axes}
+    widest = max(len(entry.axes) for entry in inputs)
+    symbols = {axis for entry in inputs for axis in entry.axes}
+
+    def readers(entry: _Input) -> tuple[Statement, ...]:
+        """Return the statements of the group reading an entry's array at its access."""
+        return tuple(statement for statement in statements
+                     if any(access.name == entry.array and _product(access.axes) == entry.axes for access in (statement.left, statement.right)))
+
+    def carried(entry: _Input) -> set[str]:
+        """Return the loops of an entry's readers that the entry does not index."""
+        return {axis for statement in readers(entry) for axis in program.axes[statement.output.name]} - set(entry.axes)
+
+    settled = {array: widest < len(symbols) and all(carried(entry) <= outputs for entry in inputs if entry.array == array)
+               for array in {entry.array for entry in inputs}}
+    nothing: list[_Input] = []
+    limit = None
+    for entry in inputs:
+        reading = readers(entry)
+        if entry.writer is None or not reading or (entry.writer in members and all(s.output.name == entry.array for s in reading)):
+            continue  # Nothing writes it, nobody reads it, or it is a member's own accumulate edge: it counts its size.
+        if settled[entry.array] or (entry.writer not in members and not carried(entry)):
+            continue
+        if entry.writer in members and not carried(entry):
+            nothing.append(entry)  # The reader's entry carries no dimension while the statement updates the array.
+            continue
+        names = _joined([statement.output.name for statement in reading])
+        if entry.writer in members:
+            if _recorded(inputs, [*nothing, entry])[0] != _recorded(inputs, nothing)[0]:
+                limit = f"the pinned pass counts {entry.array} at nothing or at its size, by the loops of {names}, so its data may differ"
+        else:
+            limit = f"the pinned pass may carry a loop of {names} on its read of {entry.array}, counting it beyond its size"
+    return limit, tuple(nothing)
 
 
-def _products(expression: str) -> Counter:
-    """Count the products of a data expression by their axes, a leading coefficient being a repeat."""
-    products = Counter()
-    for term in expression.split(" + "):
-        pieces = term.split("*")
-        products[tuple(sorted("".join(piece for piece in pieces if not piece.isdigit())))] += int(pieces[0]) if pieces[0].isdigit() else 1
-    return products
+def _kept_data(program: Program, statements: Sequence[Statement], internal: Sequence[str], graph: SymbolicGraph) -> _Data:
+    """Keep a group's data as the pinned code does, saying what the pass may state beyond it."""
+    inputs = _pinned_inputs(program, statements, internal)
+    limit, nothing = _data_scope(program, statements, inputs, internal, graph)
+    recorded, kept = _recorded(inputs, nothing)
+    return _Data(recorded, kept, tuple(tensor for tensor in internal if _product(program.statement(tensor).output.axes) in kept), limit)
 
 
 def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fraction], ...] | None:
@@ -709,7 +797,7 @@ def _projected(program: Program, group: Sequence[str]) -> tuple[str, ...]:
 
 
 def _internal(program: Program, group: Sequence[str], graph: SymbolicGraph) -> tuple[str, ...]:
-    """List the intermediates a group produces and only it reads: a product with readers, all of them members."""
+    """List the intermediates a group produces and only it reads: an intermediate with readers, all of them members."""
     members = set(group)
     return tuple(tensor for tensor in program.intermediates if tensor in members and graph.consumers(tensor)
                  and set(graph.consumers(tensor)) <= members)
@@ -749,7 +837,7 @@ def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) ->
     return "Projected words: " + "; ".join(said) + "."
 
 
-def _explain(program: Program, certificate: GroupCertificate, reference: SoapReference, graph: SymbolicGraph) -> str:
+def _explain(program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph) -> str:
     """Explain one group's counts, the certified covers and the reference, with declared names."""
     group = certificate.statements
     floor = program.compulsory
@@ -759,9 +847,8 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
-    if not certificate.counts:
-        return f"{_uncovered(program, group)}{_reference_text(program, certificate, reference, graph)} {end}"
-    return f"{_count_text(program, certificate)}{_reference_text(program, certificate, reference, graph)} {end}"
+    head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
+    return f"{head}{_reference_text(program, certificate, reference, data, graph)} {end}"
 
 
 def _uncovered(program: Program, group: tuple[str, ...]) -> str:
@@ -832,8 +919,10 @@ def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, .
             for tensor in dict.fromkeys(tensor for names in read.values() for tensor in names)}
 
 
-def _reference_text(program: Program, certificate: GroupCertificate, reference: SoapReference, graph: SymbolicGraph) -> str:
-    """Say what the continuous reference gives, what the reference of a fused statement leaves out, and what the record simplifies."""
+def _reference_text(
+    program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph,
+) -> str:
+    """Say what the continuous reference gives, what the reference of a fused statement leaves out, and what the pinned code keeps of the data."""
     group = certificate.statements
     fused = ""
     if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; its tile boxes no member.
@@ -859,18 +948,16 @@ def _reference_text(program: Program, certificate: GroupCertificate, reference: 
         text = " Continuous reference: no free symbol, so there is no intensity, budget or tile."
     else:
         text = " Continuous reference: no certified cover of least exponent, so the budget is a free parameter and no tile is derived."
-    return text + _data_text(reference)
+    return text + _data_text(reference, data)
 
 
-def _data_text(reference: SoapReference) -> str:
-    """Say which projections the data counts and which of them the pinned code's simplification drops."""
-    counted = f" Data {reference.required_data} counts every projection outside the group; the pinned code's simplification keeps"
-    kept = _products(reference.recorded_data)
-    dropped = []
-    for term in reference.required_data.split(" + "):
-        (key, _), = _products(term).most_common()
-        if kept[key]:
-            kept[key] -= 1
-        else:
-            dropped.append(term)
-    return counted + (" the same terms." if not dropped else f" {reference.recorded_data}, dropping {_joined(dropped)}.")
+def _data_text(reference: SoapReference, data: _Data) -> str:
+    """Say which projections the data counts, which of them the pinned code's simplification keeps, and what the pass may state beyond them."""
+    dropped = [term for term in reference.required_data.split(" + ") if _product(term) not in data.kept]
+    parts = ([f"dropping {_joined(dropped)}"] if dropped else []) + (
+        [f"counting {_joined(data.internal)} at {'their' if len(data.internal) > 1 else 'its'} output size"] if data.internal else [])
+    counted = f" Data {reference.required_data} counts every projection outside the group; the pinned code's "
+    keeps = "the same terms" if not parts else f"{data.recorded}, " + " and ".join(parts)
+    if data.limit is None:
+        return counted + f"simplification keeps {keeps}."
+    return counted + f"degree rule on it keeps {keeps}; {data.limit}."

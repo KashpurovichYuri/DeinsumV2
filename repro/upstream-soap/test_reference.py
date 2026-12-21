@@ -119,42 +119,126 @@ class ReferenceTests(unittest.TestCase):
 
     @unittest.skipUnless((HERE / "build" / "dace" / "dace" / "__init__.py").exists(), "the pinned DaCe checkout drives its own dominator size")
     def test_the_recorded_data_follows_the_pinned_dominator_size_where_no_record_covers_the_declaration(self):
-        # No record covers a statement that writes its output without reducing or leaves it read by nobody. There the pinned
-        # procedure is driven on a hand-built statement, its input edges carrying an accumulate edge for each written array the
-        # statement reduces, and the package's recorded_data is derived from the equivalent declaration.
+        # No record covers a statement that writes its output without reducing, a merged statement that keeps a reducing
+        # intermediate, or axis names SymPy does not order alphabetically. There the pinned procedure is driven on a hand-built
+        # statement, its input edges carrying an accumulate edge for each written array the statement reduces and the axes a
+        # read is carried under, and the package's recorded_data is derived from the equivalent declaration.
         sys.path.insert(0, str(HERE / "build" / "dace"))
         from dace.transformation.estimator.soap.soap import AccessParams, OutputArrayParams, SoapStatement
 
-        def dominator(reads, writes):
-            """Return the pinned Dom_size: reads as {array: {access: reduction axes}}, writes as {array: (access, reduces)}."""
+        def dominator(reads, writes, updated=()):
+            """Return the pinned Dom_size: reads as {array: {access: carried axes}}, writes as {array: (access, reduces)} and the arrays updated elsewhere in the SDFG."""
             statement = SoapStatement()
             statement.phis = {array: {access: AccessParams(ssa_dim=[[axis, axis, 1] for axis in axes], offsets={(0,) * len(access.replace("*", ""))})
                                       for access, axes in accesses.items()} for array, accesses in reads.items()}
             statement.output_accesses = {array: OutputArrayParams(access, bool(reduces), (0,) * len(access.replace("*", "")))
                                          for array, (access, reduces) in writes.items()}
-            statement.output_arrays = {array: (parameters.baseAccess, parameters.offsets) for array, parameters in statement.output_accesses.items()}
+            statement.output_arrays = {**{array: (parameters.baseAccess, parameters.offsets) for array, parameters in statement.output_accesses.items()},
+                                       **{array: ("", ()) for array in updated}}
             statement.calculate_dominator_size()
             return str(statement.Dom_size)
 
-        def read(access, reduces=()):
-            """Return one array's accesses as the pass records them: each access with the axes accumulated over there."""
-            return {access: list(reduces)}
+        def read(access, carried=()):
+            """Return one array's accesses as the pass records them: each access with the axes it is carried under there."""
+            return {access: list(carried)}
 
         cases = [
             ("y[k] = v[k] w[k]", Program({"k": 4}, [Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",)),
-             dict(v=read("k"), w=read("k")), dict(y=("k", False))),
+             dict(v=read("k"), w=read("k")), dict(y=("k", False)), ()),
             ("h[i] = sum_k A[i,k] v[k], read by nobody", Program({"i": 2, "k": 3}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k")], ("h",)),
-             dict(A=read("i*k"), v=read("k"), h=read("i", "k")), dict(h=("i", True))),
+             dict(A=read("i*k"), v=read("k"), h=read("i", "k")), dict(h=("i", True)), ()),
             ("O[i,j,k] = h[i,j] v[k]", Program({"i": 2, "j": 2, "k": 2}, [Statement(Access("h", "ij"), Access("v", "k"), Access("O", "ijk"), "")], ("O",)),
-             dict(h=read("i*j"), v=read("k")), dict(O=("i*j*k", False))),
+             dict(h=read("i*j"), v=read("k")), dict(O=("i*j*k", False)), ()),
             ("O[a,b,c,d] = sum_e A[a,b,e] B[c,d,e]", Program({"a": 2, "b": 2, "c": 2, "d": 2, "e": 2},
                                                            [Statement(Access("A", "abe"), Access("B", "cde"), Access("O", "abcd"), "e")], ("O",)),
-             dict(A=read("a*b*e"), B=read("c*d*e"), O=read("a*b*c*d", "e")), dict(O=("a*b*c*d", True))),
+             dict(A=read("a*b*e"), B=read("c*d*e"), O=read("a*b*c*d", "e")), dict(O=("a*b*c*d", True)), ()),
+            ("h with y, h read under j", Program({"i": 2, "k": 3, "j": 2}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                                                          Statement(Access("h", "i"), Access("w", "ij"), Access("y", "i"), "j")], ("y",)),
+             dict(inp0=read("i*k"), inp1=read("k"), out0=read("i", "j"), inp2=read("i*j"), out1=read("i", "j")),
+             dict(out1=("i", True), out0=("i", True)), ("out0",)),
+            ("O[x,a,b,c] = v[x] q[a,b,c]", Program({"x": 2, "a": 2, "b": 2, "c": 2}, [Statement(Access("v", "x"), Access("q", "abc"), Access("O", "xabc"), "")], ("O",)),
+             dict(v=read("x"), q=read("a*b*c")), dict(O=("x*a*b*c", False)), ()),
         ]
-        for name, program, reads, writes in cases:
+        for name, program, reads, writes, updated in cases:
             with self.subTest(statement=name):
-                (reference,) = analyze_io(program, capacity=4).soap_reference
-                self.assertEqual(terms(reference.recorded_data), terms(dominator(reads, writes)))
+                references = analyze_io(program, capacity=4).soap_reference
+                reference = references[-1] if len(references) > 1 else references[0]  # A chain is stated for its group of both.
+                self.assertEqual(terms(reference.recorded_data), terms(dominator(reads, writes, updated)))
+        # SymPy lists x before a, b and c, so its leading term there has degree one and keeps every term; an alphabetical
+        # order would lead with a*b*c and drop x.
+        (reference,) = analyze_io(cases[-1][1], capacity=4).soap_reference
+        self.assertEqual(reference.recorded_data, "x + a*b*c")
+
+    @unittest.skipUnless((HERE / "build" / "dace" / "dace" / "__init__.py").exists(), "the pinned DaCe checkout builds its own statements")
+    def test_the_pinned_pass_states_the_package_data_where_the_declaration_settles_it_and_more_where_it_does_not(self):
+        # The pass itself, run on einsum strings with upstream's own generator and its solve stopped after the data, so that
+        # no solver is asked: where the declaration settles every access, each statement's Dom_size is the package's recorded
+        # data; where a consumer reads a transient under a loop the read does not index, the pass carries that loop and states
+        # more, and the package says so instead of attributing its data to the pass.
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from unittest import mock
+        sys.path.insert(0, str(HERE / "build" / "dace"))
+        import numpy as np
+        from dace.transformation.estimator.soap import soap
+        from dace.transformation.estimator.soap.einsum_to_sdfg import sdfg_gen
+        from dace.transformation.estimator.soap.sdg import SDG
+
+        @contextlib.contextmanager
+        def beside(directory):
+            """Work in one directory for a block: the generator leaves files beside itself."""
+            before = os.getcwd()
+            os.chdir(directory)
+            try:
+                yield
+            finally:
+                os.chdir(before)
+
+        def stated(einsum):
+            """Return the Dom_size of each statement the pinned pass builds from an einsum string, solving nothing."""
+            sizes = []
+
+            def up_to_the_data(self, solver):
+                """Run the pinned solve as far as the data, leaving the intensity a symbol for the grouping to read."""
+                self.update_ranges()
+                self.calculate_dominator_size()
+                self.calculate_H_size()
+                self.count_V()
+                self.rhoOpts = sympy.Symbol("rho")
+                sizes.append(str(self.Dom_size))
+
+            with tempfile.TemporaryDirectory() as scratch, beside(scratch):
+                with mock.patch.object(soap.SoapStatement, "solve", up_to_the_data), contextlib.redirect_stdout(io.StringIO()):
+                    arrays = [np.ones([8] * len(term)) for term in einsum.split("->")[0].split(",")]
+                    sdfg, _ = sdfg_gen(einsum, arrays)
+                    SDG(sdfg, object())
+            return sorted(terms(size) for size in sizes)
+
+        def settled(program):
+            """Return the recorded data of each statement alone whose declaration settles it, and the others' limits."""
+            singles = [reference for reference in analyze_io(program, capacity=8).soap_reference if len(reference.statements) == 1]
+            explanations = [group.explanation for group in analyze_io(program, capacity=8).groups if len(group.statements) == 1]
+            settled = [terms(reference.recorded_data) for reference, explanation in zip(singles, explanations, strict=True) if "the pinned pass" not in explanation]
+            return sorted(settled), [explanation.partition("the pinned pass")[2].split(". ")[0] + "." for explanation in explanations
+                                     if "the pinned pass" in explanation]
+
+        chains = {
+            "ik,kj->ij": gemm(8, 8, 8),
+            "ijk,jl,kl->il": mttkrp(8, 8, 8, 8),
+            "ik,kj,ij->i": Program({"i": 8, "k": 8, "j": 8}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("h", "ij"), "k"),
+                                                               Statement(Access("h", "ij"), Access("w", "ij"), Access("y", "i"), "j")], ("y",)),
+        }
+        for einsum, program in chains.items():
+            with self.subTest(einsum=einsum):
+                settled_data, limits = settled(program)
+                self.assertEqual((stated(einsum), limits), (settled_data, []))
+        beyond = Program({"i": 8, "k": 8, "j": 8}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                                     Statement(Access("h", "i"), Access("w", "ij"), Access("y", "i"), "j")], ("y",))
+        settled_data, limits = settled(beyond)
+        self.assertEqual(stated("ik,k,ij->i"), sorted(settled_data + [terms("2*i*j + 2*i")]))
+        self.assertEqual(limits, [" may carry a loop of y on its read of h, counting it beyond its size."])
 
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].

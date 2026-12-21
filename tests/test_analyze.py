@@ -289,13 +289,16 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, stored or made again under the rule.",
                       report.groups[0].explanation)
         # Each reference says which projections its data counts and what the pinned code's simplification keeps: the terms
-        # within one degree of the lexicographically leading one, p*i*j here, so the output p is dropped from each statement,
-        # and in the group D and J, both i*j, are added. V counts as written by a statement that reduces. The sum of caps is
-        # stated with its alternative wherever it is stated.
+        # within one degree of the leading one, p*i*j here, so the output p is dropped from each statement, and in the group
+        # D and J, both i*j, are added; V counts as written by a statement that reduces. J reads V, which another statement
+        # writes, with loops of its own that V does not index, so its reference says the pinned pass may carry one and state
+        # more, instead of attributing its data to the pinned code; V and the group are settled by the declaration. The sum
+        # of caps is stated with its alternative wherever it is stated.
         self.assertIn("Data p*i*j + i*j + p counts every projection outside the group; the pinned code's simplification keeps "
                       "p*i*j + i*j, dropping p.", report.groups[0].explanation)
-        self.assertIn("Data p*i*j + p + i*j counts every projection outside the group; the pinned code's simplification keeps "
-                      "p*i*j + i*j, dropping p.", report.groups[1].explanation)
+        self.assertIn("Data p*i*j + p + i*j counts every projection outside the group; the pinned code's degree rule on it keeps "
+                      "p*i*j + i*j, dropping p; the pinned pass may carry a loop of J on its read of V, counting it beyond its "
+                      "size.", report.groups[1].explanation)
         self.assertIn("Data p*i*j + i*j + i*j counts every projection outside the group; the pinned code's simplification keeps "
                       "the same terms.", merged.explanation)
         self.assertEqual([reference.recorded_data for reference in report.soap_reference],
@@ -317,6 +320,8 @@ class AnalyzeIoTests(unittest.TestCase):
         # an accumulate edge, x is never an input of its statement.
         self.assertEqual([reference.recorded_data for reference in report.soap_reference],
                          ["j*l + k*l", "i*j*k + j*k*l + i*l", "j*l + k*l + i*j*k + i*l"])
+        for group in report.groups:  # Each reference's data is settled by the declaration, so each is the pinned code's own.
+            self.assertIn("the pinned code's simplification keeps", group.explanation)
         fused = report.soap_reference[2]
         self.assertEqual((fused.group, fused.statements, fused.inputs, fused.required_data, fused.work, fused.branch),
                          ("x;u", ("x", "u"), ("v", "w", "t"), "j*l + k*l + i*j*k + i*l", "i*j*k*l", "solver"))
@@ -373,7 +378,16 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("its data omits nothing the group produces, its work is the product of all the axes, and no box of a member "
                       "is derived from its tile", report.groups[2].explanation)
         self.assertEqual(report.soap_reference[2].required_data, "i*k + k*i + i + i*j + i")  # C stays: the group stores it.
-        self.assertEqual(report.soap_reference[2].recorded_data, "2*i*k + 3*i + i*j")  # C is read by E; C and E are written by reducing statements.
+        self.assertEqual(report.soap_reference[2].recorded_data, "2*i*k + 2*i + i*j")  # One entry for C, which E reads and C accumulates.
+        self.assertIn("Data i*k + k*i + i counts every projection outside the group; the pinned code's simplification keeps the "
+                      "same terms.", report.groups[0].explanation)
+        self.assertIn("Data i + i*j + i counts every projection outside the group; the pinned code's degree rule on it keeps the "
+                      "same terms; the pinned pass may carry a loop of E on its read of C, counting it beyond its size.",
+                      report.groups[1].explanation)
+        self.assertEqual(report.groups[2].explanation.count("the pinned pass"), 1)
+        self.assertIn("Data i*k + k*i + i + i*j + i counts every projection outside the group; the pinned code's degree rule on "
+                      "it keeps the same terms; the pinned pass counts C at nothing or at its size, by the loops of E, so its "
+                      "data may differ.", report.groups[2].explanation)
         self.assertIn("reads each word of A, B and D once and stores each word of C and E once: 16 transfers", report.certificate.explanation)
         for rule in (True, False):
             report = analyze_io(joined, capacity=4, recomputation=rule)
@@ -394,6 +408,30 @@ class AnalyzeIoTests(unittest.TestCase):
                       "is derived from its tile", producer.explanation)
         self.assertIn("h is created by h and read by y inside this group, charged artificially and made once, and by z later, for "
                       "whom it is stored or made again under the rule", producer.explanation)
+        self.assertIn("Data i*k + k*j + i*j + j + i counts every projection outside the group; the pinned code's simplification "
+                      "keeps the same terms.", producer.explanation)  # Every loop of y indexes h[i,j], so no dimension can be carried.
+
+    def test_where_the_declaration_does_not_settle_the_pinned_data_the_report_names_what_the_pass_may_state(self):
+        # The pinned pass attaches dimensions to a read from its SDFG's loops, which the declaration does not settle. Where it
+        # could state a data other than the package's, a reference attributes its own to the degree rule alone and names what
+        # the pass may state; where the declaration settles every access, it says the pinned code's simplification keeps them.
+        chain = Program({"i": 2, "k": 3, "j": 2}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                                    Statement(Access("h", "i"), Access("w", "ij"), Access("y", "i"), "j")], ("y",))
+        report = analyze_io(chain, capacity=4)
+        self.assertIn("Data i*k + k + i counts every projection outside the group; the pinned code's simplification keeps the "
+                      "same terms.", report.groups[0].explanation)
+        self.assertIn("Data i + i*j + i counts every projection outside the group; the pinned code's degree rule on it keeps the "
+                      "same terms; the pinned pass may carry a loop of y on its read of h, counting it beyond its size.",
+                      report.groups[1].explanation)  # The pass itself states 2*i*j + 2*i for y alone: the reproduction drives it.
+        self.assertIn("Data i*k + k + i*j + i counts every projection outside the group; the pinned code's degree rule on it keeps "
+                      "i*k + k + 2*i + i*j, counting h at its output size; the pinned pass counts h at nothing or at its size, by "
+                      "the loops of y, so its data may differ.", report.groups[2].explanation)
+        # A scalar output: the pass builds no statement for it, so a reference of it, or of a group holding it, attributes
+        # nothing to the pinned code.
+        report = analyze_io(weighted, capacity=5)
+        self.assertIn("Data i + i + 1 counts every projection outside the group; the pinned code's degree rule on it keeps the "
+                      "same terms; the pinned pass states no data for a statement with a scalar output.", report.groups[1].explanation)
+        self.assertIn("the pinned pass states no data for a statement with a scalar output", report.groups[2].explanation)
 
     def test_a_reducing_statement_without_a_free_axis_gets_its_reference_and_no_box(self):
         # s = sum_{k,l} A[k] B[l]: no access touches both axes, so the cover has exponent two and the reference a continuous
