@@ -462,8 +462,9 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
     access lacks an axis of the statement's reduction is read at several
     steps, so holding it for one step releases it between them; an access
     with every reduction axis is read within one step and cannot be
-    narrowed. A span names the reduction axes, so it is offered only where
-    every statement reading the input inside the box has them. The variants
+    narrowed. A span names the reduction axes, and the emitter holds every
+    group of the order to it, so it is offered only where every statement
+    touching the input has them, the one writing it included. The variants
     are the subsets of the inputs offered, none first, then singletons in
     declaration order, then the rest; the empty mapping holds every input
     from first to last touch.
@@ -484,7 +485,9 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
         for access in (reader.left, reader.right):
             if set(step) <= set(access.axes) or not set(step) <= set(program.axes[reader.output.name]):
                 continue
-            offered.setdefault(access.name, step)
+            touching = [member for member in program.statements.values() if any(a.name == access.name for a in member.accesses)]
+            if all(set(step) <= set(program.axes[member.output.name]) for member in touching):
+                offered.setdefault(access.name, step)
     names = tuple(offered)
     return tuple({tensor: offered[tensor] for tensor in chosen} for size in range(len(names) + 1) for chosen in combinations(names, size))
 
@@ -587,13 +590,13 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             supplies = box_supplies(program, name)
             lined = tuple((supply, axis) for supply in supplies for axis in _line_axes(program, supply))
-            nested = tuple((supply, _nesting(program, name, supply)) for supply in supplies)
+            nestings = tuple((supply, _nesting(program, name, supply)) for supply in supplies)
             for lengths in product(*sides.values()):
                 box = dict(zip(sides, lengths, strict=True))
                 for spans in box_spans(program, name):
                     orders.append(BoxOrder(name, box, hold=spans))
                     orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
-                for supply, nesting in nested:
+                for supply, nesting in nestings:
                     if strategy == "recompute" or makes_once(program, name, box, supply):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))

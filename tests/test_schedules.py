@@ -4,7 +4,7 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h,
+    Access, BoxOrder, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
@@ -246,6 +246,19 @@ class SplitAndSpanTest(unittest.TestCase):
                                                Statement(Access("h", "i"), Access("W", "ij"), Access("z", "j"), "i")], ("z",))
         self.assertFalse(any(order.lines for strategy in ("reuse", "recompute")
                              for order in candidate_orders(one, strategy) if isinstance(order, BoxOrder)))
+
+    def test_no_span_is_offered_where_a_statement_writing_the_tensor_lacks_its_axes(self):
+        # The emitter holds every group of an order to a span, the statement that writes the spanned tensor included when it runs
+        # as one group before the boxes. C[i] is read by E at every step of E's reduction j, but C's own statement has no axis
+        # j: no span on C is offered, and every order of the family traces.
+        joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
+                                                   Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
+        self.assertEqual(box_spans(joined, "E"), ({},))
+        self.assertEqual([order.label for order in candidate_orders(joined, "reuse") if isinstance(order, BoxOrder) and order.statement == "E"],
+                         ["E in boxes of i by 1", "E in boxes of i by 2"])
+        for strategy in ("reuse", "recompute"):
+            for order in candidate_orders(joined, strategy):
+                list(order.trace(joined))  # Every offered order traces.
 
     def test_span_rejects_what_the_declaration_does_not_have(self):
         p = mttkrp(2, 2, 2, 2)
