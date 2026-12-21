@@ -18,13 +18,15 @@ integrals and the inverse metric (Eq. 6) is a different program.
 
 - [`src/deinsum/`](src/deinsum/) is the single installed package. Start with
   its public imports and the [runnable example](README.md#use-your-own-declaration).
-  `model.py` owns domains, accesses and value sources; `graphs.py` queries them.
-  `schedules.py` constructs traces or compares supplied candidates; `replay.py`
-  checks the trace independently. `solvers.py` answers the cover problem at the
-  solver seam, by exact vertex enumeration by default and through an optional
-  adapter behind the `solver` extra; `covers.py` certifies what it answers and
-  caps the work of a tile from the cover; `bounds.py` implements phase bounds,
-  each with the traces it covers; `exact.py` searches tiny scalar orders.
+  `model.py` owns domains, accesses and value sources; `graphs.py` queries them
+  and lists the statement groups a report may count. `schedules.py` constructs
+  traces or compares supplied candidates; `replay.py` checks the trace
+  independently. `solvers.py` answers the cover problem at the solver seam, by
+  exact vertex enumeration by default and through an optional adapter behind the
+  `solver` extra; `covers.py` certifies what it answers and caps the work of a
+  tile from the cover; `bounds.py` implements phase bounds, for one statement or
+  a group of them, each with the traces it covers; `exact.py` searches tiny
+  scalar orders.
 - [`kernels/`](src/deinsum/kernels/) holds the three declarations, specialized
   loop orders and retained witnesses. They use the shared `Program`, `Point`,
   `Word`, `Move` and replay result. Put a rule in the shared package when its
