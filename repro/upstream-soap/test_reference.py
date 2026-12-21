@@ -137,6 +137,7 @@ class ReferenceTests(unittest.TestCase):
             return str(statement.Dom_size)
 
         def read(access, reduces=()):
+            """Return one array's accesses as the pass records them: each access with the axes accumulated over there."""
             return {access: list(reduces)}
 
         cases = [

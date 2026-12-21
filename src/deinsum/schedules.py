@@ -483,7 +483,7 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
     offered = {}
     for reader in readers:
         for access in (reader.left, reader.right):
-            if set(step) <= set(access.axes) or not set(step) <= set(program.axes[reader.output.name]):
+            if set(step) <= set(access.axes):
                 continue
             touching = [member for member in program.statements.values() if any(a.name == access.name for a in member.accesses)]
             if all(set(step) <= set(program.axes[member.output.name]) for member in touching):

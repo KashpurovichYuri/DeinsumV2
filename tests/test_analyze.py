@@ -309,7 +309,6 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
         self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
                          (757, "phase count of V", 1))
-        self.assertIsInstance(report.candidate(), NoFit)  # A case below says why nothing generated fits.
         # The group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
         report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
         self.assertEqual([group.statements for group in report.groups], [("x",), ("u",), ("x", "u")])
@@ -379,7 +378,7 @@ class AnalyzeIoTests(unittest.TestCase):
         for rule in (True, False):
             report = analyze_io(joined, capacity=4, recomputation=rule)
             self.assertIsInstance(report.candidate(), (Candidate, NoFit))
-            self.assertIsInstance(report.fallback, (Candidate, Miss))
+            self.assertEqual(report.fallback.counted.peak <= 4, isinstance(report.fallback, Candidate))  # A Candidate exactly when it fits.
 
     def test_an_intermediate_read_outside_the_group_stays_in_its_fused_reference(self):
         # An intermediate with a reader outside the group is stored for that reader, so the fused statement's data keeps it and

@@ -16,7 +16,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Access map**: A map from an **iteration point** to a **logical address**, such as $(i,j,k)\mapsto A_{ik}$.
 
-**Free axis, reduction axis**: Of a statement, the axes its output is indexed by are its free axes (`Program.free_axes`), and the axes it sums over are its reduction axes; a point's coordinates name both. A **box** or a **line** is laid over the free axes, and a **span** names reduction axes.
+**Free axis, reduction axis**: Of a statement, the axes its output is indexed by are its free axes (`Program.free_axes`), and the axes it sums over are its reduction axes; a point's coordinates name both. A **box** or a **line** is laid over the free axes, and the spans a box order is offered name reduction axes.
 
 **Projection**: The set of distinct addresses obtained by applying an **access map** to a set of **iteration points**. Varying $j$ while holding $i,k$ fixed leaves the projection onto $A$ a singleton.
 
