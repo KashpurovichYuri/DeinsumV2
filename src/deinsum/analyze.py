@@ -15,14 +15,14 @@
 {'score': 15}
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import floor, prod
 
-from .bounds import EVERY_TRACE, PhaseBound, cover_counts, phase_bound
-from .covers import Cover, rational_power, tile_constants
-from .graphs import SymbolicGraph, symbolic_graph
+from .bounds import EVERY_TRACE, PhaseBound, group_counts, phase_bound
+from .covers import Cover, optimal_cover, rational_power, tile_constants
+from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Word
 from .replay import Replay, Rule, describe_rule, resolve_rule
 from .schedules import STRATEGIES, BoxOrder, StatementOrder, candidate_orders, least_cost, replay_candidates
@@ -38,16 +38,20 @@ FALLBACK = "Fallback: statement order, store and release, which every declaratio
 
 
 @dataclass(frozen=True)
-class StatementCertificate:
-    """Certify one statement's phase counts: its work, the intermediates charged artificially, their scope and a count per cover.
+class GroupCertificate:
+    """Certify one group's phase counts: its statements, work, the intermediates charged artificially, their scope and a count per combination of covers.
+
+    A group of one statement has a count under each of its certified covers;
+    a group of several has one under each combination of its members'
+    covers, whose caps are summed.
 
     >>> from deinsum import gemm
-    >>> proof, = analyze_io(gemm(3, 3, 3), capacity=3).certificate.statements
-    >>> (proof.statement, proof.work, proof.marked, proof.artificial, [(c.value, c.budget) for c in proof.counts])
-    ('C', 27, (), 0, [(39, 6)])
+    >>> proof, = analyze_io(gemm(3, 3, 3), capacity=3).certificate.groups
+    >>> (proof.group, proof.work, proof.marked, [(c.value, c.budget) for c in proof.counts])
+    (('C',), 27, (), [(39, 6)])
     """
 
-    statement: str
+    group: tuple[str, ...]
     work: int
     marked: tuple[str, ...]
     artificial: int
@@ -57,12 +61,13 @@ class StatementCertificate:
 
 @dataclass(frozen=True)
 class Certificate:
-    """Certify a reported lower bound: the compulsory floor, each statement's counts and the term claimed.
+    """Certify a reported lower bound: the compulsory floor, each group's counts and the term claimed.
 
     ``rule`` spells the recomputation rule the counts are read under, the
     strict rule for the compute-once family's certificate, and ``claimed``
     names the term reported: the compulsory floor, or the phase count of one
-    statement. ``explanation`` says which term is claimed and why.
+    group. ``explanation`` names the regime, the groups considered and the
+    term claimed, and says why.
 
     >>> from deinsum import gemm
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
@@ -78,7 +83,7 @@ class Certificate:
     rule: str
     lower_bound: int
     claimed: str
-    statements: tuple[StatementCertificate, ...]
+    groups: tuple[GroupCertificate, ...]
     explanation: str
 
 
@@ -95,6 +100,14 @@ class SoapReference:
     answered a solver exchange, and the irrational quantities are enclosed
     between rationals certified by integer powers. ``count`` is the finite
     certificate at the reference budget, when that budget is an integer.
+
+    A group of several statements has the reference of the fused statement
+    upstream would form: its data is the group's external accesses, an
+    intermediate produced and read inside being omitted, and its work is the
+    product of all their axes, which counts a product's multiplication
+    inside its consumer's step where the declaration executes it as a point
+    of its own. It has no finite certificate of its own; the group's counts
+    stand beside it, under their members' covers.
 
     >>> from deinsum import gemm
     >>> reference, = analyze_io(gemm(3, 3, 3), capacity=3).soap_reference
@@ -124,7 +137,12 @@ class SoapReference:
 
 @dataclass(frozen=True)
 class Group:
-    """Describe one selected statement and the proof used for it.
+    """Describe one candidate group of statements and the proof counted for it.
+
+    ``covers`` lists the certified covers its counts were taken under, one
+    per statement, and ``bound`` is the strongest of them or ``None``
+    without a cover. ``tile`` is the integer box nearest the reference tile
+    of a group of one statement; a group of several proposes none.
 
     >>> from deinsum import gemm
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
@@ -261,8 +279,10 @@ class Report:
     ``lower_bound`` is the compulsory floor or the strongest phase count that
     holds for every trace the rule permits, whichever is larger;
     ``certificate`` names the term claimed, and ``groups`` explain each
-    statement's counts, the certified covers they used and the continuous
-    ``soap_reference`` derived from the declaration. ``candidate`` counts each
+    candidate group's counts, the certified covers they used and the
+    continuous ``soap_reference`` derived from the declaration, one per
+    group in the same order. ``fallback`` is the fallback order's own
+    replay. ``candidate`` counts each
     strategy's generated orders without values once and keeps the selection
     of each request; ``candidate_trace`` then makes a fresh trace of the
     selection for an independent numerical replay under ``recomputation``.
@@ -300,6 +320,24 @@ class Report:
             self._selections[strategy] = self._select(*_offered(self.strategies, strategy))
         return self._selections[strategy]
 
+    @property
+    def fallback(self) -> Candidate | Miss:
+        """Count the fallback at this capacity: statement order with release between statements, a Candidate if it fits, else its Miss.
+
+        Its moves do not depend on the rule and it is counted under the strict
+        rule, which it satisfies; compare it with ``candidate()`` at the same
+        capacity.
+
+        >>> from deinsum import fusion, gemm
+        >>> report = analyze_io(fusion(2, 2, 2), capacity=6)
+        >>> report.fallback.order.label, report.fallback.counted.traffic, report.candidate().counted.traffic
+        ('statement order, store and release', 22, 14)
+        >>> analyze_io(gemm(8, 8, 8), capacity=8).fallback.counted.peak  # A Miss: a row of C stays resident with its operands.
+        73
+        """
+        order, run = self._counts_of("reuse")[0]
+        return Candidate("reuse", order, run) if run.peak <= self.capacity else Miss(order, run)
+
     def candidate_trace(self, strategy: str | None = None) -> Iterator[Move | Point]:
         """Make a fresh trace of the selected candidate, or raise ValueError naming the words that prevent one."""
         chosen = self.candidate(strategy)
@@ -330,24 +368,25 @@ class Report:
 def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, solver=None) -> Report:
     """Bind a declaration, a capacity and one snapshot of the rule, then bound traffic and offer candidates on request.
 
-    Every statement is asked the same question, how much traffic every
-    schedule must pay at this capacity: the compulsory floor or the capacity
-    term of a phase count under each certified cover of its accesses,
+    Every candidate group, each statement alone and each connected set of
+    statements (``candidate_groups``), is asked the same question, how much
+    traffic every schedule must pay at this capacity: the compulsory floor
+    or the capacity term of a phase count under the group's certified covers,
     whichever is larger, with the term claimed named. The covers come from
-    the incidence of the statement's accesses through the cover proposer
-    ``solver``, admitted only by the exact check; the default proposer
-    enumerates vertices exactly. The symbolic parts read the declaration
-    alone: no point, trace or numerical input is enumerated before a
-    candidate is requested, and the fallback is statement order with
-    release between statements.
+    the incidence of the accesses through the cover proposer ``solver``,
+    admitted only by the exact check; the default proposer enumerates
+    vertices exactly. The symbolic parts read the declaration alone: no
+    point, trace or numerical input is enumerated before a candidate is
+    requested, and the fallback is statement order with release between
+    statements.
 
     >>> from deinsum import Access, Statement, Program, gemm
     >>> weighted = Program({"i": 2, "k": 3}, (
     ...     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
     ...     Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i")), ("score",))
     >>> report = analyze_io(weighted, capacity=5)
-    >>> report.lower_bound, report.certificate.claimed, [s.name for s in report.strategies]
-    (12, 'compulsory floor', ['reuse', 'recompute'])
+    >>> report.lower_bound, report.certificate.claimed, [g.statements for g in report.groups]
+    (12, 'compulsory floor', [('h',), ('score',), ('h', 'score')])
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> report.lower_bound, report.certificate.claimed, [g.tile for g in report.groups]
     (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None)])
@@ -357,7 +396,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     permitted = resolve_rule(program, recomputation)
     rule = describe_rule(program, permitted)
     graph = symbolic_graph(program)
-    analyzed = tuple(_analyze(program, name, capacity, solver, permitted, graph) for name in program.statements)
+    analyzed = tuple(_analyze_group(program, group, capacity, solver, permitted, graph) for group in candidate_groups(program))
     every = _certificate(program, rule, analyzed, lambda statement: statement.every_trace)
     # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
     # once; its premises carry that bound to the report's rule. The permitted family's certificate is the report's own.
@@ -375,23 +414,25 @@ class _Analyzed:
     """Hold what one statement contributes to a report, and whether its strongest count covers every trace under the rule."""
 
     group: Group
-    certificate: StatementCertificate
+    certificate: GroupCertificate
     reference: SoapReference
     every_trace: bool
 
 
-def _analyze(program: Program, name: str, capacity: int, solver, permitted: frozenset[str], graph: SymbolicGraph) -> _Analyzed:
-    """Count one statement's phases under its certified covers and derive its continuous reference."""
-    statement = program.statement(name)
-    counts = cover_counts(program, name, capacity, solver=solver)
-    marked = tuple(access.name for access in statement.accesses if access.name in program.intermediates)
+def _analyze_group(program: Program, group: tuple[str, ...], capacity: int, solver, permitted: frozenset[str], graph: SymbolicGraph) -> _Analyzed:
+    """Count one candidate group's phases under its certified covers and derive its continuous reference."""
+    statements = tuple(program.statement(name) for name in group)
+    counts = group_counts(program, group, capacity, solver=solver)
+    marked = tuple(dict.fromkeys(access.name for statement in statements for access in statement.accesses if access.name in program.intermediates))
     strongest = counts[0] if counts else None
-    certificate = StatementCertificate(name, program.work_of(name), marked,
-                                       strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
-    reference = _reference(program, name, capacity, counts)
-    group = Group((name,), statement.accesses, _explain(program, certificate, reference, graph),
-                  tuple(count.cover for count in counts), strongest, _tile_order(program, name, reference))
-    return _Analyzed(group, certificate, reference, not any(tensor in permitted for tensor in marked))
+    certificate = GroupCertificate(group, sum(program.work_of(statement.output.name) for statement in statements), marked,
+                                   strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
+    reference = _reference(program, group, capacity, counts, solver)
+    covers = tuple(dict.fromkeys(cover for count in counts for cover in (count.covers or (count.cover,))))
+    group_ = Group(group, tuple(access for statement in statements for access in statement.accesses),
+                   _explain(program, certificate, reference, graph), covers, strongest,
+                   _tile_order(program, group[0], reference) if len(group) == 1 else None)
+    return _Analyzed(group_, certificate, reference, not any(tensor in permitted for tensor in marked))
 
 
 def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrder | None:
@@ -423,48 +464,77 @@ def _premises(analyzed: tuple[_Analyzed, ...]) -> tuple[str, ...]:
 
 
 def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], covers) -> Certificate:
-    """Combine the compulsory floor with the strongest count of each statement whose scope ``covers`` accepts, by maximum."""
+    """Combine the compulsory floor with the strongest count of each group whose scope ``covers`` accepts, by maximum."""
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
     stored = sum(program.tensors[name].size for name in program.outputs)
     floor_text = (f"every legal trace reads each word of {', '.join(program.inputs)} once and stores each word of "
                   f"{', '.join(program.outputs)} once: {compulsory} transfers")
-    claims = [(statement.certificate.counts[0].value, statement) for statement in analyzed
-              if statement.certificate.counts and covers(statement)]
-    best = max(claims, key=lambda claim: claim[0], default=None)
-    if best is None or best[0] <= compulsory:
-        claimed, explanation = "compulsory floor", (
-            f"Compulsory traffic claimed: {floor_text}. No phase count above it holds for every trace under this rule. {FALLBACK}")
-        return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, claimed,
-                           tuple(statement.certificate for statement in analyzed), explanation)
-    claimed = f"phase count of {best[1].certificate.statement}"
-    return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, best[0], claimed,
-                       tuple(statement.certificate for statement in analyzed),
-                       f"The {claimed} gives {best[0]} transfers, above the compulsory floor: {floor_text}.")
+    considered = f"Groups considered: {_names(tuple(statement.certificate.group for statement in analyzed))}."
+    counted = [statement for statement in analyzed if statement.certificate.counts and covers(statement)]
+    best = max(counted, key=lambda statement: statement.certificate.counts[0].value, default=None)
+    groups = tuple(statement.certificate for statement in analyzed)
+    if best is None or best.certificate.counts[0].value <= compulsory:
+        top = max(counted, key=lambda statement: statement.certificate.counts[0].term, default=None)
+        largest = "" if top is None or top.certificate.counts[0].term <= 0 else (
+            f"; the largest capacity term is {top.certificate.counts[0].term} transfers at X={top.certificate.counts[0].budget}, "
+            f"counted for {_name(top.certificate.group)}")
+        explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
+                       f"{floor_text[0].upper()}{floor_text[1:]}. No phase count above it holds for every trace under this rule"
+                       f"{largest}. {considered} {FALLBACK}")
+        return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, "compulsory floor", groups, explanation)
+    claimed = f"phase count of {_name(best.certificate.group)}"
+    explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
+                   f"traffic. The {claimed} gives {best.certificate.counts[0].value} transfers, above the compulsory floor: "
+                   f"{floor_text}. {considered} {FALLBACK}")
+    return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, best.certificate.counts[0].value, claimed, groups, explanation)
 
 
-def _reference(program: Program, name: str, capacity: int, counts: tuple[PhaseBound, ...]) -> SoapReference:
-    """Derive the continuous reference of one statement from its optimal cover, naming the branch by the same test as upstream."""
-    statement = program.statement(name)
-    axes = program.axes[name]
-    inputs = tuple(dict.fromkeys(access.name for access in statement.accesses if access.name in program.inputs))
-    reference = SoapReference(name, (name,), inputs, tuple(axes), " + ".join("*".join(access.axes) or "1" for access in statement.accesses),
-                              "*".join(axes) or "1", NO_FREE_SYMBOLS, None, None, None, None, None, None, None)
-    optimal = next((count.cover for count in counts if count.cover.optimal), None)
-    if not axes:
+def _reference(program: Program, group: tuple[str, ...], capacity: int, counts: tuple[PhaseBound, ...], solver) -> SoapReference:
+    """Derive the continuous reference of one group, naming the branch by the same test as upstream.
+
+    A group of one statement is read through the optimal cover of its own
+    accesses, the one its counts were taken under. A group of several is read
+    as the fused statement upstream forms: a cover over its external
+    accesses, an intermediate produced and read inside being omitted and a
+    shared tensor charged once by the sum of its weights, and a work that is
+    the product of all the axes.
+    """
+    statements = tuple(program.statement(name) for name in group)
+    produced = {statement.output.name for statement in statements}
+    readers = {name: symbolic_graph(program).consumers(name) for name in produced}
+    inside = {name for name in produced if set(readers[name]) & set(group)}
+    external = tuple(access for statement in statements for access in statement.accesses if access.name not in inside)
+    if len(group) > 1:  # The fused statement reads each array once, however many of its members read it.
+        external = tuple(Access(name, axes) for name, axes in dict.fromkeys((access.name, access.axes) for access in external))
+    accesses = external
+    variables = tuple(axis for axis in program.extents if any(axis in program.axes[statement.output.name] for statement in statements))
+    inputs = tuple(dict.fromkeys(access.name for access in accesses if access.name in program.inputs))
+    data = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
+    reference = SoapReference(";".join(group), group, inputs, variables, data, "*".join(variables) or "1", NO_FREE_SYMBOLS,
+                              None, None, None, None, None, None, None)
+    if not variables:
         return reference
-    if optimal is None:
-        return replace(reference, branch=FREE_PARAMETER)
-    cap = optimal.cap(statement.accesses)
-    work = program.work_of(name)
+    fused = prod(program.extents[axis] for axis in variables)
+    if len(group) == 1:
+        optimal = next((count.cover for count in counts if count.cover.optimal), None)
+        if optimal is None:
+            return replace(reference, branch=FREE_PARAMETER)
+        work = program.work_of(group[0])
+    else:
+        incidence = tuple(tuple(int(axis in access.axes) for axis in variables) for access in accesses)
+        optimal = optimal_cover(incidence, solver=solver)
+        if optimal is None:
+            return replace(reference, branch=FREE_PARAMETER)
+        work = fused
+    cap = optimal.cap(accesses)
     low, high = cap.intensity(capacity)
     if optimal.exponent == 1:
-        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high),
-                       leading_term=(Fraction(work) / high, Fraction(work) / low))
+        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=(Fraction(work) / high, Fraction(work) / low))
     budget = cap.continuous_budget(capacity)
-    tile = _tile(optimal, budget, len(axes))
+    tile = _tile(optimal, budget, len(variables))
     count = None
-    if budget.denominator == 1:
+    if len(group) == 1 and budget.denominator == 1:
         strongest = next(count for count in counts if count.cover == optimal)
         count = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                             scope=strongest.scope, charged=strongest.charged, cover=optimal)
@@ -533,41 +603,110 @@ def _approximate(enclosure: tuple[Fraction, Fraction]) -> str:
     return f"{float((enclosure[0] + enclosure[1]) / 2):.3f}"
 
 
-def _explain(program: Program, certificate: StatementCertificate, reference: SoapReference, graph: SymbolicGraph) -> str:
-    """Explain one statement's counts, the certified covers and the reference, with declared names."""
-    name = certificate.statement
-    accesses = program.statements[name].accesses
+def _name(group: Sequence[str]) -> str:
+    """Name a group as its statements joined by ``with``."""
+    return " with ".join(group)
+
+
+def _joined(items: Sequence[str]) -> str:
+    """Join phrases with commas and a final ``and``."""
+    return ", ".join(items[:-1]) + f" and {items[-1]}" if len(items) > 1 else items[0]
+
+
+def _names(groups: Iterable[tuple[str, ...]]) -> str:
+    """List groups by name."""
+    return _joined([_name(group) for group in groups])
+
+
+def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) -> str:
+    """Say of each tensor a group projects whether its words are inputs, created inside, incoming, needed later or a final output."""
+    parts = {"inputs": [], "inside": [], "later": [], "incoming": [], "outputs": []}
+    for tensor in dict.fromkeys(access.name for name in group for access in program.statements[name].accesses):
+        if tensor in program.inputs:
+            parts["inputs"].append(tensor)
+        elif tensor in program.outputs:
+            parts["outputs"].append(tensor)
+        elif tensor in group:
+            parts["inside" if set(graph.consumers(tensor)) & set(group) else "later"].append(tensor)
+        else:
+            parts["incoming"].append(tensor)
+    said = []
+    if parts["inputs"]:
+        said.append(f"{_joined(parts['inputs'])} {'are inputs' if len(parts['inputs']) > 1 else 'is an input'}, loaded")
+    for tensor in parts["inside"]:
+        readers = graph.consumers(tensor)
+        here = tuple(reader for reader in readers if reader in group)
+        later = tuple(reader for reader in readers if reader not in group)
+        said.append(f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
+                    + (f" and by {_joined(later)} later" if later else "") + ", charged artificially and made once")
+    said += [f"{tensor} is created here and read by {_joined(graph.consumers(tensor))} later, stored or made again under the rule"
+             for tensor in parts["later"]]
+    said += [f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once"
+             for tensor in parts["incoming"]]
+    if parts["outputs"]:
+        said.append(f"{_joined(parts['outputs'])} {'are final outputs' if len(parts['outputs']) > 1 else 'is a final output'}, stored once")
+    return "Projected words: " + "; ".join(said) + "."
+
+
+def _explain(program: Program, certificate: GroupCertificate, reference: SoapReference, graph: SymbolicGraph) -> str:
+    """Explain one group's counts, the certified covers and the reference, with declared names."""
+    group = certificate.group
+    statements = tuple(program.statement(member) for member in group)
+    name = _name(group)
     floor = program.compulsory
     sizes = (f"Compulsory floor {floor}: read each input once ({_sizes(program, program.inputs)}) and store each final "
              f"output once ({_sizes(program, program.outputs)}).")
     made = "; ".join(f"{tensor} is made by statement {tensor} and read by {', '.join(graph.consumers(tensor)) or 'no statement'}"
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
+    supplies = _supplies(program, group, graph)
     if not certificate.counts:
-        axes = program.axes[name]
-        reason = "it has no axis" if not axes else (
-            "no access depends on axis "
-            + repr("".join(axis for axis in axes if all(axis not in access.axes for access in accesses))))
-        return f"Compulsory traffic only for {name}: {reason}, so no cover bounds the work of a phase. {sizes}{made} {FALLBACK}"
+        reasons = []
+        for member, statement in zip(group, statements):
+            member_axes = program.axes[member]
+            uncovered = "".join(axis for axis in member_axes if all(axis not in access.axes for access in statement.accesses))
+            if uncovered:
+                reasons.append(f"{'no access' if len(group) == 1 else f'no access of {member}'} depends on axis {uncovered!r}")
+            elif not member_axes:
+                reasons.append(f"{'it' if len(group) == 1 else member} has no axis")
+        return (f"Compulsory traffic only for {name}: {'; '.join(reasons) or 'a member has no certified cover'}, so no cover bounds "
+                f"the work of a phase. {supplies} {sizes}{made} {FALLBACK}")
     count = certificate.counts[0]
-    cover = count.cover
-    text = (f"Phase count of {name}: weights {_weights(cover.weights)} on ({', '.join(access.name for access in accesses)}) sum by "
-            f"tensor to {', '.join(f'{tensor} {weight}' for tensor, weight in count.charged)}; exponent {cover.exponent}"
-            + (", the least, certified by a primal/dual pair" if cover.optimal else "") + f", proposed by {cover.proposer}. ")
+    if len(group) == 1:
+        cover = count.cover
+        text = (f"Phase count of {name}: weights {_weights(cover.weights)} on ({', '.join(access.name for access in statements[0].accesses)}) "
+                f"sum by tensor to {', '.join(f'{tensor} {weight}' for tensor, weight in count.charged)}; exponent {cover.exponent}"
+                + (", the least, certified by a primal/dual pair" if cover.optimal else "") + f", proposed by {cover.proposer}. ")
+    else:
+        shares = _joined([f"{member} {cover.cap(program.statement(member).accesses).floor(count.budget)} under weights "
+                          f"{_weights(cover.weights)} (exponent {cover.exponent})" for member, cover in zip(group, count.covers, strict=True)])
+        text = (f"Phase count of {name}: {certificate.work} points, {_joined([f'{member} {program.work_of(member)}' for member in group])}; "
+                f"at X={count.budget} a phase holds at most {count.cap} points, {shares}, summed; ")
     if count.value > floor:
-        text += (f"At X={count.budget} a phase holds at most {count.cap} updates, and {count.budget - count.capacity} marks in each "
+        text += (f"{count.budget - count.capacity} marks in each "
                  f"of {count.full_phases} full phases" + (f" less {count.artificial} artificial" if count.artificial else "")
                  + f" bound traffic below by {count.value} transfers for {count.scope}. This exceeds the compulsory floor {floor}.")
     else:
-        text += (f"Its capacity term is at most {count.term} transfers, at X={count.budget}, which does not exceed the compulsory "
-                 f"floor {floor}; the floor is claimed for every legal trace under this rule.")
+        text += (f"{'its' if len(group) > 1 else 'Its'} capacity term is at most {count.term} transfers, at X={count.budget}, "
+                 + (f"after {count.artificial} artificial charges, " if count.artificial else "")
+                 + f"which does not exceed the compulsory floor {floor}; the floor is claimed for every legal trace under this rule.")
+    if len(group) > 1:
+        read = lambda member: (program.statements[member].left, program.statements[member].right)
+        readers = {tensor: tuple(member for member in group if any(access.name == tensor for access in read(member)))
+                   for tensor in dict.fromkeys(access.name for statement in statements for access in (statement.left, statement.right))}
+        text += "".join(f" {tensor} is read by {'both ' if len(who) == 2 else ''}{_joined(who)}: the phase's marks charge each of its words "
+                        f"once, and the sum of caps charges it to each." for tensor, who in readers.items() if len(who) > 1)
     for other in certificate.counts[1:]:
-        text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}, a term of at most "
-                 f"{other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
+        if len(group) == 1:
+            text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}, a term of at most "
+                     f"{other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
+        else:
+            text += (f" Also evaluated: {_joined([f'{member} under weights {_weights(cover.weights)} (exponent {cover.exponent})' for member, cover in zip(group, other.covers)])}, "
+                     f"a term of at most {other.term} at X={other.budget}, proposed by {_joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))}.")
     if reference.branch == SOLVER:
         tile = "no attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")
-        streamed = program.statements[name].reduction
+        streamed = statements[0].reduction if len(group) == 1 else ""
         text += (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
                  f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
                  + f", a leading term of about {_approximate(reference.leading_term)} transfers")
@@ -577,4 +716,4 @@ def _explain(program: Program, certificate: StatementCertificate, reference: Soa
     elif reference.branch == CONSTANT_INTENSITY:
         text += (f" Continuous reference: exponent one, so the intensity tends to {_approximate(reference.intensity)} and no "
                  "continuous budget exists.")
-    return text + f" {sizes}{made} {FALLBACK}"
+    return text + f" {supplies} {sizes}{made} {FALLBACK}"

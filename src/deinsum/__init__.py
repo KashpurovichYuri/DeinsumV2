@@ -7,7 +7,7 @@
 """
 
 from .analyze import (
-    Candidate, Certificate, Group, Infeasible, Miss, NoFit, Report, SoapReference, StatementCertificate, Strategy, analyze_io,
+    Candidate, Certificate, Group, GroupCertificate, Infeasible, Miss, NoFit, Report, SoapReference, Strategy, analyze_io,
 )
 from .bounds import PhaseBound, Stop, cover_counts, group_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
 from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
@@ -34,7 +34,7 @@ from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, co
 __all__ = [
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
-    "Report", "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
+    "GroupCertificate", "Report", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
     "consume_each_h",

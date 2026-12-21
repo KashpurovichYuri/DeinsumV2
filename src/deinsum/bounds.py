@@ -304,8 +304,8 @@ def group_counts(
         caps = tuple(cover.cap(statement.accesses) for cover, statement in zip(chosen, members, strict=True))
         charged = tuple(entry for cover, statement in zip(chosen, members, strict=True)
                         for entry in tensor_weights(statement.accesses, cover.weights))
-        counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget,
-                                  scope=scope, charged=charged, covers=chosen))
+        counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
+                                  charged=charged, cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else ()))
     return tuple(sorted(counts, key=lambda count: -count.value))
 
 

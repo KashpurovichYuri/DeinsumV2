@@ -9,7 +9,6 @@ installed in this environment; its source is imported by path, and nothing here 
 
 from fractions import Fraction
 import json
-from math import prod
 from pathlib import Path
 import sys
 import unittest
@@ -19,7 +18,7 @@ sys.path.insert(0, str(HERE.parent.parent / "src"))  # the package's source, rea
 
 import sympy  # noqa: E402
 
-from deinsum import Access, Program, Statement, analyze_io, fusion, gemm, mttkrp, optimal_cover, rational_power, tile_constants  # noqa: E402
+from deinsum import Access, Program, Statement, analyze_io, fusion, gemm, mttkrp  # noqa: E402
 
 GEMM = json.loads((HERE / "observed" / "gemm-open" / "gemm.json").read_text())
 FUSION = json.loads((HERE / "observed" / "fusion-open" / "fusion.json").read_text())
@@ -83,7 +82,7 @@ class ReferenceTests(unittest.TestCase):
         # exponent is one. Work, branch, intensity and leading term are compared as recorded. Upstream's Dom of the first
         # statement omits its k access, which the package's required_data keeps, so that access is added back there.
         capacity = 8
-        references = dict(zip(("h", "y"), analyze_io(fusion(*([capacity] * 3)), capacity=capacity).soap_reference, strict=True))
+        references = dict(zip(("h", "y"), analyze_io(fusion(*([capacity] * 3)), capacity=capacity).soap_reference[:2], strict=True))
         names = {"contraction_inp0_inp1": "h", "out0_1": "h", "contraction_out0_inp2": "y", "out1_1": "y"}
         for solve in FUSION["solves"]:
             if ";" in solve["name"]:
@@ -102,12 +101,12 @@ class ReferenceTests(unittest.TestCase):
 
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].
-        # The consumer's reference maps onto its reply field for field, and the fused group's cover gives its reply's
-        # intensity, budget, tile and term. The product's reply answers a different question: upstream's data leaves out
+        # The consumer's reference maps onto its reply field for field, and the merged group's reference is the fused
+        # statement's, with the reply's intensity, budget, tile and term. The product's reply answers a different question: upstream's data leaves out
         # the written x, so its term is below the traffic of writing x once, and the package derives the constant intensity.
         capacity = 8
         program = mttkrp(*([capacity] * 4))
-        product, consumer = analyze_io(program, capacity=capacity).soap_reference
+        product, consumer, merged = analyze_io(program, capacity=capacity).soap_reference
         solves = {solve["name"]: solve for solve in MTTKRP["solves"]}
 
         for name in ("contraction_inp0_out0", "out1_1"):  # The consumer alone, asked once per phase.
@@ -131,31 +130,24 @@ class ReferenceTests(unittest.TestCase):
                 self.assertTrue(encloses(consumer.leading_term, at_instance(solve["Q"], capacity, [8] * 4)))
                 self.assertEqual((consumer.count.value, consumer.count.budget), (2464, 24))  # The certificate at the recorded budget 3S.
 
-        # The fused group: every access that is not the intermediate, in declared order.
+        # The fused group: its reference is the fused statement's, which omits the intermediate x from its data and spells its
+        # work as the product of all the axes; it has no finite certificate of its own.
         fused = solves["out1_1;out0_1"]
         reply = json.loads(fused["exchanges"][0]["response"])
-        axes = tuple(program.axes["u"])
-        accesses = tuple(access for name in ("x", "u") for access in program.statements[name].accesses if access.name != "x")
-        incidence = tuple(tuple(int(axis in access.axes) for axis in axes) for access in accesses)
-        cover = optimal_cover(incidence)
-        cap = cover.cap(accesses)
-        self.assertEqual((fused["exchanges"][0]["request"], fused["branch"]), ("i*j*k + i*l + j*l + k*l;i*j*k*l", "solver"))
-        self.assertEqual((terms(fused["Dom_size"]), fused["H_size"]), (terms(" + ".join("*".join(access.axes) for access in accesses)), "*".join(axes)))
-        self.assertEqual((cover.exponent, cover.lengths, cover.proposer), (Fraction(5, 3), (Fraction(1, 3), Fraction(1, 3), Fraction(1, 3), Fraction(2, 3)), "vertex enumeration"))
-        self.assertEqual(cover.weights[2], Fraction(2, 3))  # The direct operand t carries the weight of its two factors' product.
-        low, high = cap.intensity(capacity)
-        term = (Fraction(program.work_of("u")) / high, Fraction(program.work_of("u")) / low)
-        self.assertTrue(encloses((low, high), at_instance(reply["rhoOpts"][0], capacity, [8] * 4)))
-        budget = cap.continuous_budget(capacity)
-        self.assertEqual(budget, at_instance(reply["Xopts"][0], capacity, [8] * 4))
-        self.assertTrue(encloses(term, at_instance(fused["Q"], capacity, [8] * 4)))
-        for axis in range(len(axes)):  # gamma_a * X**e_a, enclosed as the report's reference encloses it.
-            factors = [rational_power(Fraction(prime), exponent) for prime, exponent in tile_constants(cover)[axis].items()]
-            factors.append(rational_power(budget, cover.lengths[axis]))
-            self.assertTrue(encloses((prod((lo for lo, _ in factors), start=Fraction(1)), prod((hi for _, hi in factors), start=Fraction(1))),
-                                     at_instance(reply["varsOpt"][axis], capacity, [8] * 4, budget=budget / capacity)))
-        self.assertEqual(MTTKRP["stages"]["analysis"]["selected"][0]["name"], "out1_1;out0_1")
-        self.assertTrue(encloses(term, at_instance(MTTKRP["stages"]["analysis"]["selected"][0]["Q"], capacity, [8] * 4)))
+        self.assertEqual((merged.group, merged.statements, merged.inputs), ("x;u", ("x", "u"), ("v", "w", "t")))
+        self.assertEqual((terms(merged.required_data), merged.work), (terms(fused["Dom_size"]), fused["H_size"]))
+        self.assertEqual((merged.variables, merged.branch, merged.responder, merged.count), (tuple(reply["variables"]), "solver", "vertex enumeration", None))
+        self.assertEqual(merged.lengths, (sympy.Rational(1, 3), sympy.Rational(1, 3), sympy.Rational(1, 3), sympy.Rational(2, 3)))
+        self.assertTrue(encloses(merged.intensity, at_instance(reply["rhoOpts"][0], capacity, [8] * 4)))
+        self.assertEqual(merged.budget, at_instance(reply["Xopts"][0], capacity, [8] * 4))
+        self.assertTrue(encloses(merged.leading_term, at_instance(fused["Q"], capacity, [8] * 4)))
+        for axis, variable in enumerate(merged.variables):
+            self.assertTrue(encloses(merged.inner_tile[axis], at_instance(reply["varsOpt"][axis], capacity, [8] * 4, budget=merged.budget / capacity)))
+            if variable != fused["stream_dim"]:
+                self.assertTrue(encloses(merged.inner_tile[axis], at_instance(fused["inner_tile"][axis], capacity, [8] * 4)))
+        selected = MTTKRP["stages"]["analysis"]["selected"]
+        self.assertEqual([group["name"] for group in selected], ["out1_1;out0_1"])
+        self.assertTrue(encloses(merged.leading_term, at_instance(selected[0]["Q"], capacity, [8] * 4)))
 
         # The product alone: upstream's request leaves out the written x, so its term is below the compulsory floor here.
         solve = solves["contraction_inp2_inp1"]

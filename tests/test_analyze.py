@@ -8,6 +8,14 @@ from deinsum import (
     mttkrp, recompute_x_in_box, replay,
 )
 
+
+def ritj(p, n):
+    """Declare dense RI-TJ with the transformed integrals supplied: V[p] = sum_ij E[p,i,j] D[i,j], then J[i,j] = sum_p E[p,i,j] V[p]."""
+    return Program({"p": p, "i": n, "j": n}, (
+        Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+        Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p"),
+    ), ("J",))
+
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
     Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i"),
@@ -43,9 +51,9 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(gemm(3, 3, 3), capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.compulsory, report.certificate.claimed),
                          (39, 27, "phase count of C"))  # Compulsory: 9 + 9 + 9 words; two updates per phase at X=6.
-        (proof,) = report.certificate.statements
+        (proof,) = report.certificate.groups
         (count,) = proof.counts
-        self.assertEqual((proof.statement, proof.work, proof.marked, proof.scope), ("C", 27, (), "every legal trace under every rule"))
+        self.assertEqual((proof.group, proof.work, proof.marked, proof.scope), (("C",), 27, (), "every legal trace under every rule"))
         self.assertEqual((count.value, count.budget, count.cap, count.full_phases), (39, 6, 2, 13))
         self.assertEqual((count.stop.rule, count.stop.evaluated, count.stop.through), ("envelope", 6, 9))  # Budgets 4 to 9, not 4 to 27.
         cover = count.cover
@@ -67,7 +75,7 @@ class AnalyzeIoTests(unittest.TestCase):
         for program, names in [(gemm(8, 8, 8), ("A", "B", "C")), (renamed, ("U", "V", "R"))]:
             with self.subTest(tensors=names):
                 report = analyze_io(program, capacity=8)
-                (count,) = report.certificate.statements[0].counts
+                (count,) = report.certificate.groups[0].counts
                 self.assertEqual((report.lower_bound, count.value, count.budget, count.cap), (374, 374, 19, 15))
                 self.assertEqual((report.soap_reference[0].budget, report.soap_reference[0].count.value), (24, 368))
                 self.assertEqual([tensor for tensor, _ in count.charged], list(names))
@@ -77,12 +85,12 @@ class AnalyzeIoTests(unittest.TestCase):
                 run = replay(program, values, 8, report.candidate_trace())
                 self.assertEqual((run.outputs, run.traffic, run.peak), (expected, 576, 7))
         square = Program(dict(i=8, j=8, k=8), [Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")], ("C",))
-        (count,) = analyze_io(square, capacity=8).certificate.statements[0].counts
+        (count,) = analyze_io(square, capacity=8).certificate.groups[0].counts
         self.assertEqual((count.cover.weights, count.charged, count.budget, count.cap, count.value),
                          ((Fraction(1, 2),) * 3, (("A", Fraction(1)), ("C", Fraction(1, 2))), 22, 39, 182))  # cap 2(X/3)^(3/2)
         dot = Program({"r": 8}, [Statement(Access("a", "r"), Access("b", "r"), Access("s", ""), "r")], ("s",))
         report = analyze_io(dot, capacity=3)
-        counts = report.certificate.statements[0].counts
+        counts = report.certificate.groups[0].counts
         self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])  # The optimal cover first on a tie.
         self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value, counts[0].term), (17, "compulsory floor", 17, 12))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
@@ -92,7 +100,8 @@ class AnalyzeIoTests(unittest.TestCase):
         # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
         self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
                          [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
-                          ("y", "constant_intensity", (Fraction(1), Fraction(1)), None, None)])
+                          ("y", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
+                          ("h;y", "constant_intensity", (Fraction(1), Fraction(1)), None, None)])  # The fused group keeps the exponent.
 
     def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
         p = gemm(8, 8, 8)
@@ -186,7 +195,7 @@ class AnalyzeIoTests(unittest.TestCase):
         ritj = Program({"p": 2, "i": 2, "j": 2}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
         report = analyze_io(ritj, capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (14, "compulsory floor", 14))
-        (proof,) = report.certificate.statements
+        (proof,) = report.certificate.groups
         self.assertEqual([(count.cover.exponent, count.value, count.cover.proposer) for count in proof.counts],
                          [(1, 14, "vertex enumeration"), (Fraction(3, 2), 14, "equal half weights")])  # The least cover needs only E.
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget, report.groups[0].tile),
@@ -205,7 +214,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # ceil(512/2) - 1 = 255 full phases give 765, above the compulsory floor of 512 + 64 + 8 = 584 words.
         large = Program({"p": 8, "i": 8, "j": 8}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
         report = analyze_io(large, capacity=3)
-        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.statements[0].counts[0].cover.proposer),
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.groups[0].counts[0].cover.proposer),
                          (765, "phase count of V", "equal half weights"))
 
     def test_the_floor_and_the_fallback_are_reported_and_replayed_at_one_capacity(self):
@@ -223,11 +232,81 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertLessEqual(run.peak, 5)
                 # Each group's explanation names the intermediate once, with its reader, after the counts it claims, and
                 # identifies the fallback; so does the certificate's explanation of a compulsory-only result.
-                self.assertEqual([group.explanation.count("Intermediates:") for group in report.groups], [1, 1])
+                self.assertEqual([group.explanation.count("Intermediates:") for group in report.groups], [1, 1, 1])  # h, score and h with score.
                 self.assertIn(" Intermediates: h is made by statement h and read by score. Fallback: statement order, store and "
                               "release, which every declaration supports.", report.groups[1].explanation)
                 self.assertIn("Fallback: statement order", report.certificate.explanation)
                 self.assertIn("Fallback: statement order", analyze_io(fusion(2, 3, 5), capacity=4).groups[1].explanation)  # No tile.
+
+    def test_statement_groups_are_counted_together_and_the_strongest_count_is_claimed_with_its_regime(self):
+        # Dense RI-TJ, Eq. 9 of the RI paper with the transformed integrals supplied: both statements read E and V has a reader
+        # per output. Each statement and the merged group have exponent one. At three words a capacity term stands above the
+        # floor; from four words the floor is the answer; the report names the regime and the groups it considered.
+        for capacity, bound, claimed, regime in [
+            (3, 757, "phase count of V", "capacity-limited at this capacity"),
+            (4, 640, "compulsory floor", "compulsory traffic at this capacity"),
+            (8, 640, "compulsory floor", "compulsory traffic at this capacity"),
+        ]:
+            with self.subTest(capacity=capacity):
+                report = analyze_io(ritj(8, 8), capacity=capacity, recomputation=False)
+                self.assertEqual([group.statements for group in report.groups], [("V",), ("J",), ("V", "J")])
+                self.assertEqual([proof.group for proof in report.certificate.groups], [("V",), ("J",), ("V", "J")])
+                self.assertEqual([proof.work for proof in report.certificate.groups], [512, 512, 1024])
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (bound, claimed))
+                self.assertIn(f"regime: {regime}", report.certificate.explanation)
+                self.assertIn("Groups considered: V, J and V with J.", report.certificate.explanation)
+                self.assertIn("Fallback: statement order", report.certificate.explanation)
+                self.assertEqual([(reference.group, reference.branch, reference.required_data, reference.work, reference.count)
+                                  for reference in report.soap_reference],
+                                 [("V", "constant_intensity", "p*i*j + i*j + p", "p*i*j", None),
+                                  ("J", "constant_intensity", "p*i*j + p + i*j", "p*i*j", None),
+                                  ("V;J", "constant_intensity", "p*i*j + i*j + i*j", "p*i*j", None)])
+        report = analyze_io(ritj(8, 8), capacity=3, recomputation=False)
+        merged = report.groups[2]
+        self.assertIsNone(merged.tile)  # The reference tile is the fused statement's; no box of one statement is derived from it.
+        self.assertEqual([cover.exponent for cover in merged.covers], [Fraction(3, 2), Fraction(3, 2), Fraction(1, 1), Fraction(1, 1)])  # Each member's.
+        self.assertIn("Phase count of V with J: 1024 points, V 512 and J 512; at X=6 a phase holds at most 4 points, V 2 under weights "
+                      "1/2, 1/2, 1/2 (exponent 3/2) and J 2 under weights 1/2, 1/2, 1/2 (exponent 3/2), summed; 3 marks in each of 255 "
+                      "full phases less 8 artificial bound traffic below by 757 transfers", merged.explanation)
+        self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
+                      merged.explanation)
+        self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
+                      "artificially and made once; J is a final output, stored once.", merged.explanation)
+        self.assertTrue(merged.explanation.endswith("Fallback: statement order, store and release, which every declaration supports."))
+        self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, stored or made again under the rule.",
+                      report.groups[0].explanation)
+        self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and loaded here, charged "
+                      "artificially and made once; J is a final output, stored once.", report.groups[1].explanation)
+        # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
+        report = analyze_io(ritj(8, 8), capacity=3)
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
+        self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
+                         (757, "phase count of V", 1))
+        self.assertEqual(report.candidate(), NoFit(report.candidate().misses))  # Nothing generated fits three words.
+        # The merged group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
+        report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
+        self.assertEqual([group.statements for group in report.groups], [("x",), ("u",), ("x", "u")])
+        self.assertLess(report.groups[2].bound.value, report.groups[1].bound.value)  # Joining x to u counts less than u alone.
+        fused = report.soap_reference[2]
+        self.assertEqual((fused.group, fused.statements, fused.inputs, fused.required_data, fused.work, fused.branch),
+                         ("x;u", ("x", "u"), ("v", "w", "t"), "j*l + k*l + i*j*k + i*l", "i*j*k*l", "solver"))
+        self.assertEqual((fused.budget, fused.lengths, fused.leading_term), (20, (Fraction(1, 3), Fraction(1, 3), Fraction(1, 3), Fraction(2, 3)), (3072, 3072)))
+        self.assertEqual(fused.intensity, (Fraction(4, 3), Fraction(4, 3)))  # S^(2/3)/3 at S=8.
+        self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
+        self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (704, [2498, 704]))
+
+    def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
+        # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,
+        # which stores h and loads it back, costs 22. Where no derived order fits, the fallback's own replay says why.
+        report = analyze_io(fusion(2, 2, 2), capacity=6)
+        self.assertEqual((report.lower_bound, report.candidate().counted.traffic, report.candidate().counted.peak), (14, 14, 6))
+        fallback = report.fallback
+        self.assertIsInstance(fallback, Candidate)
+        self.assertEqual((fallback.order.label, fallback.counted.traffic, fallback.counted.peak), ("statement order, store and release", 22, 4))
+        report = analyze_io(gemm(8, 8, 8), capacity=8)
+        self.assertIsInstance(report.fallback, Miss)
+        self.assertEqual((report.fallback.order.label, report.fallback.counted.peak), ("statement order, store and release", 73))
+        self.assertEqual(report.candidate().order.label, "C in boxes of i by 2, j by 2")
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
         rule = {"h": True}
@@ -255,11 +334,11 @@ class AnalyzeIoTests(unittest.TestCase):
         scalar = Program({}, [Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")], ("x",))
         report = analyze_io(scalar, capacity=2)
         self.assertIsInstance(report.candidate(), Candidate)
-        self.assertEqual((report.soap_reference[0].branch, report.certificate.statements[0].counts), ("no_free_symbols", ()))
+        self.assertEqual((report.soap_reference[0].branch, report.certificate.groups[0].counts), ("no_free_symbols", ()))
         self.assertIn("Compulsory traffic only for x: it has no axis, so no cover bounds the work of a phase.", report.groups[0].explanation)
         repeated = Program({"n": 3}, [Statement(Access("a", ""), Access("b", ""), Access("score", ""), "n")], ("score",))
         report = analyze_io(repeated, capacity=4)
-        self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].intensity, report.certificate.statements[0].counts),
+        self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].intensity, report.certificate.groups[0].counts),
                          ("free_parameter", None, ()))
         self.assertIn("Compulsory traffic only for score: no access depends on axis 'n', so no cover bounds the work of a phase.",
                       report.groups[0].explanation)
