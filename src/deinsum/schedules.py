@@ -476,6 +476,11 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
     ({},)
     >>> box_spans(gemm(8, 8, 8), "C"), box_spans(fusion(2, 2, 2), "y", "h")  # v[k] is read by h at every step j of y.
     (({},), ({}, {'v': 'j'}))
+    >>> from deinsum import Access, Program, Statement
+    >>> joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
+    ...                                              Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
+    >>> box_spans(joined, "E")  # E reads C at every step j, but C's own statement, run as one group, has no axis j.
+    ({},)
     """
     statement = program.statements[name]
     step = statement.reduction
