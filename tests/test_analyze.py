@@ -264,6 +264,11 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertIn(f"regime: {regime}", report.certificate.explanation)
                 self.assertIn("Groups considered: V, J and V with J.", report.certificate.explanation)
                 self.assertIn("Fallback: statement order", report.certificate.explanation)
+                # Each group's count bounds the whole program for any interleaving, schedules outside the grouping included; the
+                # groups overlap, so their counts are combined by maximum and never summed.
+                self.assertIn("Each group's count bounds the whole program for any interleaving, since every legal trace runs that "
+                              "group's points; counts are combined by maximum, never summed, because the groups overlap.",
+                              report.certificate.explanation)
                 self.assertEqual([(reference.group, reference.branch, reference.required_data, reference.work, reference.count)
                                   for reference in report.soap_reference],
                                  [("V", "constant_intensity", "p*i*j + i*j + p", "p*i*j", None),
@@ -276,6 +281,11 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Phase count of V with J: 1024 points, V 512 and J 512; at X=6 a phase holds at most 4 points, V 2 under weights "
                       "1/2, 1/2, 1/2 (exponent 3/2) and J 2 under weights 1/2, 1/2, 1/2 (exponent 3/2), summed; 3 marks in each of 255 "
                       "full phases less 8 artificial bound traffic below by 757 transfers", merged.explanation)
+        self.assertIn("whatever order or grouping a schedule uses, since a trace's own marks split these points into phases. "
+                      "This exceeds the compulsory floor 640.", merged.explanation)
+        self.assertIn("Continuous reference: exponent one, so the intensity tends to 1.000 and no continuous budget exists; this is the "
+                      "reference of the fused statement, whose data omits V and whose work is the product of all the axes, and from "
+                      "which no box of a member is derived.", merged.explanation)
         self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
                       merged.explanation)
         self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
@@ -302,6 +312,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(fused.intensity, (Fraction(4, 3), Fraction(4, 3)))  # S^(2/3)/3 at S=8.
         self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
         self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (704, [2498, 704]))
+        self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement, whose data omits x and "
+                      "whose work is the product of all the axes, and from which no box of a member is derived.", report.groups[2].explanation)
 
     def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
         # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,

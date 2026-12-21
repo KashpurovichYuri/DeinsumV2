@@ -35,6 +35,8 @@ FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
 # The order every declaration supports, named in every explanation as the fallback it is.
 FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
+COMBINED = ("Each group's count bounds the whole program for any interleaving, since every legal trace runs that group's points; "
+            "counts are combined by maximum, never summed, because the groups overlap.")
 
 
 @dataclass(frozen=True)
@@ -474,8 +476,8 @@ def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], c
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
     stored = sum(program.tensors[name].size for name in program.outputs)
-    floor_text = (f"every legal trace reads each word of {', '.join(program.inputs)} once and stores each word of "
-                  f"{', '.join(program.outputs)} once: {compulsory} transfers")
+    floor_text = (f"every legal trace reads each word of {_joined(program.inputs)} once and stores each word of "
+                  f"{_joined(program.outputs)} once: {compulsory} transfers")
     considered = f"Groups considered: {_names(tuple(statement.certificate.group for statement in analyzed))}."
     counted = [statement for statement in analyzed if statement.certificate.counts and covers(statement)]
     best = max(counted, key=lambda statement: statement.certificate.counts[0].value, default=None)
@@ -487,12 +489,12 @@ def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], c
             f"counted for {_name(top.certificate.group)}")
         explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
                        f"{floor_text[0].upper()}{floor_text[1:]}. No phase count above it holds for every trace under this rule"
-                       f"{largest}. {considered} {FALLBACK}")
+                       f"{largest}. {COMBINED} {considered} {FALLBACK}")
         return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, "compulsory floor", groups, explanation)
     claimed = f"phase count of {_name(best.certificate.group)}"
     explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
                    f"traffic. The {claimed} gives {best.certificate.counts[0].value} transfers, above the compulsory floor: "
-                   f"{floor_text}. {considered} {FALLBACK}")
+                   f"{floor_text}. {COMBINED} {considered} {FALLBACK}")
     return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, best.certificate.counts[0].value, claimed, groups, explanation)
 
 
@@ -691,7 +693,9 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
     if count.value > floor:
         text += (f"{count.budget - count.capacity} marks in each "
                  f"of {count.full_phases} full phases" + (f" less {count.artificial} artificial" if count.artificial else "")
-                 + f" bound traffic below by {count.value} transfers for {count.scope}. This exceeds the compulsory floor {floor}.")
+                 + f" bound traffic below by {count.value} transfers for {count.scope}, whatever order or grouping a schedule uses, "
+                 "since a trace's own marks split these points into phases. This exceeds the compulsory floor "
+                 f"{floor}.")
     else:
         text += (f"{'its' if len(group) > 1 else 'Its'} capacity term is at most {count.term} transfers, at X={count.budget}, "
                  + (f"after {count.artificial} artificial charges, " if count.artificial else "")
@@ -709,17 +713,22 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
         else:
             text += (f" Also evaluated: {_joined([f'{member} under weights {_weights(cover.weights)} (exponent {cover.exponent})' for member, cover in zip(group, other.covers)])}, "
                      f"a term of at most {other.term} at X={other.budget}, proposed by {_joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))}.")
+    fused = ""
+    if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; its tile boxes no member.
+        omitted = tuple(tensor for tensor in program.intermediates if tensor in group and set(graph.consumers(tensor)) & set(group))
+        fused = (f"; this is the reference of the fused statement, whose data omits {_joined(omitted)} and whose work is the "
+                 "product of all the axes, and from which no box of a member is derived")
     if reference.branch == SOLVER:
         tile = "no attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")
         streamed = statements[0].reduction if len(group) == 1 else ""
         text += (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
                  f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
-                 + f", a leading term of about {_approximate(reference.leading_term)} transfers")
+                 + f", a leading term of about {_approximate(reference.leading_term)} transfers{fused}")
         if reference.count is not None:
             text += f"; the count at that budget is {reference.count.value}"
         text += "."
     elif reference.branch == CONSTANT_INTENSITY:
         text += (f" Continuous reference: exponent one, so the intensity tends to {_approximate(reference.intensity)} and no "
-                 "continuous budget exists.")
+                 f"continuous budget exists{fused}.")
     return text + f" {supplies} {sizes}{made} {FALLBACK}"
