@@ -99,10 +99,12 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(group["rhoOpts"], "1")
 
     def test_the_simplification_reproduces_each_records_dominator_size(self):
-        # Before it solves, the pinned code drops the data's terms of more than one lower degree, the top degree capped at
-        # three (simplify_dom_size): fusion's first statement loses its k access and the fused group its one-axis terms, where
-        # a statement of top degree two keeps them. The package counts every projection in required_data and derives what the
-        # record keeps in recorded_data, so each recorded Dom_size follows from the declaration.
+        # The pinned code counts what a statement reads at its size and what it writes at its output size when the statement
+        # reduces, a written array that never reduces being no input of its statement (calculate_dominator_size), and then
+        # drops the terms of more than one lower degree, the top degree capped at three (simplify_dom_size): fusion's first
+        # statement loses its k access and the group of both its one-axis terms, where a statement of top degree two keeps
+        # them. The package counts every projection in required_data and derives what the record keeps in recorded_data, so
+        # each recorded Dom_size follows from the declaration.
         capacity = 8
         programs = {"gemm": gemm(*([capacity] * 3)), "fusion": fusion(*([capacity] * 3)), "mttkrp": mttkrp(*([capacity] * 4))}
         records = {"gemm": GEMM, "fusion": FUSION, "mttkrp": MTTKRP}
@@ -115,9 +117,47 @@ class ReferenceTests(unittest.TestCase):
                 with self.subTest(example=example, solve=solve["name"]):
                     self.assertEqual(terms(references[mapping[solve["name"]]].recorded_data), terms(solve["Dom_size"]))
 
+    @unittest.skipUnless((HERE / "build" / "dace" / "dace" / "__init__.py").exists(), "the pinned DaCe checkout drives its own dominator size")
+    def test_the_recorded_data_follows_the_pinned_dominator_size_where_no_record_covers_the_declaration(self):
+        # No record covers a statement that writes its output without reducing or leaves it read by nobody. There the pinned
+        # procedure is driven on a hand-built statement, its input edges carrying an accumulate edge for each written array the
+        # statement reduces, and the package's recorded_data is derived from the equivalent declaration.
+        sys.path.insert(0, str(HERE / "build" / "dace"))
+        from dace.transformation.estimator.soap.soap import AccessParams, OutputArrayParams, SoapStatement
+
+        def dominator(reads, writes):
+            """Return the pinned Dom_size: reads as {array: {access: reduction axes}}, writes as {array: (access, reduces)}."""
+            statement = SoapStatement()
+            statement.phis = {array: {access: AccessParams(ssa_dim=[[axis, axis, 1] for axis in axes], offsets={(0,) * len(access.replace("*", ""))})
+                                      for access, axes in accesses.items()} for array, accesses in reads.items()}
+            statement.output_accesses = {array: OutputArrayParams(access, bool(reduces), (0,) * len(access.replace("*", "")))
+                                         for array, (access, reduces) in writes.items()}
+            statement.output_arrays = {array: (parameters.baseAccess, parameters.offsets) for array, parameters in statement.output_accesses.items()}
+            statement.calculate_dominator_size()
+            return str(statement.Dom_size)
+
+        def read(access, reduces=()):
+            return {access: list(reduces)}
+
+        cases = [
+            ("y[k] = v[k] w[k]", Program({"k": 4}, [Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",)),
+             dict(v=read("k"), w=read("k")), dict(y=("k", False))),
+            ("h[i] = sum_k A[i,k] v[k], read by nobody", Program({"i": 2, "k": 3}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k")], ("h",)),
+             dict(A=read("i*k"), v=read("k"), h=read("i", "k")), dict(h=("i", True))),
+            ("O[i,j,k] = h[i,j] v[k]", Program({"i": 2, "j": 2, "k": 2}, [Statement(Access("h", "ij"), Access("v", "k"), Access("O", "ijk"), "")], ("O",)),
+             dict(h=read("i*j"), v=read("k")), dict(O=("i*j*k", False))),
+            ("O[a,b,c,d] = sum_e A[a,b,e] B[c,d,e]", Program({"a": 2, "b": 2, "c": 2, "d": 2, "e": 2},
+                                                           [Statement(Access("A", "abe"), Access("B", "cde"), Access("O", "abcd"), "e")], ("O",)),
+             dict(A=read("a*b*e"), B=read("c*d*e"), O=read("a*b*c*d", "e")), dict(O=("a*b*c*d", True))),
+        ]
+        for name, program, reads, writes in cases:
+            with self.subTest(statement=name):
+                (reference,) = analyze_io(program, capacity=4).soap_reference
+                self.assertEqual(terms(reference.recorded_data), terms(dominator(reads, writes)))
+
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].
-        # The consumer's reference maps onto its reply field for field, and the joined group's reference is the fused
+        # The consumer's reference maps onto its reply field for field, and the group of both statements takes the fused
         # statement's, with the reply's intensity, budget, tile and term. The product's reply answers a different question: upstream's data leaves out
         # the written x, so its term is below the traffic of writing x once, and the package derives the constant intensity.
         capacity = 8
@@ -146,7 +186,7 @@ class ReferenceTests(unittest.TestCase):
                 self.assertTrue(encloses(consumer.leading_term, at_instance(solve["Q"], capacity, [8] * 4)))
                 self.assertEqual((consumer.count.value, consumer.count.budget), (2464, 24))  # The certificate at the recorded budget 3S.
 
-        # The fused group: its reference is the fused statement's, which omits the intermediate x from its data and spells its
+        # The group of both statements: its reference is the fused statement's, which omits the intermediate x from its data and spells its
         # work as the product of all the axes; it has no finite certificate of its own.
         fused = solves["out1_1;out0_1"]
         reply = json.loads(fused["exchanges"][0]["response"])
@@ -165,11 +205,11 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual([group["name"] for group in selected], ["out1_1;out0_1"])
         self.assertTrue(encloses(merged.leading_term, at_instance(selected[0]["Q"], capacity, [8] * 4)))
 
-        # The product alone: upstream's request leaves out the written x, so its term is below the compulsory floor here.
+        # The product alone: upstream's request leaves out the written x, which its statement writes without reducing and so
+        # never reads back, so its term is below the compulsory floor here. The record's data is derived in the test above.
         solve = solves["contraction_inp2_inp1"]
         reply = json.loads(solve["exchanges"][0]["response"])
-        self.assertEqual(solve["exchanges"][0]["request"], "j*l + k*l;j*k*l")
-        self.assertEqual((terms(product.required_data), product.work), (terms(solve["Dom_size"] + " + j*k*l"), solve["H_size"]))
+        self.assertEqual((solve["exchanges"][0]["request"], product.work), ("j*l + k*l;j*k*l", solve["H_size"]))
         self.assertEqual((product.branch, product.budget, product.intensity, product.leading_term),
                          ("constant_intensity", None, (Fraction(1), Fraction(1)), (Fraction(512), Fraction(512))))
         self.assertEqual((reply["rhoOpts"], reply["Xopts"], reply["varsOpt"]), (["S"], ["2*S"], ["X/2", "X/2", "1"]))

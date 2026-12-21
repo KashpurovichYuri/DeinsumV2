@@ -15,6 +15,7 @@
 {'score': 15}
 """
 
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -23,7 +24,7 @@ from math import floor, prod
 from .bounds import EVERY_TRACE, PhaseBound, group_counts, phase_bound
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
-from .model import Access, Move, Point, Program, Word
+from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, Rule, describe_rule, resolve_rule
 from .schedules import STRATEGIES, BoxOrder, StatementOrder, candidate_orders, least_cost, replay_candidates
 from .schedules import Order
@@ -37,6 +38,8 @@ SOLVER = "solver"
 FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
 COMBINED = ("Each group's count bounds the whole program for any interleaving, since every legal trace runs that group's points; "
             "counts are combined by maximum, never summed, because the groups overlap.")
+TIGHTER_CAP = ("A tighter cap would share that budget between the members, at the price of a share per member fixed in advance, "
+               "which no control needs.")
 
 
 @dataclass(frozen=True)
@@ -106,23 +109,24 @@ class SoapReference:
     certificate at the reference budget, when that budget is an integer.
 
     A group of several statements has the reference of the fused statement
-    upstream would form: its data is the group's external accesses, a
-    product produced and read only inside being omitted, and its work is
+    upstream would form: its data is the group's external accesses, an
+    intermediate produced and read only inside being omitted, and its work is
     the product of all their axes, which counts a product's multiplication
     inside its consumer's step where the declaration executes it as a point
     of its own. It has no finite certificate of its own; the group's counts
     stand beside it, under their members' covers.
 
-    ``required_data`` counts every projection. ``recorded_data`` is the same
-    data after the two simplifications of the pinned code (``_recorded``):
-    the outputs of a symbolic reduction leave it, then the terms of more
-    than one degree below the highest, that degree capped at three.
+    ``required_data`` counts every projection outside the group.
+    ``recorded_data`` is the same data as the pinned code states it
+    (``_recorded``): what is read at its size and what is written at its
+    output size when its statement reduces, then the terms of low degree
+    dropped.
 
     >>> from deinsum import fusion, mttkrp
     >>> [(r.required_data, r.recorded_data) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference]
     [('i*j*k + k + i*j', 'i*j*k + i*j'), ('i*j + j + i', 'i*j + j + i'), ('i*j*k + k + j + i', 'i*j*k')]
     >>> reference = analyze_io(mttkrp(8, 8, 8, 8), capacity=8).soap_reference[0]
-    >>> reference.required_data, reference.recorded_data  # x is an outer product, a symbolic reduction: its own term goes.
+    >>> reference.required_data, reference.recorded_data  # x is written without reducing: its own term goes.
     ('j*l + k*l + j*k*l', 'j*l + k*l')
     """
 
@@ -413,7 +417,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     rule = describe_rule(program, permitted)
     graph = symbolic_graph(program)
     analyzed = tuple(_analyze_group(program, group, capacity, solver, permitted, graph) for group in candidate_groups(program))
-    every = _certificate(program, rule, analyzed, lambda statement: statement.every_trace)
+    every = _certificate(program, rule, analyzed, lambda entry: entry.every_trace)
     # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
     # once; its premises carry that bound to the report's rule. The permitted family's certificate is the report's own.
     reuse = _certificate(program, describe_rule(program, frozenset()), analyzed, lambda statement: True)
@@ -533,9 +537,8 @@ def _reference(
     variables = tuple(axis for axis in program.extents if any(axis in program.axes[statement.output.name] for statement in statements))
     inputs = tuple(dict.fromkeys(access.name for access in accesses if access.name in program.inputs))
     data = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
-    written = tuple(dict.fromkeys(statement.output.name for statement in statements if statement.output.name in {a.name for a in accesses}))
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
-                              recorded_data=_recorded(program, accesses, written), work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS)
+                              recorded_data=_recorded(statements, inside), work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS)
     if not variables:
         return reference
     if len(group) == 1:
@@ -562,30 +565,64 @@ def _reference(
                    lengths=optimal.lengths, inner_tile=_tile(optimal, budget, len(variables)), leading_term=leading, count=at_budget)
 
 
-def _recorded(program: Program, accesses: Sequence[Access], written: Sequence[str]) -> str:
-    """Simplify a group's data as the pinned record does: what a symbolic reduction writes leaves, then the terms of low degree.
+def _recorded(statements: Sequence[Statement], internal: Sequence[str]) -> str:
+    """Simplify a group's data as the pinned code does: what is read at its size, what is written at its output size when its statement reduces, then the terms of low degree dropped.
 
-    A symbolic reduction is a statement whose operands all have fewer axes
-    than what it writes and exports has free axes and none of which carries
-    a reduction axis the written words lack (``calculate_dominator_size``):
-    each written word is written once and needs no place in the data. What
-    remains keeps its terms within one degree of the highest, that degree
-    capped at three (``simplify_dom_size``).
+    The pinned code sums the data over a statement's input edges, the
+    accumulate edge of a written array among them
+    (``calculate_dominator_size``): every read access counts once at its
+    size, a tensor two statements read at the same access included, and a
+    written array counts at its output size exactly when its statement
+    reduces, since only then does it have an accumulate edge; the output of
+    a reduction-free statement counts for nothing, and an unread reducing
+    output still counts. An intermediate only the group reads counts in
+    neither role. What remains keeps its terms within one degree of the
+    leading term under lexicographic order in the axis names, that degree
+    capped at three (``simplify_dom_size``), with like terms added. The
+    package orders the axis names alphabetically where the pinned code takes
+    SymPy's generator order, which is not always alphabetical; on every
+    recorded expression both pick a leading term of the same degree. No
+    record covers a final output that a later statement of its group also
+    reads, which this rule counts twice, once as read and once as written.
 
     >>> from deinsum import mttkrp
     >>> program = mttkrp(2, 2, 2, 2)
-    >>> (_recorded(program, program.statements["x"].accesses, ("x",)), _recorded(program, program.statements["u"].accesses, ("u",)))
-    ('j*l + k*l', 'i*j*k + j*k*l + i*l')
+    >>> [_recorded((program.statements[name],), ()) for name in ("x", "u")]  # x is written without reducing: it is not counted.
+    ['j*l + k*l', 'i*j*k + j*k*l + i*l']
     """
-    operands = tuple(access for access in accesses if access.name not in written)
-    free = set("".join(program.free_axes(name) for name in written))
-    pending = tuple(program.statements[access.name].reduction for access in operands if access.name in program.statements)
-    symbolic = bool(operands) and all(len(access.axes) < len(free) for access in operands) and all(set(axes) <= free for axes in pending)
-    kept = [access for access in accesses if not (symbolic and access.name in written)]
-    if not kept:
+    counted: dict[tuple[str, ...], list] = {}  # Each product of axes: its spelling at first count, then its count.
+    seen = set()
+    for statement in statements:
+        for access in (statement.left, statement.right):
+            if access.name not in internal and (access.name, access.axes) not in seen:
+                seen.add((access.name, access.axes))
+                _count(counted, access.axes)
+        if statement.reduction and statement.output.name not in internal:
+            _count(counted, statement.output.axes)
+    if not counted:
         return "0"
-    top = min(max(len(access.axes) for access in kept), 3)
-    return " + ".join("*".join(access.axes) or "1" for access in kept if len(access.axes) >= top - 1)
+    axes = sorted({axis for key in counted for axis in key})
+    leading = max(counted, key=lambda key: tuple(int(axis in key) for axis in axes))
+    top = min(len(leading), 3)
+    return " + ".join((f"{count}*" if count > 1 else "") + spelling
+                      for key, [spelling, count] in counted.items() if len(key) >= top - 1)
+
+
+def _count(counted: dict[tuple[str, ...], list], axes: str) -> None:
+    """Add one count to a product of axes, spelled as first written."""
+    key = tuple(sorted(axes))
+    if key not in counted:
+        counted[key] = ["*".join(axes) or "1", 0]
+    counted[key][1] += 1
+
+
+def _products(expression: str) -> Counter:
+    """Count the products of a data expression by their axes, a leading coefficient being a repeat."""
+    products = Counter()
+    for term in expression.split(" + "):
+        pieces = term.split("*")
+        products[tuple(sorted("".join(piece for piece in pieces if not piece.isdigit())))] += int(pieces[0]) if pieces[0].isdigit() else 1
+    return products
 
 
 def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fraction], ...] | None:
@@ -670,9 +707,9 @@ def _projected(program: Program, group: Sequence[str]) -> tuple[str, ...]:
 
 
 def _internal(program: Program, group: Sequence[str], graph: SymbolicGraph) -> tuple[str, ...]:
-    """List what a group produces and only it reads: a product whose every reader is a member, a final output included."""
+    """List the intermediates a group produces and only it reads: a product with readers, all of them members."""
     members = set(group)
-    return tuple(tensor for tensor in program.statements if tensor in members and graph.consumers(tensor)
+    return tuple(tensor for tensor in program.intermediates if tensor in members and graph.consumers(tensor)
                  and set(graph.consumers(tensor)) <= members)
 
 
@@ -683,17 +720,22 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
     later = tuple(reader for reader in readers if reader not in group)
     output = tensor in program.outputs
     if tensor not in group:
-        return (f"{tensor} is incoming, a final output made outside this group and loaded here" if output else
-                f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once")
+        if output:
+            return f"{tensor} is incoming, a final output made outside this group and loaded here"
+        return f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once"
     if here:
-        later_text = (f", for whom it is stored or made again under the rule" if not output else "") if later else ""
-        return (f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
-                + (" and is a final output, stored once" if output else ", charged artificially and made once")
-                + (f", and by {_joined(later)} later{later_text}" if later else ""))
+        said = f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
+        said += " and is a final output, stored once" if output else ", charged artificially and made once"
+        if later:
+            said += f", and by {_joined(later)} later" + ("" if output else ", for whom it is stored or made again under the rule")
+        return said
     if later:
-        return (f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored once" if output else
-                f"{tensor} is created here and read by {_joined(later)} later, stored or made again under the rule")
-    return f"{tensor} is a final output, stored once" if output else f"{tensor} is created here and read by no statement, so no trace stores it"
+        if output:
+            return f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored once"
+        return f"{tensor} is created here and read by {_joined(later)} later, stored or made again under the rule"
+    if output:
+        return f"{tensor} is a final output, stored once"
+    return f"{tensor} is created here and read by no statement, so no order of the report stores it"
 
 
 def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) -> str:
@@ -715,8 +757,9 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
-    counted = "" if not certificate.counts else _count_text(program, certificate)
-    return f"{_uncovered(program, group) if not certificate.counts else ''}{counted}{_reference_text(program, certificate, reference, graph)} {end}"
+    if not certificate.counts:
+        return f"{_uncovered(program, group)}{_reference_text(program, certificate, reference, graph)} {end}"
+    return f"{_count_text(program, certificate)}{_reference_text(program, certificate, reference, graph)} {end}"
 
 
 def _uncovered(program: Program, group: tuple[str, ...]) -> str:
@@ -759,8 +802,7 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
                  + (f"after {count.artificial} artificial charges, " if count.artificial else "")
                  + f"which does not exceed the compulsory floor {floor}; the floor is claimed for every legal trace under this rule.")
     if len(group) > 1:
-        text += (" A tighter cap would share that budget between the members, at the price of a share per member fixed in "
-                 "advance, which no control needs.")
+        text += f" {TIGHTER_CAP}"
         text += "".join(f" {tensor} is read by {'both ' if len(who) == 2 else ''}{_joined(who)}: the phase's marks charge each of "
                         f"its words once, and the sum of caps charges it to each."
                         for tensor, who in _readers(program, group).items() if len(who) > 1)
@@ -794,11 +836,7 @@ def _reference_text(program: Program, certificate: GroupCertificate, reference: 
     fused = ""
     if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; its tile boxes no member.
         omitted = _internal(program, group, graph)
-        outputs = tuple(tensor for tensor in omitted if tensor in program.outputs)
-        leaves = "nothing the group produces" if not omitted else (
-            f"{_joined(omitted)}, produced inside the group and read by no statement outside it"
-            + (f" though {'final outputs' if len(outputs) > 1 else 'a final output'}, whose "
-               f"{'stores' if len(outputs) > 1 else 'store'} the compulsory floor counts" if outputs else ""))
+        leaves = "nothing the group produces" if not omitted else f"{_joined(omitted)}, produced inside the group and read by no statement outside it"
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  "the axes, and no box of a member is derived from its tile")
     if reference.branch == SOLVER:
@@ -822,10 +860,14 @@ def _reference_text(program: Program, certificate: GroupCertificate, reference: 
 
 
 def _data_text(reference: SoapReference) -> str:
-    """Say which projections the data counts and which of them the pinned record's simplification drops."""
-    if reference.recorded_data == reference.required_data:
-        return f" Data {reference.required_data} counts every projection, as the pinned record does."
-    kept = reference.recorded_data.split(" + ")
-    dropped = [term for term in reference.required_data.split(" + ") if term not in kept]
-    return (f" Data {reference.required_data} counts every projection; the pinned record's simplification keeps "
-            f"{reference.recorded_data}, dropping {_joined(dropped)}.")
+    """Say which projections the data counts and which of them the pinned code's simplification drops."""
+    counted = f" Data {reference.required_data} counts every projection outside the group; the pinned code's simplification keeps"
+    kept = _products(reference.recorded_data)
+    dropped = []
+    for term in reference.required_data.split(" + "):
+        (key, _), = _products(term).most_common()
+        if kept[key]:
+            kept[key] -= 1
+        else:
+            dropped.append(term)
+    return counted + (" the same terms." if not dropped else f" {reference.recorded_data}, dropping {_joined(dropped)}.")

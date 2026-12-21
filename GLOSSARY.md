@@ -16,6 +16,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Access map**: A map from an **iteration point** to a **logical address**, such as $(i,j,k)\mapsto A_{ik}$.
 
+**Free axis, reduction axis**: Of a statement, the axes its output is indexed by are its free axes (`Program.free_axes`), and the axes it sums over are its reduction axes; a point's coordinates name both. A **box** or a **line** is laid over the free axes, and a **span** names reduction axes.
+
 **Projection**: The set of distinct addresses obtained by applying an **access map** to a set of **iteration points**. Varying $j$ while holding $i,k$ fixed leaves the projection onto $A$ a singleton.
 
 **Value version**: The value at a **logical address** after a particular update, or its initial value. Consecutive GEMM updates at $C_{ij}$ produce different versions even when they reuse one accumulator slot.
@@ -138,7 +140,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Report**: The result of `analyze_io`: a declaration, a **capacity** and a snapshot of the **recomputation rule**, with a lower bound (the **compulsory traffic** or the strongest **capacity term** holding for every trace under the rule, whichever is larger), its explanation and **certificate**, the continuous SOAP reference of each statement, and **candidates** on request. Producing it enumerates no point, trace or value.
 
-**Statement group** (`Group`, `candidate_groups`): A set of statements whose points one **phase** count counts together. Each statement alone and each connected set of statements is a candidate group of a declaration. A group of several statements is counted under the sum of its members' caps at one budget, a tighter shared cap being possible at the price of a share fixed in advance, and takes the reference of the fused statement, which omits what the group alone reads. Its counts bound the whole program, so the counts of overlapping groups are combined by maximum, never summed.
+**Statement group** (`Group`, `candidate_groups`): A set of statements whose points one **phase** count counts together. Each statement alone and each connected set of statements is a candidate group of a declaration. A group of several statements, a merged group in the pinned code's terms, is counted under the sum of its members' caps at one budget, a tighter shared cap being possible at the price of a share fixed in advance, and takes the reference of the fused statement, which omits an intermediate that only the group reads. Its counts bound the whole program, so the counts of overlapping groups are combined by maximum, never summed.
 
 **Fallback**: The order every declaration supports, **statement order** with release between statements. A report identifies it as a fallback when no order derived from the declaration is available; it is the first order a **strategy** tries and breaks ties in favour of.
 
