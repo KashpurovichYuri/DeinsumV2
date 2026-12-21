@@ -3,8 +3,8 @@
 import unittest
 
 from deinsum import (
-    Access, AccessEdge, Dependency, Point, Program, Statement, Word, dependency_excerpt, each_intermediate_feeds_one_consumer,
-    fusion, gemm, mttkrp, symbolic_graph,
+    Access, AccessEdge, Dependency, Point, Program, Statement, Word, candidate_groups, dependency_excerpt,
+    each_intermediate_feeds_one_consumer, fusion, gemm, mttkrp, symbolic_graph,
 )
 
 
@@ -23,6 +23,33 @@ class SymbolicGraphTests(unittest.TestCase):
         self.assertEqual([graph.consumers(t) for t in ("T", "v", "h", "w", "y")], [("h",), ("h",), ("y",), ("y",), ()])
         square = Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")
         self.assertEqual(symbolic_graph(Program({}, [square], ("x",))).consumers("a"), ("x",))  # Two operand slots, one consumer.
+
+
+class CandidateGroupTests(unittest.TestCase):
+    def test_candidate_groups_are_each_statement_and_each_connected_set_of_them(self):
+        # Each statement alone in declaration order, then each larger connected set by size: two statements are joined when
+        # the later one reads a tensor the earlier one writes.
+        self.assertEqual(candidate_groups(gemm(2, 2, 2)), (("C",),))
+        self.assertEqual(candidate_groups(fusion(2, 2, 2)), (("h",), ("y",), ("h", "y")))
+        self.assertEqual(candidate_groups(mttkrp(2, 2, 2, 2)), (("x",), ("u",), ("x", "u")))
+        chain = Program({"i": 2, "j": 2, "k": 2}, [
+            Statement(Access("A", "ij"), Access("B", "jk"), Access("C", "ik"), "j"),
+            Statement(Access("C", "ik"), Access("D", "ik"), Access("E", "ik"), ""),
+            Statement(Access("E", "ik"), Access("F", "k"), Access("G", "i"), "k"),
+        ], ("G",))
+        self.assertEqual(candidate_groups(chain), (("C",), ("E",), ("G",), ("C", "E"), ("E", "G"), ("C", "E", "G")))
+        # Two producers of one consumer join only through it; two statements that share nothing form no group together.
+        fan_in = Program({"i": 2, "j": 2, "k": 2}, [
+            Statement(Access("A", "ij"), Access("B", "jk"), Access("C", "ik"), "j"),
+            Statement(Access("P", "ik"), Access("Q", "ik"), Access("R", "ik"), ""),
+            Statement(Access("C", "ik"), Access("R", "ik"), Access("S", "i"), "k"),
+        ], ("S",))
+        self.assertEqual(candidate_groups(fan_in), (("C",), ("R",), ("S",), ("C", "S"), ("R", "S"), ("C", "R", "S")))
+        apart = Program({"i": 2}, [
+            Statement(Access("a", "i"), Access("b", "i"), Access("x", "i"), ""),
+            Statement(Access("c", "i"), Access("d", "i"), Access("y", "i"), ""),
+        ], ("x", "y"))
+        self.assertEqual(candidate_groups(apart), (("x",), ("y",)))
 
 
 class IndexedGraphTests(unittest.TestCase):

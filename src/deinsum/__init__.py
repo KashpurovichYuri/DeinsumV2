@@ -13,7 +13,7 @@ from .bounds import PhaseBound, Stop, cover_counts, phase_bound, phase_bounds, p
 from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
-    AccessEdge, DagExcerpt, Dependency, SymbolicGraph, dependency_excerpt, each_intermediate_feeds_one_consumer,
+    AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
     symbolic_graph,
 )
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
@@ -36,7 +36,7 @@ __all__ = [
     "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "Report", "SoapReference", "Statement", "StatementCertificate", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
-    "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_orders", "candidate_schedules",
+    "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
     "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer",
     "dependency_excerpt",

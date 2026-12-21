@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from itertools import product
+from itertools import combinations, product
 from typing import NamedTuple
 
 from .model import Access, Point, Program, Word
@@ -37,7 +37,6 @@ class SymbolicGraph:
         """List the statements that read a tensor as an operand, in declaration order."""
         return tuple(dict.fromkeys(edge.target for edge in self.edges if edge.source == tensor and edge.target != tensor))
 
-
 def symbolic_graph(program: Program) -> SymbolicGraph:
     """Collect the dependence edges of a declaration, access by access, from its statements.
 
@@ -46,6 +45,40 @@ def symbolic_graph(program: Program) -> SymbolicGraph:
     [('A', 'C'), ('B', 'C'), ('C', 'C')]
     """
     return SymbolicGraph(tuple(AccessEdge(access.name, access, target) for access, target in program.array_edges()))
+
+
+def candidate_groups(program: Program) -> tuple[tuple[str, ...], ...]:
+    """List the statement groups a report counts: each statement alone, then each connected set of them, by size.
+
+    Two statements are joined when the later one reads a tensor the earlier
+    one writes. A group of one statement comes first, in declaration order,
+    then each larger connected set by size, each in declaration order; a
+    statement joined to no other belongs to no group of several. A group is
+    what one phase count counts together; it is not a schedule, and the
+    whole-program bound is the largest of the groups' counts, never their sum.
+
+    >>> from deinsum import fusion, gemm, mttkrp
+    >>> candidate_groups(gemm(2, 2, 2)), candidate_groups(fusion(2, 2, 2)), candidate_groups(mttkrp(2, 2, 2, 2))
+    ((('C',),), (('h',), ('y',), ('h', 'y')), (('x',), ('u',), ('x', 'u')))
+    """
+    names = tuple(program.statements)
+    graph = symbolic_graph(program)
+    joined = {name: set(graph.consumers(name)) for name in names}  # A statement is named by the tensor it writes.
+    for name in names:  # A reader is joined to the statement it reads, whichever was declared first.
+        for reader in joined[name]:
+            joined[reader].add(name)
+    groups = [(name,) for name in names]
+    for size in range(2, len(names) + 1):
+        for chosen in combinations(names, size):
+            reached, pending = {chosen[0]}, [chosen[0]]
+            while pending:
+                for neighbour in joined[pending.pop()]:
+                    if neighbour in chosen and neighbour not in reached:
+                        reached.add(neighbour)
+                        pending.append(neighbour)
+            if len(reached) == size:
+                groups.append(chosen)
+    return tuple(groups)
 
 
 class Dependency(NamedTuple):
