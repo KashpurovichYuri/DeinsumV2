@@ -626,33 +626,41 @@ def _names(groups: Iterable[tuple[str, ...]]) -> str:
     return _joined([_name(group) for group in groups])
 
 
+def _projected(program: Program, group: Sequence[str]) -> tuple[str, ...]:
+    """List the tensors a group projects, each once, in the order its statements first access them."""
+    return tuple(dict.fromkeys(access.name for name in group for access in program.statements[name].accesses))
+
+
+def _internal(program: Program, group: Sequence[str], graph: SymbolicGraph) -> tuple[str, ...]:
+    """List what a group produces and reads inside itself, final outputs included."""
+    return tuple(tensor for tensor in program.statements if tensor in group and set(graph.consumers(tensor)) & set(group))
+
+
+def _supply(program: Program, group: Sequence[str], tensor: str, graph: SymbolicGraph) -> str:
+    """Say where one projected tensor's words come from and go, as seen from inside the group."""
+    readers = graph.consumers(tensor)
+    here = tuple(reader for reader in readers if reader in group)
+    later = tuple(reader for reader in readers if reader not in group)
+    output = tensor in program.outputs
+    if tensor not in group:
+        return (f"{tensor} is incoming, a final output made outside this group and loaded here" if output else
+                f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once")
+    if here:
+        return (f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
+                + (f" and by {_joined(later)} later" if later else "")
+                + (" and is a final output, stored once" if output else ", charged artificially and made once"))
+    if later:
+        return (f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored once" if output else
+                f"{tensor} is created here and read by {_joined(later)} later, stored or made again under the rule")
+    return f"{tensor} is a final output, stored once" if output else f"{tensor} is created here and read by no statement, so no trace stores it"
+
+
 def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) -> str:
     """Say of each tensor a group projects whether its words are inputs, created inside, incoming, needed later or a final output."""
-    parts = {"inputs": [], "inside": [], "later": [], "incoming": [], "outputs": []}
-    for tensor in dict.fromkeys(access.name for name in group for access in program.statements[name].accesses):
-        if tensor in program.inputs:
-            parts["inputs"].append(tensor)
-        elif tensor in program.outputs:
-            parts["outputs"].append(tensor)
-        elif tensor in group:
-            parts["inside" if set(graph.consumers(tensor)) & set(group) else "later"].append(tensor)
-        else:
-            parts["incoming"].append(tensor)
-    said = []
-    if parts["inputs"]:
-        said.append(f"{_joined(parts['inputs'])} {'are inputs' if len(parts['inputs']) > 1 else 'is an input'}, loaded")
-    for tensor in parts["inside"]:
-        readers = graph.consumers(tensor)
-        here = tuple(reader for reader in readers if reader in group)
-        later = tuple(reader for reader in readers if reader not in group)
-        said.append(f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
-                    + (f" and by {_joined(later)} later" if later else "") + ", charged artificially and made once")
-    said += [f"{tensor} is created here and read by {_joined(graph.consumers(tensor))} later, stored or made again under the rule"
-             for tensor in parts["later"]]
-    said += [f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once"
-             for tensor in parts["incoming"]]
-    if parts["outputs"]:
-        said.append(f"{_joined(parts['outputs'])} {'are final outputs' if len(parts['outputs']) > 1 else 'is a final output'}, stored once")
+    projected = _projected(program, group)
+    inputs = tuple(tensor for tensor in projected if tensor in program.inputs)
+    said = [] if not inputs else [f"{_joined(inputs)} {'are inputs' if len(inputs) > 1 else 'is an input'}, loaded"]
+    said += [_supply(program, group, tensor, graph) for tensor in projected if tensor not in inputs]
     return "Projected words: " + "; ".join(said) + "."
 
 
@@ -715,9 +723,12 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
                      f"a term of at most {other.term} at X={other.budget}, proposed by {_joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))}.")
     fused = ""
     if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; its tile boxes no member.
-        omitted = tuple(tensor for tensor in program.intermediates if tensor in group and set(graph.consumers(tensor)) & set(group))
-        fused = (f"; this is the reference of the fused statement, whose data omits {_joined(omitted)} and whose work is the "
-                 "product of all the axes, and from which no box of a member is derived")
+        omitted = _internal(program, group, graph)
+        outputs = tuple(tensor for tensor in omitted if tensor in program.outputs)
+        fused = (f"; this is the reference of the fused statement: its data omits {_joined(omitted)}, produced and read inside "
+                 "the group" + (f" though {'final outputs' if len(outputs) > 1 else 'a final output'}, whose "
+                                f"{'stores' if len(outputs) > 1 else 'store'} the compulsory floor counts" if outputs else "")
+                 + ", its work is the product of all the axes, and no box of a member is derived from its tile")
     if reference.branch == SOLVER:
         tile = "no attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")

@@ -5,7 +5,7 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, fusion, gemm,
-    mttkrp, recompute_x_in_box, replay,
+    mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
 
 
@@ -284,8 +284,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("whatever order or grouping a schedule uses, since a trace's own marks split these points into phases. "
                       "This exceeds the compulsory floor 640.", merged.explanation)
         self.assertIn("Continuous reference: exponent one, so the intensity tends to 1.000 and no continuous budget exists; this is the "
-                      "reference of the fused statement, whose data omits V and whose work is the product of all the axes, and from "
-                      "which no box of a member is derived.", merged.explanation)
+                      "reference of the fused statement: its data omits V, produced and read inside the group, its work is the "
+                      "product of all the axes, and no box of a member is derived from its tile.", merged.explanation)
         self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
                       merged.explanation)
         self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
@@ -312,8 +312,36 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(fused.intensity, (Fraction(4, 3), Fraction(4, 3)))  # S^(2/3)/3 at S=8.
         self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
         self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (704, [2498, 704]))
-        self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement, whose data omits x and "
-                      "whose work is the product of all the axes, and from which no box of a member is derived.", report.groups[2].explanation)
+        self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
+                      "produced and read inside the group, its work is the product of all the axes, and no box of a member is "
+                      "derived from its tile.", report.groups[2].explanation)
+
+    def test_an_unread_intermediate_and_an_output_read_inside_a_group_are_explained(self):
+        # Two legal declarations the explanation must not trip over. An intermediate that no statement reads is created and
+        # dropped: no trace stores it, under either rule. A final output that a later statement also reads joins both statements
+        # in a group that produces and reads it; the fused statement's data omits it, and the floor still counts its store.
+        unread = Program({"i": 2, "k": 2}, [Statement(Access("A", "ik"), Access("B", "k"), Access("h", "i"), "k"),
+                                           Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",))
+        for release in (True, False):
+            trace = schedule_in_statement_order(unread, release_between_statements=release)
+            run = replay(unread, None, unread.total_words, trace, recomputation=False)
+            self.assertEqual((run.writes, run.traffic), (unread.tensors["y"].size, unread.compulsory))  # Only y is stored.
+        report = analyze_io(unread, capacity=4)
+        self.assertIn("Projected words: A and B are inputs, loaded; h is created here and read by no statement, so no trace "
+                      "stores it.", report.groups[0].explanation)
+        joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
+                                                   Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
+        report = analyze_io(joined, capacity=4)
+        self.assertIn("Projected words: A and B are inputs, loaded; C is created here and read by E later and is a final output, "
+                      "stored once.", report.groups[0].explanation)
+        self.assertIn("Projected words: D is an input, loaded; C is incoming, a final output made outside this group and loaded "
+                      "here; E is a final output, stored once.", report.groups[1].explanation)
+        self.assertIn("Projected words: A, B and D are inputs, loaded; C is created by C and read by E inside this group and is "
+                      "a final output, stored once; E is a final output, stored once.", report.groups[2].explanation)
+        self.assertIn("its data omits C, produced and read inside the group though a final output, whose store the compulsory floor "
+                      "counts, its work is the product of all the axes, and no box of a member is derived from its tile",
+                      report.groups[2].explanation)
+        self.assertIn("reads each word of A, B and D once and stores each word of C and E once: 16 transfers", report.certificate.explanation)
 
     def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
         # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,
