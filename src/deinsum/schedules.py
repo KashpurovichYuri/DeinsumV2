@@ -169,11 +169,6 @@ def _within_span(uses: Sequence[tuple], position: int) -> bool:
     return n == len(uses) or uses[n][1] == uses[n - 1][1]
 
 
-def _free_axes(program: Program, name: str) -> str:
-    """List the free axes of a statement in declared order."""
-    return "".join(axis for axis in program.axes[name] if axis not in program.statements[name].reduction)
-
-
 def box_updates(
     program: Program, name: str, box: Mapping[str, Iterable[int]], *, within_step: str | None = None,
 ) -> Iterator[Point]:
@@ -193,7 +188,7 @@ def box_updates(
     [(1, 0, 0, 0), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 1, 1), (1, 1, 0, 0), (1, 1, 0, 1), (1, 1, 1, 0), (1, 1, 1, 1)]
     """
     statement = program.statement(name)
-    free = [axis for axis in program.axes[name] if axis not in statement.reduction]
+    free = list(program.free_axes(name))
     if set(box) != set(free):
         raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {name}")
     order = free if within_step is None else list(within_step)
@@ -374,8 +369,8 @@ class BoxOrder:
                 raise ValueError(f"lines run a statement before the boxes; a box that makes {made} again does not run its statement")
             if name not in names[:position]:
                 raise ValueError(f"lines run a statement declared before {self.statement}, not {name!r}")
-            if axis not in _free_axes(program, name):
-                raise ValueError(f"lines run a statement along one of its free axes: {name} has {_free_axes(program, name)!r}, not {axis!r}")
+            if axis not in program.free_axes(name):
+                raise ValueError(f"lines run a statement along one of its free axes: {name} has {program.free_axes(name)!r}, not {axis!r}")
         groups = [group for name in names[:position] if name != made
                   for group in (self._line_groups(program, name) if name in self.lines else [program.points(name)])]
         groups += list(self.boxes(program))
@@ -400,11 +395,11 @@ class BoxOrder:
     def _line_groups(self, program: Program, name: str) -> Iterator[tuple[Point, ...]]:
         """Yield the lines of one statement: its boxes with its whole extent along the line's axis and one index elsewhere."""
         yield from BoxOrder(name, {axis: program.extents[axis] if axis == self.lines[name] else 1
-                                   for axis in _free_axes(program, name)}).boxes(program)
+                                   for axis in program.free_axes(name)}).boxes(program)
 
     def boxes(self, program: Program) -> Iterator[tuple[Point, ...]]:
         """Yield each clipped box's updates, tiling the free axes from zero in steps of the sides."""
-        free = [axis for axis in program.axes[self.statement] if axis not in program.statements[self.statement].reduction]
+        free = list(program.free_axes(self.statement))
         if set(self.sides) != set(free):
             raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {self.statement}")
         for starts in product(*(range(0, program.extents[axis], self.sides[axis]) for axis in free)):
@@ -448,9 +443,8 @@ def box_sides(program: Program, name: str, reference: Mapping[str, int] | None =
     >>> box_sides(gemm(9, 9, 2), "C", {"i": 6, "j": 1})
     {'i': (1, 2, 3, 4, 5, 6, 7), 'j': (1, 2, 3, 4)}
     """
-    statement = program.statement(name)
     sides = {}
-    for axis in (axis for axis in program.axes[name] if axis not in statement.reduction):
+    for axis in program.free_axes(name):
         extent = program.extents[axis]
         tried = set(range(1, min(BOX_SIDE, extent) + 1))
         if reference is not None and axis in reference:
@@ -509,7 +503,7 @@ def box_supplies(program: Program, name: str) -> tuple[str, ...]:
 
 def _line_axes(program: Program, supply: str) -> str:
     """List the free axes along which a supply's statement is offered in lines: all of them when it has more than one."""
-    free = _free_axes(program, supply)
+    free = program.free_axes(supply)
     return free if len(free) > 1 else ""
 
 
@@ -529,7 +523,7 @@ def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: st
     """
     statement = program.statements[name]
     access = next(access for access in (statement.left, statement.right) if access.name == supply)
-    free = [axis for axis in program.axes[name] if axis not in statement.reduction and axis not in access.axes]
+    free = [axis for axis in program.free_axes(name) if axis not in access.axes]
     return all(sides[axis] >= program.extents[axis] for axis in free)
 
 
@@ -537,7 +531,7 @@ def _nesting(program: Program, name: str, supply: str) -> str:
     """Order the free axes inside a step: those that index the supply first, so one made word feeds a run of updates."""
     statement = program.statements[name]
     access = next(access for access in (statement.left, statement.right) if access.name == supply)
-    free = [axis for axis in program.axes[name] if axis not in statement.reduction]
+    free = program.free_axes(name)
     return "".join(axis for axis in free if axis in access.axes) + "".join(axis for axis in free if axis not in access.axes)
 
 
@@ -590,15 +584,15 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     for name, statement in program.statements.items():
         sides = box_sides(program, name, reference[name].sides if name in reference else None) if statement.reduction else {}
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
+            supplies = box_supplies(program, name)
+            lined = tuple((supply, axis) for supply in supplies for axis in _line_axes(program, supply))
+            nested = tuple((supply, _nesting(program, name, supply)) for supply in supplies)
             for lengths in product(*sides.values()):
                 box = dict(zip(sides, lengths, strict=True))
-                supplies = box_supplies(program, name)
                 for spans in box_spans(program, name):
                     orders.append(BoxOrder(name, box, hold=spans))
-                    orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply in supplies
-                                  for axis in _line_axes(program, supply))
-                for supply in supplies:
-                    nesting = _nesting(program, name, supply)
+                    orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
+                for supply, nesting in nested:
                     if strategy == "recompute" or makes_once(program, name, box, supply):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))

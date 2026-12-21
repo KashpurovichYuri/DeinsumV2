@@ -62,7 +62,9 @@ class PhaseBound:
     charges with the weight it receives from ``cover``, the certified cover
     the count used, and ``stop`` justifies the budget. When several
     statements are counted together, ``covers`` holds one certified cover per
-    statement, ``cover`` is ``None`` and ``cap`` is the sum of their caps.
+    statement, ``cover`` is ``None`` and ``cap`` is the sum of their caps at
+    the one budget; a tighter cap would share that budget between them, at
+    the price of a share per member fixed in advance.
 
     >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, "traces that make each x once")
     >>> bound.term, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE).term
@@ -250,7 +252,8 @@ def cover_counts(
     A creation of an intermediate destination or operand is a mark no
     transfer pays for; it is charged artificially and subtracted, which
     holds exactly when that intermediate is made once. Ties keep the optimal
-    cover first. Without a cover, the result is empty.
+    cover first. Without a cover, the result is empty. It is the group count
+    (``group_counts``) of a group of one statement.
 
     >>> from deinsum import gemm, mttkrp
     >>> [(b.value, b.budget, b.cover.exponent) for b in cover_counts(mttkrp(8, 8, 8, 8), "u", 8)]
@@ -258,16 +261,7 @@ def cover_counts(
     >>> [(b.value, b.charged) for b in cover_counts(gemm(8, 8, 8), "C", 8, budget=24)]
     [(368, (('A', Fraction(1, 2)), ('B', Fraction(1, 2)), ('C', Fraction(1, 2))))]
     """
-    consumer = program.statement(statement)
-    work = program.work_of(statement)
-    marked, artificial, scope = _marked(program, consumer.accesses)
-    counts = []
-    for cover in cover_family(program.incidence(statement), solver=solver):
-        charged = tensor_weights(consumer.accesses, cover.weights)
-        counts.append(phase_bound(capacity, work, (cover.cap(consumer.accesses),),
-                                  artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
-                                  charged=charged, cover=cover))
-    return tuple(sorted(counts, key=lambda count: -count.value))
+    return group_counts(program, (statement,), capacity, budget=budget, solver=solver)
 
 
 def group_counts(

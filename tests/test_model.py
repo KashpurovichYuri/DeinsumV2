@@ -6,7 +6,7 @@ import unittest
 
 from deinsum import (
     Access, Point, Program, Statement, Word, emit_moves_for_grouped_updates,
-    fusion, gemm, replay, schedule_in_statement_order,
+    fusion, gemm, mttkrp, replay, schedule_in_statement_order,
 )
 
 
@@ -94,6 +94,17 @@ class DeclarationTests(unittest.TestCase):
         self.assertNotEqual(intended, transposed)
         run = replay(p, {"T": tensor, "v": v, "w": w}, 40, schedule_in_statement_order(p))
         self.assertEqual(run.outputs, {"y": transposed})
+
+    def test_free_axes_keep_the_declared_order_without_the_reduction(self):
+        # A statement's free axes are its output's, in the declared extent order; its reduction axes are left out, and a statement
+        # with a scalar output has none. Boxes, lines and the derived tile are all laid over these axes.
+        program = mttkrp(2, 2, 2, 2)
+        self.assertEqual([program.free_axes(name) for name in program.statements], ["jkl", "il"])
+        self.assertEqual(gemm(2, 2, 2).free_axes("C"), "ij")
+        dot = Program({"k": 3}, [Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")], ("c",))
+        self.assertEqual(dot.free_axes("c"), "")
+        with self.assertRaisesRegex(ValueError, "unknown statement 'A'"):
+            program.free_axes("A")
 
     def test_reduction_order_independent_of_domain_order(self):
         s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")

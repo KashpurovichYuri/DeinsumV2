@@ -452,7 +452,7 @@ def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrd
     """
     if reference.branch != SOLVER or reference.inner_tile is None or not program.statement(name).reduction:
         return None
-    free = [axis for axis in program.axes[name] if axis not in program.statements[name].reduction]
+    free = list(program.free_axes(name))
     # Each length is the floor of its enclosure's upper end, at least one and at most the extent.
     return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[program.axes[name].index(axis)][1])))
                            for axis in free})

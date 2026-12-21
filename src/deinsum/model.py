@@ -380,6 +380,16 @@ class Program:
         self.statement(name)
         return tuple(tuple(int(axis in access.axes) for axis in self.axes[name]) for access in self.statements[name].accesses)
 
+    def free_axes(self, name: str) -> str:
+        """Return the axes a statement's output is indexed by, in declared order, apart from its reduction axes.
+
+        >>> from deinsum import gemm, mttkrp
+        >>> [mttkrp(2, 2, 2, 2).free_axes(member) for member in ("x", "u")], gemm(2, 2, 2).free_axes("C")
+        (['jkl', 'il'], 'ij')
+        """
+        self.statement(name)
+        return "".join(axis for axis in self.axes[name] if axis not in self.statements[name].reduction)
+
     def address_groups(self, points: Iterable[Point]) -> dict[Word, set[Point]]:
         """Group selected points by shared address; keys give the access image."""
         groups = defaultdict(set)

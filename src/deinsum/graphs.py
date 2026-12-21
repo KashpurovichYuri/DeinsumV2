@@ -37,6 +37,7 @@ class SymbolicGraph:
         """List the statements that read a tensor as an operand, in declaration order."""
         return tuple(dict.fromkeys(edge.target for edge in self.edges if edge.source == tensor and edge.target != tensor))
 
+
 def symbolic_graph(program: Program) -> SymbolicGraph:
     """Collect the dependence edges of a declaration, access by access, from its statements.
 
