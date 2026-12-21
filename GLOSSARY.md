@@ -68,7 +68,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order; `replay` rejects any other.
 
-**Group**: A run of an order within which a word stays resident from its first to its last touch, where the **emitter** releases it. A group may contain several statements, and it is not a **phase**.
+**Group**: A run of an order within which a word stays resident from its first to its last touch, where the **emitter** releases it. A group may contain several statements, and it is not a **phase**. A **statement group** is another thing: a set of statements counted together.
 
 **Emitter**: `emit_moves_for_grouped_updates`, which turns a grouped order into a **trace** by one fixed policy. It loads a word at its first touch in a group. At the last touch it stores an output, a word that a later group reads, or a word the **recomputation rule** protects that has any later touch, and then drops it. A permitted **intermediate** that a later group only defines again is dropped unsaved. A **span** narrows the residency inside a group.
 
@@ -112,11 +112,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Tile**: A **box** processed on its own; tiling is executing a statement box by box. Upstream's tile is a different object: a size for each loop dimension.
 
-**Box order** (`BoxOrder`): An order that visits one statement's updates **box** by box over its free axes, each box one **group** of the **emitter**, with the other statements in **statement order** around the boxes. A box order may **supply** an **intermediate**, run earlier statements in **lines** and hold **spans**. The report's family tries sides one to four on each free axis near the reference tile, each box stored, whole and with the statement of each intermediate it reads run in lines, and then supplying its intermediate under every span variant.
+**Box order** (`BoxOrder`): An order that visits one statement's updates **box** by box over its free axes, each box one **group** of the **emitter**, with the other statements in **statement order** around the boxes. A box order may **supply** an **intermediate**, run earlier statements in **lines** and hold **spans**. The report's family tries sides one to four on each free axis near the reference tile, each box stored, whole and with the statement of each intermediate it alone reads run in lines, and then supplying its intermediate under every span variant.
 
 **Supply** (of a box order): The **intermediate** a box order names that only the boxed statement reads (`box_supplies` lists them). Its statement does not run before the boxes, and each box makes every word of it that its updates read once, right before the first update that reads it, the axes that index it nesting outermost within a step. Making it again needs permission unless no free axis it does not index is cut into several blocks; then the box makes every word once and belongs to the `reuse` **strategy**.
 
-**Line** (of a box order, `BoxOrder.lines`): A run of a statement declared before the boxed one: its whole extent along one of its free axes and one index on each of its other free axes, each line a **group** of the **emitter**. It holds one update's words where the statement as one group holds all it reads across, and loads again an input that other lines read. A statement with one free axis has no line.
+**Line** (of a box order, `BoxOrder.lines`): A run of a statement declared before the boxed one: its whole extent along one of its free axes and one index on each of its other free axes, each line a **group** of the **emitter**. It holds only its own line's words, one update's for a product or one output row's for a statement with a reduction, where the statement as one group holds all it reads across, and it loads again an input that other lines read. A statement with one free axis has no line.
 
 **Empty span**: A **span** of no axes. A word of the tensor stays from first to last touch in its group, as if the tensor were unnamed.
 
@@ -137,6 +137,8 @@ The program specifies which values must be computed. A schedule specifies when t
 **Strategy**: A named family of candidate orders together with the **certificate** that covers their traces; `reuse` and `recompute` are the two a **report** offers. A report offers `reuse` under every rule, its orders counted under the **strict** rule, and `recompute` when the rule permits some **intermediate**. The `reuse` certificate is read under the strict rule, and its hypotheses state, once per **intermediate**, that the family's traces make it once, which carries the bound to the report's rule; the `recompute` certificate is the report's own, read under the report's rule and covering every trace. A strategy is neither a **recomputation rule** nor a proof.
 
 **Report**: The result of `analyze_io`: a declaration, a **capacity** and a snapshot of the **recomputation rule**, with a lower bound (the **compulsory traffic** or the strongest **capacity term** holding for every trace under the rule, whichever is larger), its explanation and **certificate**, the continuous SOAP reference of each statement, and **candidates** on request. Producing it enumerates no point, trace or value.
+
+**Statement group** (`Group`, `candidate_groups`): A set of statements whose points one **phase** count counts together. Each statement alone and each connected set of statements is a candidate group of a declaration. A group of several statements is counted under the sum of its members' caps at one budget, a tighter shared cap being possible at the price of a share fixed in advance, and takes the reference of the fused statement, which omits what the group alone reads. Its counts bound the whole program, so the counts of overlapping groups are combined by maximum, never summed.
 
 **Fallback**: The order every declaration supports, **statement order** with release between statements. A report identifies it as a fallback when no order derived from the declaration is available; it is the first order a **strategy** tries and breaks ties in favour of.
 

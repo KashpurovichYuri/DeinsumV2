@@ -294,10 +294,11 @@ class BoxOrder:
     axis along which it runs in lines: its whole extent on that axis and
     one index on its other free axes, each line a group of the emitter.
     The statement as one group holds every word its loop order reads
-    across; a line holds one update's words at a time, at the price of
-    loading again an input that other lines also read, since the emitter
-    releases a group's words before the next. No point repeats, so the
-    order belongs to both strategies.
+    across; a line holds only its own line's words, one update's for a
+    product or one output row's for a statement with a reduction, at the
+    price of loading again an input that other lines also read, since the
+    emitter releases a group's words before the next. No point repeats, so
+    the order belongs to both strategies.
 
     >>> from deinsum import gemm, mttkrp, replay, store_x_then_tile_u
     >>> p = gemm(2, 3, 2)
