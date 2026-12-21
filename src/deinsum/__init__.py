@@ -9,7 +9,7 @@
 from .analyze import (
     Candidate, Certificate, Group, Infeasible, Miss, NoFit, Report, SoapReference, StatementCertificate, Strategy, analyze_io,
 )
-from .bounds import PhaseBound, Stop, cover_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
+from .bounds import PhaseBound, Stop, cover_counts, group_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
 from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
@@ -40,7 +40,7 @@ __all__ = [
     "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer",
     "dependency_excerpt",
-    "emit_moves_for_grouped_updates", "fusion", "gemm", "least_cost", "legal_orders", "live_counts", "makes_once",
+    "emit_moves_for_grouped_updates", "fusion", "gemm", "group_counts", "least_cost", "legal_orders", "live_counts", "makes_once",
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
     "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows",

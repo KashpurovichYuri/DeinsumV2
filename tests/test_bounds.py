@@ -2,14 +2,22 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from math import isqrt
+from math import ceil, isqrt
 import unittest
 
 from deinsum import (
-    Access, Move, PhaseBound, Point, Program, Statement, Word, WorkCap, emit_moves_for_grouped_updates, fusion, gemm,
-    min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds, recompute_x_in_box, replay,
-    store_x_then_tile_u, three_projection_bound, tile_gemm_output,
+    Access, BoxOrder, Move, PhaseBound, Point, Program, Statement, StatementOrder, Word, WorkCap, emit_moves_for_grouped_updates, fusion, gemm,
+    group_counts, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds,
+    recompute_x_in_box, replay, schedule_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
+
+
+def ritj(p, n):
+    """Declare dense RI-TJ with the transformed integrals supplied: V[p] = sum_ij E[p,i,j] D[i,j], then J[i,j] = sum_p E[p,i,j] V[p]."""
+    return Program({"p": p, "i": n, "j": n}, (
+        Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+        Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p"),
+    ), ("J",))
 
 
 class ProjectionBudgetTests(unittest.TestCase):
@@ -142,6 +150,50 @@ class PhaseCountTests(unittest.TestCase):
                 self.assertEqual([b.budget for b in bounds], [budget] * 3)
         self.assertEqual([b.cap for b in phase_bounds(p, "u", 8, budget=20)], [17, 33, 16])
         self.assertEqual([phase_bounds(gemm(8, 8, 8), "C", 8, budget=b)[0].value for b in (19, 24)], [374, 368])
+
+    def test_a_group_counts_its_members_points_under_the_sum_of_their_caps(self):
+        # A group's work cap at one budget is the sum of its members' caps there, each under a certified cover, so a shared
+        # input is charged to every member that reads it; the phase's marks charge it once. The strongest count agrees with a
+        # scan of that formula, and it bounds every replayed trace that makes each intermediate once at the same capacity.
+        program = ritj(8, 8)
+        counts = group_counts(program, ("V", "J"), 3)
+        best = counts[0]
+        self.assertEqual((best.cover, len(best.covers), [cover.incidence == program.incidence(name) for cover, name in zip(best.covers, ("V", "J"))]),
+                         (None, 2, [True, True]))
+        self.assertEqual((best.compulsory, best.artificial, best.cap, best.budget), (640, 8, 4, 6))  # 3 marks in each of 255 phases.
+        work = sum(program.work_of(name) for name in ("V", "J"))
+        self.assertEqual(work, 1024)  # V: 64 steps for each of 8 words; J: 8 steps for each of 64 words.
+        scanned = []
+        for x in range(4, 300):
+            cap = sum(cover.cap(program.statements[name].accesses).floor(x) for cover, name in zip(best.covers, ("V", "J")))
+            scanned.append((max(640, (x - 3) * (max(0, -(-work // cap) - 1)) - 8) if cap else 640, x, cap))
+        top = max(value for value, _, _ in scanned)
+        self.assertEqual((best.value, best.cap), (top, dict((x, cap) for _, x, cap in scanned)[best.budget]))  # cap is the members' sum at X.
+        self.assertIn(best.budget, [x for value, x, _ in scanned if value == top])
+        self.assertEqual(best.scope, "every legal trace under the strict rule, and elsewhere only a trace that makes each V once")
+        self.assertEqual(top, 757)  # V alone counts the same: J has its work and its cap, so joining them changes nothing.
+        self.assertEqual(group_counts(program, ("V", "J"), 3, budget=6)[0].cap,
+                         sum(cover.cap(program.statements[name].accesses).floor(6) for cover, name in zip(counts[0].covers, ("V", "J"))))
+        # Lower bound: every replayed trace of the declared points that makes V once and fits the capacity pays at least the count.
+        # The fallback stores V and loads it back, and E is read twice; J's 64 accumulators stay resident through its statement.
+        run = replay(program, None, program.total_words, schedule_in_statement_order(program, release_between_statements=True))
+        self.assertEqual((run.traffic, run.peak, run.updates), (1168, 66, program.work))
+        self.assertLessEqual(group_counts(program, ("V", "J"), run.peak)[0].value, run.traffic)
+        large = mttkrp(8, 8, 8, 8)
+        for order in (BoxOrder("u", {"i": 2, "l": 2}), StatementOrder(release=False)):  # Stored in boxes; all retained.
+            run = replay(large, None, large.total_words, order.trace(large))
+            self.assertEqual(run.updates, large.work)  # Nothing made twice: inside the group's scope.
+            self.assertLessEqual(group_counts(large, ("x", "u"), run.peak)[0].value, run.traffic)
+        # Tiny exact optima: the group's count never exceeds the least traffic any legal strict trace attains.
+        self.assertLessEqual(group_counts(fusion(2, 2, 2), ("h", "y"), 6)[0].value, 14)
+        self.assertLessEqual(group_counts(mttkrp(2, 2, 2, 2), ("x", "u"), 11)[0].value, 20)
+        self.assertLessEqual(group_counts(ritj(2, 2), ("V", "J"), 10)[0].value, 16)
+        # A member without a certified cover leaves the group nothing to count it with.
+        uncovered = Program({"n": 3}, [
+            Statement(Access("a", ""), Access("b", ""), Access("score", ""), "n"),
+            Statement(Access("score", ""), Access("c", ""), Access("total", ""), ""),
+        ], ("total",))
+        self.assertEqual((group_counts(uncovered, ("score", "total"), 4), group_counts(uncovered, ("total",), 4)), ((), ()))
 
     def test_bounds_name_the_traces_they_cover(self):
         once, mixed, local = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)

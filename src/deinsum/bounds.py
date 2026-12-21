@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import product
 from math import ceil, prod
 
 from .covers import Cover, WorkCap, cover_family, tensor_weights, uncovered_axes
@@ -59,7 +60,9 @@ class PhaseBound:
     full_phases - artificial`` and ``value`` is the larger of ``compulsory``
     and ``term``. ``charged`` names each tensor whose addresses a phase
     charges with the weight it receives from ``cover``, the certified cover
-    the count used, and ``stop`` justifies the budget.
+    the count used, and ``stop`` justifies the budget. When several
+    statements are counted together, ``covers`` holds one certified cover per
+    statement, ``cover`` is ``None`` and ``cap`` is the sum of their caps.
 
     >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, "traces that make each x once")
     >>> bound.term, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE).term
@@ -77,6 +80,7 @@ class PhaseBound:
     charged: tuple[tuple[str, Fraction], ...] = ()
     cover: Cover | None = None
     stop: Stop | None = None
+    covers: tuple[Cover, ...] = ()
 
     @property
     def term(self) -> int:
@@ -87,6 +91,7 @@ class PhaseBound:
 def phase_bound(
     capacity: int, work: int, caps: Sequence[WorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: str = "", charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
+    covers: tuple[Cover, ...] = (),
 ) -> PhaseBound:
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
 
@@ -129,7 +134,7 @@ def phase_bound(
         limit = cap(x)
         full = max(0, -(-work // limit) - 1) if limit else 0
         return PhaseBound(max(floor, (x - capacity) * full - artificial), capacity, x, limit, full, floor, artificial, scope,
-                          charged, cover, stop)
+                          charged, cover, stop, covers)
 
     if budget is not None:
         return at(budget, Stop(STATED, 1, budget))
@@ -225,9 +230,9 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
             best = candidate
 
 
-def _marked(program: Program, consumer: Statement) -> tuple[list[str], int, str]:
+def _marked(program: Program, accesses: Iterable[Access]) -> tuple[list[str], int, str]:
     """Name the intermediates whose creation a phase charges artificially, their word count and the scope that implies."""
-    marked = [access.name for access in consumer.accesses if access.name in program.intermediates]
+    marked = list(dict.fromkeys(access.name for access in accesses if access.name in program.intermediates))
     scope = EVERY_TRACE if not marked else (
         f"every legal trace under the strict rule, and elsewhere only a trace that makes each {', '.join(marked)} once")
     return marked, sum(program.tensors[name].size for name in marked), scope
@@ -255,13 +260,52 @@ def cover_counts(
     """
     consumer = program.statement(statement)
     work = program.work_of(statement)
-    marked, artificial, scope = _marked(program, consumer)
+    marked, artificial, scope = _marked(program, consumer.accesses)
     counts = []
     for cover in cover_family(program.incidence(statement), solver=solver):
         charged = tensor_weights(consumer.accesses, cover.weights)
         counts.append(phase_bound(capacity, work, (cover.cap(consumer.accesses),),
                                   artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
                                   charged=charged, cover=cover))
+    return tuple(sorted(counts, key=lambda count: -count.value))
+
+
+def group_counts(
+    program: Program, group: Sequence[str], capacity: int, *, budget: int | None = None, solver=None,
+) -> tuple[PhaseBound, ...]:
+    """Count the phases of a group of statements under every combination of their certified covers, the strongest first.
+
+    A counting phase of the group holds the points of every member. Its work
+    cap at a budget is the sum of the members' caps there, each under one of
+    its own certified covers (``cover_counts``): an input that two members
+    read is charged to each of their caps, while the phase's marks charge it
+    once. A tighter cap would share the budget between the members, at the
+    price of a share per member fixed in advance; no control needs it. The
+    work is the members' total, and every intermediate any member accesses
+    is charged artificially, which holds exactly when each is made once. The
+    family is every combination of the members' covers; a tie keeps the
+    members' optimal covers first. A member without a certified cover leaves
+    the group nothing to count it with.
+
+    >>> from deinsum import fusion, mttkrp
+    >>> [(count.value, count.cap) for count in group_counts(fusion(2, 2, 2), ("h", "y"), 6)[:2]]  # h alone: X; half weights: (X/3)^(3/2).
+    [(14, 14), (14, 10)]
+    >>> group_counts(mttkrp(8, 8, 8, 8), ("x", "u"), 8)[0].value < 2498  # The consumer alone counts more.
+    True
+    """
+    members = tuple(program.statement(name) for name in group)
+    families = [cover_family(program.incidence(statement.output.name), solver=solver) for statement in members]
+    if not all(families):
+        return ()
+    _, artificial, scope = _marked(program, (access for statement in members for access in statement.accesses))
+    work = sum(program.work_of(statement.output.name) for statement in members)
+    counts = []
+    for chosen in product(*families):
+        caps = tuple(cover.cap(statement.accesses) for cover, statement in zip(chosen, members, strict=True))
+        charged = tuple(entry for cover, statement in zip(chosen, members, strict=True)
+                        for entry in tensor_weights(statement.accesses, cover.weights))
+        counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget,
+                                  scope=scope, charged=charged, covers=chosen))
     return tuple(sorted(counts, key=lambda count: -count.value))
 
 
@@ -374,7 +418,7 @@ def three_projection_bound(program: Program, statement: str, capacity: int, *, b
     2368
     """
     consumer = _three_projection_statement(program, statement, capacity)
-    _, artificial, scope = _marked(program, consumer)
+    _, artificial, scope = _marked(program, consumer.accesses)
     work = program.work_of(statement)
     charged = tensor_weights(consumer.accesses, THREE_PROJECTIONS)
     count = phase_bound(capacity, work, (WorkCap.from_weights(weight for _, weight in charged),), artificial=artificial,
