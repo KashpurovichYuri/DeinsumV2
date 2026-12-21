@@ -53,7 +53,7 @@ class AnalyzeIoTests(unittest.TestCase):
                          (39, 27, "phase count of C"))  # Compulsory: 9 + 9 + 9 words; two updates per phase at X=6.
         (proof,) = report.certificate.groups
         (count,) = proof.counts
-        self.assertEqual((proof.group, proof.work, proof.marked, proof.scope), (("C",), 27, (), "every legal trace under every rule"))
+        self.assertEqual((proof.statements, proof.work, proof.marked, proof.scope), (("C",), 27, (), "every legal trace under every rule"))
         self.assertEqual((count.value, count.budget, count.cap, count.full_phases), (39, 6, 2, 13))
         self.assertEqual((count.stop.rule, count.stop.evaluated, count.stop.through), ("envelope", 6, 9))  # Budgets 4 to 9, not 4 to 27.
         cover = count.cover
@@ -187,7 +187,8 @@ class AnalyzeIoTests(unittest.TestCase):
             self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                              ("reuse", "u in boxes of i by 1, l by 2, x made in lines of j", 132, 4, narrow.work))
         # No line helps where the statement before the boxes has one free axis: in RI-TJ, V as one group holds every D word
-        # and J as one group every accumulator, so four words give the structured no-fit and its message under either rule.
+        # (each is read at every p) and J as one group every accumulator (p is its outer loop), 66 words either way, so four
+        # words give the structured no-fit and its message under either rule.
         report = analyze_io(ritj(8, 8), capacity=4)
         outcome = report.candidate()
         self.assertIsInstance(outcome, NoFit)
@@ -258,7 +259,7 @@ class AnalyzeIoTests(unittest.TestCase):
             with self.subTest(capacity=capacity):
                 report = analyze_io(ritj(8, 8), capacity=capacity, recomputation=False)
                 self.assertEqual([group.statements for group in report.groups], [("V",), ("J",), ("V", "J")])
-                self.assertEqual([proof.group for proof in report.certificate.groups], [("V",), ("J",), ("V", "J")])
+                self.assertEqual([proof.statements for proof in report.certificate.groups], [("V",), ("J",), ("V", "J")])
                 self.assertEqual([proof.work for proof in report.certificate.groups], [512, 512, 1024])
                 self.assertEqual((report.lower_bound, report.certificate.claimed), (bound, claimed))
                 self.assertIn(f"regime: {regime}", report.certificate.explanation)
@@ -284,8 +285,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("whatever order or grouping a schedule uses, since a trace's own marks split these points into phases. "
                       "This exceeds the compulsory floor 640.", merged.explanation)
         self.assertIn("Continuous reference: exponent one, so the intensity tends to 1.000 and no continuous budget exists; this is the "
-                      "reference of the fused statement: its data omits V, produced and read inside the group, its work is the "
-                      "product of all the axes, and no box of a member is derived from its tile.", merged.explanation)
+                      "reference of the fused statement: its data omits V, produced inside the group and read by no statement outside "
+                      "it, its work is the product of all the axes, and no box of a member is derived from its tile.", merged.explanation)
         self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
                       merged.explanation)
         self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
@@ -293,6 +294,16 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertTrue(merged.explanation.endswith("Fallback: statement order, store and release, which every declaration supports."))
         self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, stored or made again under the rule.",
                       report.groups[0].explanation)
+        # Each reference says which projections its data counts and which the pinned record's simplification drops: the terms
+        # more than one degree below the highest, so the one-axis output p goes where a three-axis input leads, and nothing does
+        # in the merged reference. The sum of caps is stated with its alternative wherever it is stated.
+        self.assertIn("Data p*i*j + i*j + p counts every projection; the pinned record's simplification keeps p*i*j + i*j, dropping p.",
+                      report.groups[0].explanation)
+        self.assertIn("Data p*i*j + p + i*j counts every projection; the pinned record's simplification keeps p*i*j + i*j, dropping p.",
+                      report.groups[1].explanation)
+        self.assertIn("Data p*i*j + i*j + i*j counts every projection, as the pinned record does.", merged.explanation)
+        self.assertIn("A tighter cap would share that budget between the members, at the price of a share per member fixed in "
+                      "advance, which no control needs.", merged.explanation)
         self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and loaded here, charged "
                       "artificially and made once; J is a final output, stored once.", report.groups[1].explanation)
         # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
@@ -313,13 +324,14 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
         self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (704, [2498, 704]))
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
-                      "produced and read inside the group, its work is the product of all the axes, and no box of a member is "
-                      "derived from its tile.", report.groups[2].explanation)
+                      "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
+                      "no box of a member is derived from its tile.", report.groups[2].explanation)
 
-    def test_an_unread_intermediate_and_an_output_read_inside_a_group_are_explained(self):
-        # Two legal declarations the explanation must not trip over. An intermediate that no statement reads is created and
+    def test_an_unread_intermediate_an_output_read_inside_a_group_and_a_fan_out_are_explained(self):
+        # Three legal declarations the explanation must not trip over. An intermediate that no statement reads is created and
         # dropped: no trace stores it, under either rule. A final output that a later statement also reads joins both statements
-        # in a group that produces and reads it; the fused statement's data omits it, and the floor still counts its store.
+        # in a group that produces and reads it; the fused statement's data omits it, and the floor still counts its store. An
+        # intermediate with a reader outside the group is stored for that reader, so the fused statement's data keeps it.
         unread = Program({"i": 2, "k": 2}, [Statement(Access("A", "ik"), Access("B", "k"), Access("h", "i"), "k"),
                                            Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",))
         for release in (True, False):
@@ -338,10 +350,21 @@ class AnalyzeIoTests(unittest.TestCase):
                       "here; E is a final output, stored once.", report.groups[1].explanation)
         self.assertIn("Projected words: A, B and D are inputs, loaded; C is created by C and read by E inside this group and is "
                       "a final output, stored once; E is a final output, stored once.", report.groups[2].explanation)
-        self.assertIn("its data omits C, produced and read inside the group though a final output, whose store the compulsory floor "
-                      "counts, its work is the product of all the axes, and no box of a member is derived from its tile",
-                      report.groups[2].explanation)
+        self.assertIn("its data omits C, produced inside the group and read by no statement outside it though a final output, whose "
+                      "store the compulsory floor counts, its work is the product of all the axes, and no box of a member is derived "
+                      "from its tile", report.groups[2].explanation)
         self.assertIn("reads each word of A, B and D once and stores each word of C and E once: 16 transfers", report.certificate.explanation)
+        fan = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("h", "ij"), "k"),
+                                               Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
+                                               Statement(Access("h", "ij"), Access("v", "i"), Access("z", "j"), "i")], ("y", "z"))
+        report = analyze_io(fan, capacity=4)
+        producer = next(group for group in report.groups if group.statements == ("h", "y"))
+        fused = next(reference for reference in report.soap_reference if reference.statements == ("h", "y"))
+        self.assertEqual(fused.required_data, "i*k + k*j + i*j + j + i")  # z still reads h: the group stores it.
+        self.assertIn("its data omits nothing the group produces, its work is the product of all the axes, and no box of a member "
+                      "is derived from its tile", producer.explanation)
+        self.assertIn("h is created by h and read by y inside this group, charged artificially and made once, and by z later, for "
+                      "whom it is stored or made again under the rule", producer.explanation)
 
     def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
         # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,
@@ -383,13 +406,15 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(scalar, capacity=2)
         self.assertIsInstance(report.candidate(), Candidate)
         self.assertEqual((report.soap_reference[0].branch, report.certificate.groups[0].counts), ("no_free_symbols", ()))
-        self.assertIn("Compulsory traffic only for x: it has no axis, so no cover bounds the work of a phase.", report.groups[0].explanation)
+        self.assertIn("Compulsory traffic only for x: it has no axis, so no cover bounds the work of a phase. Continuous reference: "
+                      "no free symbol, so there is no intensity, budget or tile.", report.groups[0].explanation)
         repeated = Program({"n": 3}, [Statement(Access("a", ""), Access("b", ""), Access("score", ""), "n")], ("score",))
         report = analyze_io(repeated, capacity=4)
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].intensity, report.certificate.groups[0].counts),
                          ("free_parameter", None, ()))
-        self.assertIn("Compulsory traffic only for score: no access depends on axis 'n', so no cover bounds the work of a phase.",
-                      report.groups[0].explanation)
+        self.assertIn("Compulsory traffic only for score: no access depends on axis 'n', so no cover bounds the work of a phase. "
+                      "Continuous reference: no certified cover of least exponent, so the budget is a free parameter and no tile "
+                      "is derived.", report.groups[0].explanation)
 
     def test_a_capacity_the_statement_orders_miss_is_served_by_a_one_word_box(self):
         p = gemm(2, 2, 2)

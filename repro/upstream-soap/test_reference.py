@@ -79,8 +79,7 @@ class ReferenceTests(unittest.TestCase):
     def test_fusions_direct_returns_are_derived_from_its_statements(self):
         # Upstream returns each of fusion's statements at a constant intensity without a solver exchange, in its statement
         # solves and its selected groups; the package derives the same return from each statement's least cover, whose
-        # exponent is one. Work, branch, intensity and leading term are compared as recorded. Upstream's Dom of the first
-        # statement omits its k access, which the package's required_data keeps, so that access is added back there.
+        # exponent is one. Work, branch, intensity, leading term and simplified data are compared as recorded.
         capacity = 8
         references = dict(zip(("h", "y"), analyze_io(fusion(*([capacity] * 3)), capacity=capacity).soap_reference[:2], strict=True))
         names = {"contraction_inp0_inp1": "h", "out0_1": "h", "contraction_out0_inp2": "y", "out1_1": "y"}
@@ -92,12 +91,29 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual((reference.branch, reference.work), (solve["branch"], solve["H_size"]))
                 self.assertEqual((solve["rhoOpts"], solve["exchanges"], reference.budget, reference.responder), ("1", [], None, None))
                 self.assertTrue(encloses(reference.intensity, solve["rhoOpts"]))
-                self.assertEqual(terms(reference.required_data), terms(solve["Dom_size"] + (" + k" if names[solve["name"]] == "h" else "")))
+                self.assertEqual(terms(reference.recorded_data), terms(solve["Dom_size"]))
         selected = FUSION["stages"]["analysis"]["selected"]
         self.assertEqual(sorted(names[group["name"]] for group in selected), ["h", "y"])
         for group in selected:
             self.assertTrue(encloses(references[names[group["name"]]].leading_term, at_instance(group["Q"], capacity, [8] * 3)))
             self.assertEqual(group["rhoOpts"], "1")
+
+    def test_the_simplification_reproduces_each_records_dominator_size(self):
+        # Before it solves, the pinned code drops the data's terms of more than one lower degree, the top degree capped at
+        # three (simplify_dom_size): fusion's first statement loses its k access and the fused group its one-axis terms, where
+        # a statement of top degree two keeps them. The package counts every projection in required_data and derives what the
+        # record keeps in recorded_data, so each recorded Dom_size follows from the declaration.
+        capacity = 8
+        programs = {"gemm": gemm(*([capacity] * 3)), "fusion": fusion(*([capacity] * 3)), "mttkrp": mttkrp(*([capacity] * 4))}
+        records = {"gemm": GEMM, "fusion": FUSION, "mttkrp": MTTKRP}
+        names = {"gemm": {"contraction_inp0_inp1": "C", "out0_1": "C"},
+                 "fusion": {"contraction_inp0_inp1": "h", "out0_1": "h", "contraction_out0_inp2": "y", "out1_1": "y", "out1_1;out0_1": "h;y"},
+                 "mttkrp": {"contraction_inp2_inp1": "x", "contraction_inp0_out0": "u", "out1_1": "u", "out1_1;out0_1": "x;u"}}
+        for example, mapping in names.items():
+            references = {reference.group: reference for reference in analyze_io(programs[example], capacity=capacity).soap_reference}
+            for solve in records[example]["solves"]:
+                with self.subTest(example=example, solve=solve["name"]):
+                    self.assertEqual(terms(references[mapping[solve["name"]]].recorded_data), terms(solve["Dom_size"]))
 
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].
