@@ -147,8 +147,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(counted, [73, 15])
         # The family selects that order as best in the supplied family: at 8 by 3 by 3 by 3, where it replays in two
         # seconds, it wins at seven and eight words, and at nine words a box that holds nothing wins with fewer transfers.
-        # The family holds the two statement orders, twelve boxes, each stored and made again under four spans: t[i,j,k] is
-        # read within one step, so v and w are the tensors a span can narrow.
+        # The family holds the two statement orders and twelve boxes, each stored whole and in three lines of x and made again
+        # under four spans: t[i,j,k] is read within one step, so v and w are the tensors a span can narrow.
         q = mttkrp(8, 3, 3, 3)
         ones = [[1] * 3 for _ in range(3)]
         data = {"t": [[[1] * 3 for _ in range(3)] for _ in range(8)], "v": ones, "w": ones}
@@ -157,8 +157,8 @@ class AnalyzeIoTests(unittest.TestCase):
                                                         (9, "u in boxes of i by 3, l by 1, x made in the box", 294, 9, 297)]:
             with self.subTest(capacity=capacity):
                 report = analyze_io(q, capacity=capacity)
-                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [14, 62])  # Every supplied box repeats x here.
-                self.assertEqual(report.strategies[1].orders[5].within_step, "li")
+                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [50, 98])  # Every supplied box repeats x here.
+                self.assertEqual(next(order for order in report.strategies[1].orders if isinstance(order, BoxOrder) and order.supply).within_step, "li")
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
                 self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
@@ -167,9 +167,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual((run.outputs, run.traffic, run.peak), ({"u": [[9] * 3 for _ in range(8)]}, traffic, peak))
                 self.assertGreaterEqual(run.traffic, report.lower_bound)
         # A box that repeats nothing belongs to the compute-once family: with four rows the 4 by 1 box makes each x once
-        # and is selected under the strict rule at seven words, and nothing narrower is offered there. Where every box
-        # repeats x, the strict family offers none, and four words then give the structured no-fit; the default rule,
-        # which permits x again, fits the one-word box with w held.
+        # and is selected under the strict rule at seven words, and nothing narrower is offered there.
         tiny = mttkrp(4, 2, 2, 2)
         strict = analyze_io(tiny, capacity=7, recomputation=False)
         again = [order for order in strict.strategies[0].orders if isinstance(order, BoxOrder) and order.supply]
@@ -177,17 +175,27 @@ class AnalyzeIoTests(unittest.TestCase):
         chosen = strict.candidate()
         self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                          ("reuse", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 52, 7, 40))
-        narrow_report = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False)
-        self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in narrow_report.strategies[0].orders))
-        outcome = narrow_report.candidate()
+        # Lines give the strict family an order where it had none. At eight rows and four words no statement order fits and
+        # no box that makes x again is offered there; under the default rule that one-by-one box was the only candidate, at
+        # 176 transfers and 128 updates. The stored one-by-two box with x in lines of j fits four words, repeats nothing and
+        # is selected under both rules with 132 transfers.
+        narrow = mttkrp(8, 2, 2, 2)
+        strict = analyze_io(narrow, capacity=4, recomputation=False)
+        self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in strict.strategies[0].orders))
+        for report in (strict, analyze_io(narrow, capacity=4)):
+            chosen = report.candidate()
+            self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                             ("reuse", "u in boxes of i by 1, l by 2, x made in lines of j", 132, 4, narrow.work))
+        # No line helps where the statement before the boxes has one free axis: in RI-TJ, V as one group holds every D word
+        # and J as one group every accumulator, so four words give the structured no-fit and its message under either rule.
+        report = analyze_io(ritj(8, 8), capacity=4)
+        outcome = report.candidate()
         self.assertIsInstance(outcome, NoFit)
         self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
-                         [("statement order, store and release", 11), ("statement order, retain intermediates", 11), ("u in boxes of i by 1, l by 1", 6)])
-        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 11 words with .* resident; "):
-            narrow_report.candidate_trace()
-        chosen = analyze_io(mttkrp(8, 2, 2, 2), capacity=4).candidate()
-        self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
-                         ("recompute", "u in boxes of i by 1, l by 1, x made in the box, w held for jk", 176, 4, 128))
+                         [("statement order, store and release", 66), ("statement order, retain intermediates", 521), ("V in boxes of p by 1", 66)])
+        self.assertEqual(len(analyze_io(ritj(8, 8), capacity=4, recomputation=False).candidate().misses), 22)
+        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 66 words with D\[0,0\], D\[0,1\], .* resident; "):
+            report.candidate_trace()
 
     def test_an_unfamiliar_exponent_one_statement_reports_its_floor_and_replays_a_box(self):
         # RI-TJ's first statement, Eq. 9 of the RI paper with the transformed integrals supplied: V[p] = sum_{i,j} E[p,i,j] D[i,j].
@@ -282,7 +290,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
         self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
                          (757, "phase count of V", 1))
-        self.assertEqual(report.candidate(), NoFit(report.candidate().misses))  # Nothing generated fits three words.
+        self.assertIsInstance(report.candidate(), NoFit)  # Nothing generated fits three words: V has one free axis, so no line.
         # The merged group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
         report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
         self.assertEqual([group.statements for group in report.groups], [("x",), ("u",), ("x", "u")])

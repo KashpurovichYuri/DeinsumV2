@@ -169,6 +169,11 @@ def _within_span(uses: Sequence[tuple], position: int) -> bool:
     return n == len(uses) or uses[n][1] == uses[n - 1][1]
 
 
+def _free_axes(program: Program, name: str) -> str:
+    """List the free axes of a statement in declared order."""
+    return "".join(axis for axis in program.axes[name] if axis not in program.statements[name].reduction)
+
+
 def box_updates(
     program: Program, name: str, box: Mapping[str, Iterable[int]], *, within_step: str | None = None,
 ) -> Iterator[Point]:
@@ -290,7 +295,16 @@ class BoxOrder:
     per tensor, as the emitter does; the empty span keeps a tensor's words
     from first to last touch.
 
-    >>> from deinsum import gemm, mttkrp, replay
+    ``lines`` names, for a statement that runs before the boxes, the free
+    axis along which it runs in lines: its whole extent on that axis and
+    one index on its other free axes, each line a group of the emitter.
+    The statement as one group holds every word its loop order reads
+    across; a line holds one update's words at a time, at the price of
+    loading again an input that other lines also read, since the emitter
+    releases a group's words before the next. No point repeats, so the
+    order belongs to both strategies.
+
+    >>> from deinsum import gemm, mttkrp, replay, store_x_then_tile_u
     >>> p = gemm(2, 3, 2)
     >>> order = BoxOrder("C", {"i": 1, "j": 2})
     >>> order.label
@@ -312,6 +326,13 @@ class BoxOrder:
     Traceback (most recent call last):
         ...
     ValueError: a box makes again an intermediate, not 't': it is an input
+    >>> stored = BoxOrder("u", {"i": 2, "l": 2}, lines={"x": "j"})
+    >>> stored.label, list(stored.trace(q)) == list(store_x_then_tile_u(q, 2, 2))
+    ('u in boxes of i by 2, l by 2, x made in lines of j', True)
+    >>> BoxOrder("u", {"i": 2, "l": 2}, supply="x", lines={"x": "j"}).trace(q)
+    Traceback (most recent call last):
+        ...
+    ValueError: lines run a statement before the boxes; a box that makes x again does not run its statement
     """
 
     statement: str
@@ -319,32 +340,44 @@ class BoxOrder:
     supply: str | None = None  # The intermediate each box makes again; None reads it back.
     hold: Mapping[str, str] = field(default_factory=dict)  # A span per tensor; "" holds from first to last touch.
     within_step: str | None = None  # The nesting of the free axes inside a step; None is the declared order.
+    lines: Mapping[str, str] = field(default_factory=dict)  # A statement run in lines before the boxes, by its line's free axis.
 
     def __post_init__(self) -> None:
-        """Check that the sides are positive integers, the supply a name and each span a string of axes."""
+        """Check that the sides are positive integers, the supply a name and each span and line a string."""
         if not self.sides or any(type(side) is not int or side < 1 for side in self.sides.values()):
             raise ValueError("box sides are positive integers, one per free axis of the statement")
         if self.supply is not None and (not isinstance(self.supply, str) or not self.supply):
             raise ValueError("the supply of a box is the name of an intermediate, or None")
         if any(not isinstance(axes, str) or len(axes) != len(set(axes)) for axes in self.hold.values()):
             raise ValueError("a span is a string of distinct axes; the empty string holds from first to last touch")
+        if any(not isinstance(axis, str) or len(axis) != 1 for axis in self.lines.values()):
+            raise ValueError("a line names one free axis of the statement it runs")
 
     @property
     def label(self) -> str:
-        """Name the order by its statement, its side lengths, its supply and its spans."""
+        """Name the order by its statement, its side lengths, its supply, its lines and its spans."""
         parts = [f"{self.statement} in boxes of " + ", ".join(f"{axis} by {side}" for axis, side in self.sides.items())]
         if self.supply is not None:
             parts.append(f"{self.supply} made in the box")
+        parts += [f"{name} made in lines of {axis}" for name, axis in self.lines.items()]
         parts += [f"{tensor} held for {axes}" for tensor, axes in self.hold.items() if axes]  # The empty span narrows nothing.
         return ", ".join(parts)
 
     def trace(self, program: Program) -> Iterator[Move | Point]:
-        """Make a fresh trace: the other statements in statement order, the boxed statement box by clipped box."""
+        """Make a fresh trace: the earlier statements in statement order or in lines, the boxed statement box by clipped box."""
         program.statement(self.statement)
         made = self._check_supply(program)
         names = tuple(program.statements)
         position = names.index(self.statement)
-        groups = [program.points(name) for name in names[:position] if name != made]
+        for name, axis in self.lines.items():
+            if name == made:
+                raise ValueError(f"lines run a statement before the boxes; a box that makes {made} again does not run its statement")
+            if name not in names[:position]:
+                raise ValueError(f"lines run a statement declared before {self.statement}, not {name!r}")
+            if axis not in _free_axes(program, name):
+                raise ValueError(f"lines run a statement along one of its free axes: {name} has {_free_axes(program, name)!r}, not {axis!r}")
+        groups = [group for name in names[:position] if name != made
+                  for group in (self._line_groups(program, name) if name in self.lines else [program.points(name)])]
         groups += list(self.boxes(program))
         groups += [program.points(name) for name in names[position + 1:]]
         return emit_moves_for_grouped_updates(program, groups, hold=self.hold or None)
@@ -363,6 +396,11 @@ class BoxOrder:
             raise ValueError(f"a box makes again only an intermediate that it alone reads: {self.supply!r} is read by "
                              f"{', '.join(readers)}")
         return self.supply
+
+    def _line_groups(self, program: Program, name: str) -> Iterator[tuple[Point, ...]]:
+        """Yield the lines of one statement: its boxes with its whole extent along the line's axis and one index elsewhere."""
+        yield from BoxOrder(name, {axis: program.extents[axis] if axis == self.lines[name] else 1
+                                   for axis in _free_axes(program, name)}).boxes(program)
 
     def boxes(self, program: Program) -> Iterator[tuple[Point, ...]]:
         """Yield each clipped box's updates, tiling the free axes from zero in steps of the sides."""
@@ -469,6 +507,12 @@ def box_supplies(program: Program, name: str) -> tuple[str, ...]:
                  if tensor in (statement.left.name, statement.right.name) and graph.consumers(tensor) == (name,))
 
 
+def _line_axes(program: Program, supply: str) -> str:
+    """List the free axes along which a supply's statement is offered in lines: all of them when it has more than one."""
+    free = _free_axes(program, supply)
+    return free if len(free) > 1 else ""
+
+
 def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: str) -> bool:
     """Tell whether boxes of these sides make each word of the supply once: no free axis it does not index is cut.
 
@@ -509,10 +553,13 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     without a free axis, has nothing to stream inside a box and gets none.
     Each box is stored first, then makes again each intermediate it alone
     reads (``box_supplies``), the axes that index it nesting outermost, and
-    each comes with every span variant of ``box_spans``. A box that makes
-    its supply again repeats work unless ``makes_once`` holds, so the
-    recompute family gets all of them and the reuse family only those that
-    repeat nothing. A tie between candidates goes to the earlier order.
+    each comes with every span variant of ``box_spans``. A stored box comes
+    whole and with the statement of each supply it reads run in lines
+    (``BoxOrder.lines``), one per free axis of that statement when it has
+    more than one. A box that makes its supply again repeats work unless
+    ``makes_once`` holds, so the recompute family gets all of them and the
+    reuse family only those that repeat nothing. A tie between candidates
+    goes to the earlier order.
 
     >>> from deinsum import gemm, mttkrp
     >>> p = gemm(8, 8, 8)
@@ -523,14 +570,14 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     (18, 18)
     >>> q = mttkrp(8, 8, 8, 8)
     >>> again = candidate_orders(q, "recompute")
-    >>> len(again)  # Two statement orders, then sixteen boxes, each stored and made again under four spans.
-    82
+    >>> len(again)  # Two statement orders, sixteen boxes each stored whole and in three lines, then the supplied ones.
+    130
     >>> [order.label for order in again][2:6]
-    ['u in boxes of i by 1, l by 1', 'u in boxes of i by 1, l by 1, x made in the box', 'u in boxes of i by 1, l by 1, x made in the box, v held for jk', 'u in boxes of i by 1, l by 1, x made in the box, w held for jk']
-    >>> again[5].within_step  # l indexes x[j,k,l] and nests outside i, so one made x feeds a column's rows.
-    'li'
-    >>> len(candidate_orders(q, "reuse"))  # No side reaches the i extent, so every such box repeats x.
-    18
+    ['u in boxes of i by 1, l by 1', 'u in boxes of i by 1, l by 1, x made in lines of j', 'u in boxes of i by 1, l by 1, x made in lines of k', 'u in boxes of i by 1, l by 1, x made in lines of l']
+    >>> next(order.label for order in again if isinstance(order, BoxOrder) and order.supply)  # Then the same box making x again.
+    'u in boxes of i by 1, l by 1, x made in the box'
+    >>> len(candidate_orders(q, "reuse"))  # The stored orders repeat nothing; no supplied box here makes x once.
+    66
     >>> candidate_orders(p, "spill")
     Traceback (most recent call last):
         ...
@@ -545,9 +592,12 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             for lengths in product(*sides.values()):
                 box = dict(zip(sides, lengths, strict=True))
+                supplies = box_supplies(program, name)
                 for spans in box_spans(program, name):
                     orders.append(BoxOrder(name, box, hold=spans))
-                for supply in box_supplies(program, name):
+                    orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply in supplies
+                                  for axis in _line_axes(program, supply))
+                for supply in supplies:
                     nesting = _nesting(program, name, supply)
                     if strategy == "recompute" or makes_once(program, name, box, supply):
                         for spans in box_spans(program, name, supply):

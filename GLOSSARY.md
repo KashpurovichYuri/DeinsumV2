@@ -112,9 +112,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Tile**: A **box** processed on its own; tiling is executing a statement box by box. Upstream's tile is a different object: a size for each loop dimension.
 
-**Box order** (`BoxOrder`): An order that visits one statement's updates **box** by box over its free axes, each box one **group** of the **emitter**, with the other statements in **statement order** around the boxes. A box order may **supply** an **intermediate** and hold **spans**. The report's family tries sides one to four on each free axis near the reference tile, each box stored and then supplying its intermediate under every span variant.
+**Box order** (`BoxOrder`): An order that visits one statement's updates **box** by box over its free axes, each box one **group** of the **emitter**, with the other statements in **statement order** around the boxes. A box order may **supply** an **intermediate**, run earlier statements in **lines** and hold **spans**. The report's family tries sides one to four on each free axis near the reference tile, each box stored, whole and with the statement of each intermediate it reads run in lines, and then supplying its intermediate under every span variant.
 
 **Supply** (of a box order): The **intermediate** a box order names that only the boxed statement reads (`box_supplies` lists them). Its statement does not run before the boxes, and each box makes every word of it that its updates read once, right before the first update that reads it, the axes that index it nesting outermost within a step. Making it again needs permission unless no free axis it does not index is cut into several blocks; then the box makes every word once and belongs to the `reuse` **strategy**.
+
+**Line** (of a box order, `BoxOrder.lines`): A run of a statement declared before the boxed one: its whole extent along one of its free axes and one index on each of its other free axes, each line a **group** of the **emitter**. It holds one update's words where the statement as one group holds all it reads across, and loads again an input that other lines read. A statement with one free axis has no line.
 
 **Empty span**: A **span** of no axes. A word of the tensor stays from first to last touch in its group, as if the tensor were unnamed.
 

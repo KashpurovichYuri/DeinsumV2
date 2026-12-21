@@ -4,7 +4,8 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    Access, BoxOrder, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_updates, candidate_orders, consume_each_h,
+    emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -210,6 +211,41 @@ class SplitAndSpanTest(unittest.TestCase):
         self.assertEqual(stores_of("x", strict), 16)  # Protected: the split, and each box whose x a later box defines again.
         with self.assertRaisesRegex(ValueError, "repeated"):
             replay(p, self.data, 12, strict, False)
+
+    def test_a_stored_box_runs_its_producer_in_lines(self):
+        # The statement that makes the boxed statement's intermediate runs before the boxes, in lines: its whole extent along
+        # one free axis, one order per axis. It is how the retained hand schedule stores x, one group per (k, l) making
+        # x[j, k, l] for all j in three words, where the whole statement as one group holds every w word at once.
+        p = mttkrp(4, 3, 2, 2)
+        lines = BoxOrder("u", {"i": 2, "l": 1}, lines={"x": "j"})
+        self.assertEqual(lines.label, "u in boxes of i by 2, l by 1, x made in lines of j")
+        self.assertEqual(list(lines.trace(p)), list(store_x_then_tile_u(p, 2, 1)))
+        whole = replay(p, None, p.total_words, BoxOrder("u", {"i": 2, "l": 1}).trace(p))
+        # No update repeats and the peak falls, from seven words to four: the whole statement holds v, w and x words across
+        # all of x where a line holds one update's. An input that several lines read is loaded once per line: each v[j, l]
+        # by one line per k, each w[k, l] by one line per j, so lines of j add 6 transfers, of k 8 and of l 14.
+        self.assertEqual((whole.traffic, whole.updates, whole.peak), (102, p.work, 7))
+        for axis, again in zip("jkl", (6, 8, 14), strict=True):
+            run = replay(p, None, p.total_words, BoxOrder("u", {"i": 2, "l": 1}, lines={"x": axis}).trace(p))
+            self.assertEqual((run.updates, run.traffic, run.peak), (p.work, whole.traffic + again, 4))
+        with self.assertRaisesRegex(ValueError, "lines"):
+            BoxOrder("u", {"i": 2, "l": 1}, supply="x", lines={"x": "j"}).trace(p)  # Made again in the box, not before it.
+        with self.assertRaisesRegex(ValueError, "lines"):
+            BoxOrder("u", {"i": 2, "l": 1}, lines={"x": "i"}).trace(p)  # x has no axis i.
+        with self.assertRaisesRegex(ValueError, "lines"):
+            BoxOrder("u", {"i": 2, "l": 1}, lines={"t": "j"}).trace(p)  # Not a statement.
+        # The family offers each stored box whole and in a line per free axis of its producer, under either strategy.
+        q = mttkrp(8, 3, 3, 3)
+        stored = [order for order in candidate_orders(q, "reuse") if isinstance(order, BoxOrder) and order.supply is None]
+        self.assertEqual(len(stored), 12 * 4)
+        self.assertEqual([len(candidate_orders(q, strategy)) for strategy in ("reuse", "recompute")], [50, 98])
+        self.assertEqual(candidate_orders(fusion(8, 8, 8), "reuse"), candidate_orders(fusion(8, 8, 8), "recompute"))
+        self.assertEqual(sum(bool(order.lines) for order in candidate_orders(fusion(8, 8, 8), "reuse") if isinstance(order, BoxOrder)), 4 * 2)  # h[i, j] has two free axes.
+        # A supply with one free axis has no line: a line along it would be the whole statement.
+        one = Program({"i": 2, "k": 3, "j": 2}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                               Statement(Access("h", "i"), Access("W", "ij"), Access("z", "j"), "i")], ("z",))
+        self.assertFalse(any(order.lines for strategy in ("reuse", "recompute")
+                             for order in candidate_orders(one, strategy) if isinstance(order, BoxOrder)))
 
     def test_span_rejects_what_the_declaration_does_not_have(self):
         p = mttkrp(2, 2, 2, 2)

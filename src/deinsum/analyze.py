@@ -147,7 +147,7 @@ class Group:
     >>> from deinsum import gemm
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
     >>> group.statements, [access.name for access in group.projections], group.tile
-    (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None))
+    (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}))
     >>> group.bound.value, [cover.proposer for cover in group.covers]
     (39, ['vertex enumeration'])
     """
@@ -216,10 +216,12 @@ class Miss:
     A report returns a ``NoFit`` of these when none of its orders fits,
     which does not prove the program infeasible: only an update whose own
     distinct words exceed the capacity does. A box of side one fits
-    whenever one of its statement's updates fits, but the other statements
-    of the order each run as one group, so a report reaches this outcome
-    when such a group needs more words than the capacity, as the group
-    making all of MTTKRP's x does at four words.
+    whenever one of its statement's updates fits, and a statement with
+    several free axes runs in lines before the boxes (``BoxOrder.lines``),
+    but every other statement of the order runs as one group, so a report
+    reaches this outcome when such a group needs more words than the
+    capacity: in RI-TJ, V has one free axis and as one group holds every
+    D word until its last use.
 
     >>> from deinsum import gemm, replay, schedule_in_statement_order
     >>> p = gemm(2, 2, 2)
@@ -240,13 +242,17 @@ class NoFit:
     """Report that no generated order fits the capacity, which does not prove the program infeasible.
 
     >>> from deinsum import mttkrp
-    >>> outcome = analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False).candidate()
+    >>> analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False).candidate().order.label  # x in lines of j fits four words.
+    'u in boxes of i by 1, l by 2, x made in lines of j'
+    >>> from deinsum import Access, Program, Statement
+    >>> ritj = Program({"p": 8, "i": 8, "j": 8}, [
+    ...     Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+    ...     Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
+    >>> outcome = analyze_io(ritj, capacity=4, recomputation=False).candidate()  # V has one free axis, so it has no line.
     >>> isinstance(outcome, NoFit), len(outcome.misses)
-    (True, 10)
+    (True, 22)
     >>> [(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]]
-    [('statement order, store and release', 11), ('statement order, retain intermediates', 11), ('u in boxes of i by 1, l by 1', 6)]
-    >>> analyze_io(mttkrp(8, 2, 2, 2), capacity=4).candidate().order.label  # A rule permitting x again fits the one-word box.
-    'u in boxes of i by 1, l by 1, x made in the box, w held for jk'
+    [('statement order, store and release', 66), ('statement order, retain intermediates', 521), ('V in boxes of p by 1', 66)]
     """
 
     misses: tuple[Miss, ...]
@@ -389,7 +395,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     (12, 'compulsory floor', [('h',), ('score',), ('h', 'score')])
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> report.lower_bound, report.certificate.claimed, [g.tile for g in report.groups]
-    (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None)])
+    (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={})])
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
@@ -440,7 +446,7 @@ def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrd
 
     >>> from deinsum import gemm
     >>> _tile_order(gemm(8, 8, 8), "C", analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
-    BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None)
+    BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None, lines={})
     """
     if reference.branch != SOLVER or reference.inner_tile is None or not program.statement(name).reduction:
         return None
