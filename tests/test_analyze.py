@@ -175,34 +175,27 @@ class AnalyzeIoTests(unittest.TestCase):
         chosen = strict.candidate()
         self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                          ("reuse", "u in boxes of i by 4, l by 1, x made in the box, w held for jk", 52, 7, 40))
-        # Lines give the strict family an order where it had none. At eight rows and four words no statement order fits and
-        # no box that makes x again is offered there; under the default rule that one-by-one box was the only candidate, at
-        # 176 transfers and 128 updates. The stored one-by-two box with x in lines of j fits four words, repeats nothing and
-        # is selected under both rules with 132 transfers.
+    def test_a_stored_box_with_its_producer_in_lines_is_selected_where_nothing_else_fits(self):
+        # Lines give the compute-once family an order where it had none. At eight rows and four words no statement order fits
+        # and no box that makes x again is offered under the strict rule; under the default rule that one-by-one box was the
+        # only candidate, at 176 transfers and 128 updates. The stored one-by-two box with x in lines of j fits four words,
+        # repeats nothing and is selected under both rules with 132 transfers; replayed on ones at four words it is feasible.
         narrow = mttkrp(8, 2, 2, 2)
+        data = {"t": [[[1, 1], [1, 1]] for _ in range(8)], "v": [[1, 1], [1, 1]], "w": [[1, 1], [1, 1]]}
         strict = analyze_io(narrow, capacity=4, recomputation=False)
         self.assertFalse(any(isinstance(order, BoxOrder) and order.supply for order in strict.strategies[0].orders))
         for report in (strict, analyze_io(narrow, capacity=4)):
             chosen = report.candidate()
             self.assertEqual((chosen.strategy, chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
                              ("reuse", "u in boxes of i by 1, l by 2, x made in lines of j", 132, 4, narrow.work))
-        # No line helps where the statement before the boxes has one free axis: in RI-TJ, V as one group holds every D word
-        # (each is read at every p) and J as one group every accumulator (p is its outer loop), 66 words either way, so four
-        # words give the structured no-fit and its message under either rule.
-        report = analyze_io(ritj(8, 8), capacity=4)
-        outcome = report.candidate()
-        self.assertIsInstance(outcome, NoFit)
-        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
-                         [("statement order, store and release", 66), ("statement order, retain intermediates", 521), ("V in boxes of p by 1", 66)])
-        self.assertEqual(len(analyze_io(ritj(8, 8), capacity=4, recomputation=False).candidate().misses), 22)
-        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 66 words with D\[0,0\], D\[0,1\], .* resident; "):
-            report.candidate_trace()
+            run = replay(narrow, data, 4, report.candidate_trace(), recomputation=report.recomputation)
+            self.assertEqual((run.outputs, run.traffic, run.peak), ({"u": [[4, 4] for _ in range(8)]}, 132, 4))
 
     def test_an_unfamiliar_exponent_one_statement_reports_its_floor_and_replays_a_box(self):
         # RI-TJ's first statement, Eq. 9 of the RI paper with the transformed integrals supplied: V[p] = sum_{i,j} E[p,i,j] D[i,j].
         # At two auxiliaries and two AOs, E has 8 words, D 4 and V 2; 8 updates; compulsory traffic 14.
-        ritj = Program({"p": 2, "i": 2, "j": 2}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
-        report = analyze_io(ritj, capacity=3)
+        first = Program({"p": 2, "i": 2, "j": 2}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
+        report = analyze_io(first, capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (14, "compulsory floor", 14))
         (proof,) = report.certificate.groups
         self.assertEqual([(count.cover.exponent, count.value, count.cover.proposer) for count in proof.counts],
@@ -215,10 +208,10 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIsInstance(chosen, Candidate)
         self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak), ("V in boxes of p by 1", 18, 3))
         data = {"E": [[[p + 2 * i + 3 * j for j in range(2)] for i in range(2)] for p in range(2)], "D": [[i - j for j in range(2)] for i in range(2)]}
-        run = replay(ritj, data, 3, report.candidate_trace())
+        run = replay(first, data, 3, report.candidate_trace())
         self.assertEqual(run.outputs, {"V": [sum((p + 2 * i + 3 * j) * (i - j) for i in range(2) for j in range(2)) for p in range(2)]})
         self.assertEqual((run.traffic, run.peak), (18, 3))
-        self.assertIsInstance(analyze_io(ritj, capacity=2).candidate(), Infeasible)  # An update needs E, D and V.
+        self.assertIsInstance(analyze_io(first, capacity=2).candidate(), Infeasible)  # An update needs E, D and V.
         # At eight AOs and eight auxiliaries the half-weight cover counts two updates per phase at X=6: 3 marks in each of
         # ceil(512/2) - 1 = 255 full phases give 765, above the compulsory floor of 512 + 64 + 8 = 584 words.
         large = Program({"p": 8, "i": 8, "j": 8}, [Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij")], ("V",))
@@ -249,7 +242,7 @@ class AnalyzeIoTests(unittest.TestCase):
 
     def test_statement_groups_are_counted_together_and_the_strongest_count_is_claimed_with_its_regime(self):
         # Dense RI-TJ, Eq. 9 of the RI paper with the transformed integrals supplied: both statements read E and V has a reader
-        # per output. Each statement and the merged group have exponent one. At three words a capacity term stands above the
+        # per output. Each statement and the group of both have exponent one. At three words a capacity term stands above the
         # floor; from four words the floor is the answer; the report names the regime and the groups it considered.
         for capacity, bound, claimed, regime in [
             (3, 757, "phase count of V", "capacity-limited at this capacity"),
@@ -296,7 +289,7 @@ class AnalyzeIoTests(unittest.TestCase):
                       report.groups[0].explanation)
         # Each reference says which projections its data counts and which the pinned record's simplification drops: the terms
         # more than one degree below the highest, so the one-axis output p goes where a three-axis input leads, and nothing does
-        # in the merged reference. The sum of caps is stated with its alternative wherever it is stated.
+        # in the group's reference. The sum of caps is stated with its alternative wherever it is stated.
         self.assertIn("Data p*i*j + i*j + p counts every projection; the pinned record's simplification keeps p*i*j + i*j, dropping p.",
                       report.groups[0].explanation)
         self.assertIn("Data p*i*j + p + i*j counts every projection; the pinned record's simplification keeps p*i*j + i*j, dropping p.",
@@ -312,7 +305,17 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
                          (757, "phase count of V", 1))
         self.assertIsInstance(report.candidate(), NoFit)  # Nothing generated fits three words: V has one free axis, so no line.
-        # The merged group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
+        # Nor four: V as one group holds every D word (each is read at every p) and J as one group every accumulator (p is its
+        # outer loop), 66 words either way. The no-fit names each order's peak and the words resident at the first one's.
+        report = analyze_io(ritj(8, 8), capacity=4)
+        outcome = report.candidate()
+        self.assertIsInstance(outcome, NoFit)
+        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
+                         [("statement order, store and release", 66), ("statement order, retain intermediates", 521), ("V in boxes of p by 1", 66)])
+        self.assertEqual(len(analyze_io(ritj(8, 8), capacity=4, recomputation=False).candidate().misses), 22)
+        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 66 words with D\[0,0\], D\[0,1\], .* resident; "):
+            report.candidate_trace()
+        # The group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
         report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
         self.assertEqual([group.statements for group in report.groups], [("x",), ("u",), ("x", "u")])
         self.assertLess(report.groups[2].bound.value, report.groups[1].bound.value)  # Joining x to u counts less than u alone.

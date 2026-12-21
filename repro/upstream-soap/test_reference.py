@@ -117,7 +117,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].
-        # The consumer's reference maps onto its reply field for field, and the merged group's reference is the fused
+        # The consumer's reference maps onto its reply field for field, and the joined group's reference is the fused
         # statement's, with the reply's intensity, budget, tile and term. The product's reply answers a different question: upstream's data leaves out
         # the written x, so its term is below the traffic of writing x once, and the package derives the constant intensity.
         capacity = 8

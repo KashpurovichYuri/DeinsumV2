@@ -184,10 +184,17 @@ class PhaseCountTests(unittest.TestCase):
             run = replay(large, None, large.total_words, order.trace(large))
             self.assertEqual(run.updates, large.work)  # Nothing made twice: inside the group's scope.
             self.assertLessEqual(group_counts(large, ("x", "u"), run.peak)[0].value, run.traffic)
-        # Tiny exact optima: the group's count never exceeds the least traffic any legal strict trace attains.
-        self.assertLessEqual(group_counts(fusion(2, 2, 2), ("h", "y"), 6)[0].value, 14)
-        self.assertLessEqual(group_counts(mttkrp(2, 2, 2, 2), ("x", "u"), 11)[0].value, 20)
-        self.assertLessEqual(group_counts(ritj(2, 2), ("V", "J"), 10)[0].value, 16)
+        # Tiny exact optima: the group's count never exceeds the least traffic any legal strict trace attains. The exact
+        # search's attaining order at the compulsory-traffic threshold is replayed as that witness, under the strict rule.
+        matrix, tensor = [[1, 2], [3, 4]], [[[1, 2], [3, 4]], [[1, 2], [3, 4]]]
+        for p, group, data in [(fusion(2, 2, 2), ("h", "y"), {"T": tensor, "v": [1, 2], "w": [3, 4]}),
+                               (mttkrp(2, 2, 2, 2), ("x", "u"), {"t": tensor, "v": matrix, "w": matrix}),
+                               (ritj(2, 2), ("V", "J"), {"E": tensor, "D": matrix})]:
+            with self.subTest(group=group):
+                threshold = min_capacity_at_compulsory_traffic(p)
+                run = replay(p, data, threshold.capacity, emit_moves_for_grouped_updates(p, [threshold.order]), recomputation=False)
+                self.assertEqual((run.updates, run.traffic), (p.work, p.compulsory))
+                self.assertLessEqual(group_counts(p, group, threshold.capacity)[0].value, run.traffic)
         # A member without a certified cover leaves the group nothing to count it with.
         uncovered = Program({"n": 3}, [
             Statement(Access("a", ""), Access("b", ""), Access("score", ""), "n"),
