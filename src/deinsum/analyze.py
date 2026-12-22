@@ -16,12 +16,12 @@
 """
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import floor, prod
 
-from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, phase_bound
+from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, phase_bound, supply_counts
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
@@ -48,14 +48,24 @@ class GroupCertificate:
 
     A group of one statement has a count under each of its certified covers;
     a group of several has one under each combination of its members'
-    covers, whose caps are summed at the one budget. A tighter cap would
-    share that budget between the members, at the price of a share per
-    member fixed in advance, which no control needs.
+    covers, whose caps are summed at the one budget. Every count of
+    ``counts`` names a cover and needs each marked intermediate made once. A
+    final-output consumer of a reduction-free product of two inputs also
+    carries ``mixed``, its count for mixed supply, which needs no premise,
+    and ``phase_local``, which holds only under the premise its scope
+    states; neither names a cover, so neither is among ``counts``.
+    ``claim`` names the strongest count that covers every trace under a
+    rule, and never the phase-local one. A tighter cap would share that
+    budget between the members, at the price of a share per member fixed in
+    advance, which no control needs.
 
-    >>> from deinsum import gemm
+    >>> from deinsum import gemm, mttkrp
     >>> proof, = analyze_io(gemm(3, 3, 3), capacity=3).certificate.groups
     >>> (proof.statements, proof.work, proof.marked, [(c.value, c.budget) for c in proof.counts])
     (('C',), 27, (), [(39, 6)])
+    >>> proof = analyze_io(mttkrp(8, 8, 8, 8), capacity=8).certificate.groups[1]
+    >>> [(c.value, c.scope.covers(frozenset({'x'}))) for c in (proof.mixed, proof.phase_local)], proof.claim(frozenset({'x'}))[1]
+    ([(1551, True), (3212, False)], 'mixed count of u')
     """
 
     statements: tuple[str, ...]
@@ -64,6 +74,15 @@ class GroupCertificate:
     artificial: int
     scope: Scope
     counts: tuple[PhaseBound, ...]
+    mixed: PhaseBound | None = None
+    phase_local: PhaseBound | None = None
+
+    def claim(self, permitted: Set[str]) -> tuple[PhaseBound, str] | None:
+        """Return the strongest count that covers every trace under a rule permitting ``permitted`` to repeat, with its name."""
+        candidates = [(count, f"phase count of {_name(self.statements)}") for count in self.counts if count.scope.covers(permitted)]
+        if self.mixed is not None and self.mixed.scope.covers(permitted):
+            candidates.append((self.mixed, f"mixed count of {_name(self.statements)}"))
+        return max(candidates, key=lambda candidate: candidate[0].value, default=None)
 
 
 @dataclass(frozen=True)
@@ -197,7 +216,7 @@ class Strategy:
     >>> (reuse.lower_bound, dict(reuse.certificate.rule), reuse.hypotheses)
     (2498, {'x': False}, ("traces of this family make each x once, so the strict rule's counts cover them under the report's rule",))
     >>> again.lower_bound, dict(again.certificate.rule), again.hypotheses
-    (704, {'x': True}, ())
+    (1551, {'x': True}, ())
     """
 
     name: str
@@ -419,12 +438,12 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     permitted = resolve_rule(program, recomputation)
     rule = describe_rule(program, permitted)
     graph = symbolic_graph(program)
-    analyzed = tuple(_analyze_group(program, group, capacity, solver, permitted, graph) for group in candidate_groups(program))
-    every = _certificate(program, rule, analyzed, lambda entry: entry.every_trace)
+    analyzed = tuple(_analyze_group(program, group, capacity, solver, graph) for group in candidate_groups(program))
+    every = _certificate(program, rule, analyzed, permitted)
     # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
     # once; its premises carry that bound to the report's rule. The permitted family's certificate is the report's own.
-    reuse = _certificate(program, describe_rule(program, frozenset()), analyzed, lambda statement: True)
-    certificates = {"reuse": (reuse.lower_bound, _premises(analyzed), reuse), "recompute": (every.lower_bound, (), every)}
+    reuse = _certificate(program, describe_rule(program, frozenset()), analyzed, frozenset())
+    certificates = {"reuse": (reuse.lower_bound, _premises(analyzed, permitted), reuse), "recompute": (every.lower_bound, (), every)}
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     tiles = _tiles(entry.group for entry in analyzed)
     strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), *certificates[name]) for name in names)
@@ -434,35 +453,34 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
 
 @dataclass(frozen=True)
 class _Analyzed:
-    """Hold what one candidate group contributes to a report, and whether its strongest count covers every trace under the rule."""
+    """Hold what one candidate group contributes to a report."""
 
     group: Group
     certificate: GroupCertificate
     reference: SoapReference
-    every_trace: bool
-
-    @property
-    def strongest(self) -> PhaseBound | None:
-        """Return the group's strongest count, or None when it has none."""
-        return self.certificate.counts[0] if self.certificate.counts else None
 
 
 def _analyze_group(
-    program: Program, group: tuple[str, ...], capacity: int, solver, permitted: frozenset[str], graph: SymbolicGraph,
+    program: Program, group: tuple[str, ...], capacity: int, solver, graph: SymbolicGraph,
 ) -> _Analyzed:
     """Count one candidate group's phases under its certified covers and derive its continuous reference."""
     statements = tuple(program.statement(name) for name in group)
     counts = group_counts(program, group, capacity, solver=solver)
+    mixed = local = None
+    if len(group) == 1 and counts:
+        supplied = supply_counts(program, group[0], counts, capacity, solver=solver)
+        if supplied:
+            mixed, local = supplied
     marked = tuple(dict.fromkeys(access.name for statement in statements for access in statement.accesses if access.name in program.intermediates))
     strongest = counts[0] if counts else None
     certificate = GroupCertificate(group, sum(program.work_of(statement.output.name) for statement in statements), marked,
-                                   strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts)
+                                   strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts, mixed, local)
     reference, data = _reference(program, group, capacity, counts, graph, solver)
     covers = tuple(dict.fromkeys(cover for count in counts for cover in (count.covers or (count.cover,))))
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
                       _explain(program, certificate, reference, data, graph), covers, strongest,
                       _tile_order(program, group[0], reference) if len(group) == 1 else None)
-    return _Analyzed(described, certificate, reference, not any(tensor in permitted for tensor in marked))
+    return _Analyzed(described, certificate, reference)
 
 
 def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrder | None:
@@ -487,39 +505,43 @@ def _tiles(groups: Iterable[Group]) -> dict[str, BoxOrder]:
     return {group.tile.statement: group.tile for group in groups if group.tile is not None}
 
 
-def _premises(analyzed: tuple[_Analyzed, ...]) -> tuple[str, ...]:
+def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str, ...]:
     """State, once per intermediate, the premise each compute-once count needs from a trace outside the strict rule."""
     marked = tuple(dict.fromkeys(entry.certificate.marked for entry in analyzed
-                                 if entry.certificate.marked and not entry.every_trace))
+                                 if entry.certificate.marked and not entry.certificate.scope.covers(permitted)))
     return tuple(f"traces of this family make each {', '.join(tensors)} once, so the strict rule's counts cover them under "
                  "the report's rule" for tensors in marked)
 
 
-def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], covers) -> Certificate:
-    """Combine the compulsory floor with the strongest count of each group whose scope ``covers`` accepts, by maximum."""
+def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> Certificate:
+    """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
     stored = sum(program.tensors[name].size for name in program.outputs)
     floor_text = (f"every legal trace reads each word of {_joined(program.inputs)} once and stores each word of "
                   f"{_joined(program.outputs)} once: {compulsory} transfers")
     considered = f"Groups considered: {_names(tuple(entry.certificate.statements for entry in analyzed))}."
-    counted = [entry for entry in analyzed if entry.strongest is not None and covers(entry)]
-    best = max(counted, key=lambda entry: entry.strongest.value, default=None)
+    claims = []
+    for entry in analyzed:
+        claim = entry.certificate.claim(permitted)
+        if claim is not None:
+            claims.append((entry, claim))
+    best = max(claims, key=lambda pair: pair[1][0].value, default=None)
     groups = tuple(entry.certificate for entry in analyzed)
-    if best is None or best.strongest.value <= compulsory:
-        top = max(counted, key=lambda entry: entry.strongest.term, default=None)
-        largest = "" if top is None or top.strongest.term <= 0 else (
-            f"; the largest capacity term is {top.strongest.term} transfers at X={top.strongest.budget}, "
-            f"counted for {_name(top.certificate.statements)}")
+    if best is None or best[1][0].value <= compulsory:
+        top = max(claims, key=lambda pair: pair[1][0].term, default=None)
+        largest = "" if top is None or top[1][0].term <= 0 else (
+            f"; the largest capacity term is {top[1][0].term} transfers at X={top[1][0].budget}, "
+            f"counted for {_name(top[0].certificate.statements)}")
         explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
                        f"{floor_text[0].upper()}{floor_text[1:]}. No phase count above it holds for every trace under this rule"
                        f"{largest}. {COMBINED} {considered} {FALLBACK}")
         return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, "compulsory floor", groups, explanation)
-    claimed = f"phase count of {_name(best.certificate.statements)}"
+    count, claimed = best[1]
     explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
-                   f"traffic. The {claimed} gives {best.strongest.value} transfers, above the compulsory floor: "
+                   f"traffic. The {claimed} gives {count.value} transfers, above the compulsory floor: "
                    f"{floor_text}. {COMBINED} {considered} {FALLBACK}")
-    return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, best.strongest.value, claimed, groups, explanation)
+    return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, count.value, claimed, groups, explanation)
 
 
 def _product(axes: str) -> tuple[str, ...]:
@@ -903,7 +925,26 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
             proposers = _joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))
             text += (f" Also evaluated: {_shares(program, group, other)}, a term of at most {other.term} at X={other.budget}, "
                      f"proposed by {proposers}.")
+    if certificate.mixed is not None and certificate.phase_local is not None:
+        text += _supply_text(certificate)
     return text
+
+
+def _supply_text(certificate: GroupCertificate) -> str:
+    """Say how a consumer's updates are counted by supply class: the mixed count, then the phase-local count as conditional."""
+    mixed, local = certificate.mixed, certificate.phase_local
+    product = local.scope.phase_local.product
+    name = _name(certificate.statements)
+    text = (f" Mixed supply of {product}: a phase of {name}'s updates holds at most {mixed.cap} at X={mixed.budget}, those using "
+            f"{product} made in the phase and those using {product} made earlier each granted the whole budget, ")
+    if mixed.value > mixed.compulsory:
+        text += (f"so {mixed.budget - mixed.capacity} marks in each of {mixed.full_phases} full phases bound traffic below by "
+                 f"{mixed.value} transfers for {mixed.scope}, no product's creation being a mark. ")
+    else:
+        text += f"a term of at most {mixed.term}, which does not exceed the compulsory floor {mixed.compulsory}. "
+    return text + (f"Only with every consumed {product} made in its consumer's counting phase at X={local.budget} does a phase hold "
+                   f"at most {local.cap} of {name}'s updates, bounding traffic below by {local.value} for {local.scope}: a "
+                   "conditional count, claimed under no rule.")
 
 
 def _shares(program: Program, group: tuple[str, ...], count: PhaseBound) -> str:

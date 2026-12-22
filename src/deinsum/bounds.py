@@ -407,26 +407,50 @@ def phase_bounds(
     """
     if type(capacity) is not int or capacity < 3:
         raise ValueError("the three distinct words require capacity of at least three")
-    consumer = program.statement(statement)
     counts = cover_counts(program, statement, capacity, budget=budget, solver=solver)
     if not counts:
+        consumer = program.statement(statement)
         uncovered = "".join(axis for axis in program.axes[statement]
                             if all(axis not in access.axes for access in consumer.accesses))
         raise ValueError(f"statement does not admit a cover: no access of {statement} depends on axis {uncovered!r}")
-    bounds = [counts[0]]
+    return (counts[0], *supply_counts(program, statement, counts, capacity, budget=budget, solver=solver))
+
+
+def supply_counts(
+    program: Program, statement: str, counts: Sequence[PhaseBound], capacity: int, *, budget: int | None = None, solver=None,
+) -> tuple[PhaseBound, ...]:
+    """Count the phases of a consumer's two supply classes, the mixed count then the phase-local count, or nothing.
+
+    The first bullet of ``phase_bounds`` gives the statement's counts
+    (``counts``), whose covers cap the class of updates using a product made
+    in an earlier phase. A consumer that reads one reduction-free product of
+    two inputs beside one direct input and writes a final output also has its
+    updates using a product made in the phase bounded through the product's
+    factors (``_supply_classes``); each class evaluates the documented family
+    of certified covers of its roles, and the strongest term is kept. The
+    mixed count covers every legal trace under every rule, since no mark is a
+    product's creation; the phase-local count carries its premise as its
+    scope.
+
+    >>> from deinsum import mttkrp
+    >>> counts = cover_counts(mttkrp(8, 8, 8, 8), "u", 8)
+    >>> [(b.value, b.artificial) for b in supply_counts(mttkrp(8, 8, 8, 8), "u", counts, 8)]
+    [(1551, 0), (3212, 0)]
+    """
+    consumer = program.statement(statement)
     classes = _supply_classes(program, consumer)
     incoming_caps = [count.cover.cap(consumer.accesses) for count in counts if count.cover is not None]
     local_caps = _role_caps(program, statement, classes[1], solver) if classes is not None else ()
-    if classes is not None and local_caps and incoming_caps:
-        product = classes[0]
-        work = program.work_of(statement)
-        mixed = [phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE)
-                 for local in local_caps for incoming in incoming_caps]
-        bounds.append(max(mixed, key=lambda count: count.value))  # A tie keeps the family's least covers, which come first.
-        conditional = max((phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory) for local in local_caps),
-                          key=lambda count: count.value)
-        bounds.append(replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget))))
-    return tuple(bounds)
+    if classes is None or not local_caps or not incoming_caps:
+        return ()
+    product = classes[0]
+    work = program.work_of(statement)
+    mixed = [phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE)
+             for local in local_caps for incoming in incoming_caps]
+    conditional = max((phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory) for local in local_caps),
+                      key=lambda count: count.value)
+    # A tie keeps the family's least covers, which come first.
+    return max(mixed, key=lambda count: count.value), replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget)))
 
 
 def _supply_classes(

@@ -104,6 +104,10 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Scope** (`Scope`): The **traces** a count covers, as data on the count rather than a sentence: the **intermediates** a trace outside the **strict rule** must make once (`made_once`), and any phase-local premise with its product and budget (`PhaseLocal`). `Scope.covers` answers whether every legal trace under a rule satisfies the scope, the rule given as the names it permits to repeat: a count covers every trace under a rule when none of `made_once` is permitted and the scope carries no premise. A count with **artificial charges** must name what a trace makes once.
 
+**Mixed count** (`GroupCertificate.mixed`): The phase count of a consumer that bounds its updates of both **supply classes**, each granted the whole budget, the two floors summed. No mark is a product's creation, so it holds for every legal trace under every rule, and a report claims it under a rule that permits the product to repeat, where the compute-once count no longer covers every trace. At MTTKRP `8⁴` and `S=8` it is 1,551 at `X=19`.
+
+**Phase-local count** (`GroupCertificate.phase_local`): The **conditional bound** of a consumer that grants the whole budget to its updates using a **local product** alone. It is carried on the certificate with its **scope** and claimed under no rule; `phase_local_holds` tests a trace for its premise.
+
 **Augmented reads**: Real loads plus the specific creation charges in a **phase** argument. In the GEMM note, the first update of each output address counts as one augmented read without a load; its mandatory final store covers that charge when bounding total **traffic**.
 
 **Projection budget** ($X$): An upper bound on the sum of the specified **projection** sizes. In a **phase** proof, $S$ words at entry plus at most $X-S$ new charges cover those addresses if each was resident, loaded, or charged on creation; they need not all fit simultaneously.

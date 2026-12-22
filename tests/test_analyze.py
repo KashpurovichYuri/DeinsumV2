@@ -4,7 +4,8 @@ from fractions import Fraction
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, fusion, gemm,
+    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
+    candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
 
@@ -328,10 +329,32 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((fused.budget, fused.lengths, fused.leading_term), (20, (Fraction(1, 3), Fraction(1, 3), Fraction(1, 3), Fraction(2, 3)), (3072, 3072)))
         self.assertEqual(fused.intensity, (Fraction(4, 3), Fraction(4, 3)))  # S^(2/3)/3 at S=8.
         self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
-        self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (704, [2498, 704]))
+        self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (1551, [2498, 1551]))
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
                       "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
                       "no box of a member is derived from its tile.", report.groups[2].explanation)
+
+    def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
+        # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
+        # cannot be; under the strict rule the compute-once count is the stronger. The phase-local count is carried, never claimed.
+        report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (1551, "mixed count of u"))
+        for rule in (False, {}):
+            strict = analyze_io(mttkrp(8, 8, 8, 8), capacity=8, recomputation=rule)
+            self.assertEqual((strict.lower_bound, strict.certificate.claimed), (2498, "phase count of u"))
+        proof = report.certificate.groups[1]
+        self.assertEqual([(count.value, count.scope) for count in (proof.mixed, proof.phase_local)],
+                         [(1551, EVERY_TRACE), (3212, Scope(phase_local=PhaseLocal("x", 19)))])
+        self.assertIn("conditional", report.groups[1].explanation)
+        # A permission about another tensor leaves the count about x covering every trace under the rule.
+        x, u = mttkrp(8, 8, 8, 8).statements.values()
+        beside = Program(dict(i=8, j=8, k=8, l=8, n=4), (
+            x, u, Statement(Access("d", "in"), Access("e", "n"), Access("y", "i"), "n"),
+            Statement(Access("y", "i"), Access("m", "i"), Access("z", ""), "i")), ("u", "z"))
+        for rule, expected in (({"y": True}, (2498, "phase count of u")), ({"y": True, "x": True}, (1551, "mixed count of u"))):
+            with self.subTest(rule=rule):
+                other = analyze_io(beside, capacity=8, recomputation=rule)
+                self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
 
     def test_no_generated_order_fits_where_the_producer_has_one_free_axis(self):
         # RI-TJ at three and four words. V as one group holds every D word (each is read at every p) and J as one group every
@@ -545,7 +568,9 @@ class AnalyzeIoTests(unittest.TestCase):
 
     def test_the_report_alone_does_not_enumerate_the_declaration(self):
         report = analyze_io(mttkrp(10**6, 10**6, 10**6, 10**6), capacity=8)  # t has 10**18 words.
-        self.assertEqual(report.lower_bound, 10**18 + 3 * 10**12)
+        # The mixed count needs no premise and is claimed in place of the floor: 14 local and 15 incoming updates a phase at
+        # X = 19, so eleven marks in each of the ceil(10**24 / 29) - 1 full phases.
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (11 * ((10**24 + 6) // 29 - 1), "mixed count of u"))
         self.assertIn("t 1000000000000000000 words", report.groups[0].explanation)
 
     def test_a_negative_capacity_is_refused(self):
