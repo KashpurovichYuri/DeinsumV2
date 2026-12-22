@@ -4,7 +4,7 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
+    Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
 
@@ -142,6 +142,28 @@ class ScheduleTests(unittest.TestCase):
                 self.assertEqual(replay(p, data, capacity, retained).outputs, replay(p, data, capacity, released).outputs)
 
 
+    def test_the_family_offers_a_sequence_for_each_connected_group_whose_members_reduce(self):
+        # One sequence per combination of the members' sides, the members in declaration order, offered after the single boxes.
+        # RI-TJ's p, i and j by one to four give 64, of which exactly one fits three words; fusion's h and y give 8 at 2^3 and 64
+        # at 8^3. A group with a member that has no reduction, as MTTKRP's x, or no free axis to tile, gets none: that member
+        # runs whole, which a box of the other already does.
+        ritj = Program({"p": 8, "i": 8, "j": 8}, [
+            Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+            Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
+        orders = candidate_orders(ritj, "reuse")
+        self.assertEqual([isinstance(order, BoxSequence) for order in orders], [False] * 22 + [True] * 64)
+        fitting = [order.label for order in orders[22:] if replay(ritj, None, ritj.total_words, order.trace(ritj)).peak <= 3]
+        self.assertEqual(fitting, ["V in boxes of p by 1, then J in boxes of i by 1, j by 1"])
+        self.assertEqual(candidate_orders(ritj, "recompute")[-1].label, "V in boxes of p by 4, then J in boxes of i by 4, j by 4")
+        first = next(order for order in candidate_orders(fusion(2, 2, 2), "reuse") if isinstance(order, BoxSequence))
+        self.assertEqual(first.label, "h in boxes of i by 1, j by 1, then y in boxes of i by 1")
+        self.assertEqual([len([order for order in candidate_orders(p, "reuse") if isinstance(order, BoxSequence)])
+                          for p in (fusion(2, 2, 2), fusion(8, 8, 8), mttkrp(8, 8, 8, 8))], [8, 64, 0])
+        uncut = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k"),
+                                                  Statement(Access("C", "ij"), Access("W", "ij"), Access("s", ""), "ij")], ("s",))
+        self.assertFalse(any(isinstance(order, BoxSequence) for order in candidate_orders(uncut, "reuse")))
+
+
 class BoxUpdatesTest(unittest.TestCase):
     def test_box_overrunning_an_edge_is_clipped_and_stays_a_legal_order(self):
         p = mttkrp(3, 2, 2, 2)  # u[i,l]: three rows, two columns and four (j,k) steps each; all ones give 4 everywhere.
@@ -168,6 +190,33 @@ class BoxUpdatesTest(unittest.TestCase):
         ]:
             with self.subTest(statement=name, box=box, within_step=within), self.assertRaisesRegex(ValueError, message):
                 list(box_updates(p, name, box, within_step=within))
+
+
+    def test_a_sequence_boxes_each_member_in_turn(self):
+        # Dense RI-TJ: V in single-p boxes, then J in single-point boxes. Each box is one group, so V is stored once at the end
+        # of its boxes and read back by J's. The order needs three words where either statement as one group needs 64, repeats
+        # nothing, and so belongs to both strategies.
+        ritj = Program({"p": 8, "i": 8, "j": 8}, [
+            Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+            Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
+        order = BoxSequence((BoxOrder("V", {"p": 1}), BoxOrder("J", {"i": 1, "j": 1})))
+        self.assertEqual(order.label, "V in boxes of p by 1, then J in boxes of i by 1, j by 1")
+        ones = [[1] * 8 for _ in range(8)]
+        run = replay(ritj, {"E": [ones for _ in range(8)], "D": ones}, 3, order.trace(ritj))
+        self.assertEqual((run.outputs, run.traffic, run.peak, run.updates),
+                         ({"J": [[8 * 64] * 8 for _ in range(8)]}, 2120, 3, 1024))  # V[p] sums 64 ones; J sums eight of them.
+        self.assertEqual(stores_of("V", order.trace(ritj)), 8)  # Each V word once, not once per box that reads it.
+        # A member is a plain box: one that makes a supply again, runs lines or holds a span recomposes the statements around
+        # its boxes, and a sequence boxes at least two distinct statements.
+        with self.assertRaisesRegex(ValueError, "at least two statements"):
+            BoxSequence((BoxOrder("V", {"p": 1}),))
+        with self.assertRaisesRegex(ValueError, "each statement once"):
+            BoxSequence((BoxOrder("V", {"p": 1}), BoxOrder("V", {"p": 2})))
+        for member, other in ((BoxOrder("J", {"i": 1, "j": 1}, supply="V"), BoxOrder("V", {"p": 1})),
+                              (BoxOrder("J", {"i": 1, "j": 1}, lines={"V": "p"}), BoxOrder("V", {"p": 1})),
+                              (BoxOrder("V", {"p": 1}, hold={"E": "ij"}), BoxOrder("J", {"i": 1, "j": 1}))):
+            with self.subTest(member=member.label), self.assertRaisesRegex(ValueError, "plain boxes"):
+                BoxSequence((member, other))
 
 
 class SplitAndSpanTest(unittest.TestCase):
@@ -246,6 +295,7 @@ class SplitAndSpanTest(unittest.TestCase):
                                                Statement(Access("h", "i"), Access("W", "ij"), Access("z", "j"), "i")], ("z",))
         self.assertFalse(any(order.lines for strategy in ("reuse", "recompute")
                              for order in candidate_orders(one, strategy) if isinstance(order, BoxOrder)))
+
 
     def test_no_span_is_offered_where_a_statement_writing_the_tensor_lacks_its_axes(self):
         # The emitter holds every group of an order to a span, the statement that writes the spanned tensor included when it runs

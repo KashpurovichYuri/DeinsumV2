@@ -281,14 +281,12 @@ class NoFit:
     >>> analyze_io(mttkrp(8, 2, 2, 2), capacity=4, recomputation=False).candidate().order.label  # x in lines of j fits four words.
     'u in boxes of i by 1, l by 2, x made in lines of j'
     >>> from deinsum import Access, Program, Statement
-    >>> ritj = Program({"p": 8, "i": 8, "j": 8}, [
-    ...     Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-    ...     Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
-    >>> outcome = analyze_io(ritj, capacity=4, recomputation=False).candidate()  # V has one free axis, so it has no line.
+    >>> outer = Program({"k": 4, "l": 4}, [Statement(Access("A", "k"), Access("B", "l"), Access("s", ""), "kl")], ("s",))
+    >>> outcome = analyze_io(outer, capacity=5).candidate()  # The statement has no free axis to cut, so no box is offered.
     >>> isinstance(outcome, NoFit), len(outcome.misses)
-    (True, 22)
-    >>> [(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]]
-    [('statement order, store and release', 66), ('statement order, retain intermediates', 521), ('V in boxes of p by 1', 66)]
+    (True, 2)
+    >>> [(miss.order.label, miss.counted.peak) for miss in outcome.misses]
+    [('statement order, store and release', 6), ('statement order, retain intermediates', 6)]
     """
 
     misses: tuple[Miss, ...]

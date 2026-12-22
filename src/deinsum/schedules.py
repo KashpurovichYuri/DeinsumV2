@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from itertools import chain, combinations, product
 from typing import TypeVar
 
-from .graphs import symbolic_graph
+from .graphs import candidate_groups, symbolic_graph
 from .model import Move, Point, Program, Word
 from .replay import Replay, Rule, Values, _replay_with_permissions, replay, resolve_rule
 
@@ -425,10 +425,72 @@ class BoxOrder:
             yield point
 
 
+@dataclass(frozen=True)
+class BoxSequence:
+    """Visit each member of a connected group of statements box by box in declaration order, as one candidate order.
+
+    ``members`` holds one plain ``BoxOrder`` per statement of the group: a
+    box that stores what it reads, makes no supply again, runs no lines and
+    holds no span, since such a box recomposes the statements around its
+    own. Each member's boxes are groups of the emitter, the earlier
+    statement's before the later's, so an intermediate the later member
+    reads is stored once at the end of the earlier member's boxes and
+    loaded back by each box whose updates read it. No point repeats, so the
+    order belongs to both strategies. A statement as one group holds every
+    word its loop order reads across, where a box holds one update's or one
+    output word's, which is how the order fits a capacity that neither
+    member's whole statement fits. ``candidate_orders`` offers one per
+    combination of the members' sides for each connected group whose every
+    member reduces; the other groups get none, since a member left whole is
+    what a box of the other already runs.
+
+    >>> from deinsum import Access, Program, Statement, replay
+    >>> ritj = Program({"p": 8, "i": 8, "j": 8}, [
+    ...     Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
+    ...     Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
+    >>> order = BoxSequence((BoxOrder("V", {"p": 1}), BoxOrder("J", {"i": 1, "j": 1})))
+    >>> order.label
+    'V in boxes of p by 1, then J in boxes of i by 1, j by 1'
+    >>> replay(ritj, None, 3, order.trace(ritj))
+    Replay(outputs=None, reads=2048, writes=72, peak=3, updates=1024)
+    >>> BoxSequence((BoxOrder("V", {"p": 1}), BoxOrder("V", {"p": 2})))
+    Traceback (most recent call last):
+        ...
+    ValueError: a sequence boxes each statement once: V 2 times
+    >>> BoxSequence((BoxOrder("J", {"i": 1, "j": 1}, supply="V"), BoxOrder("V", {"p": 1})))
+    Traceback (most recent call last):
+        ...
+    ValueError: a sequence joins plain boxes, and 'J in boxes of i by 1, j by 1, V made in the box' does not
+    """
+
+    members: tuple[BoxOrder, ...]
+
+    def __post_init__(self) -> None:
+        """Check that at least two distinct statements are boxed, each by a plain box."""
+        names = [member.statement for member in self.members]
+        if len(names) < 2:
+            raise ValueError(f"a sequence boxes at least two statements, not {len(names)}")
+        repeated = [f"{name} {times} times" for name, times in Counter(names).items() if times > 1]
+        if repeated:
+            raise ValueError(f"a sequence boxes each statement once: {', '.join(repeated)}")
+        for member in self.members:
+            if member.supply is not None or member.lines or member.hold:
+                raise ValueError(f"a sequence joins plain boxes, and {member.label!r} does not")
+
+    @property
+    def label(self) -> str:
+        """Name the order by its members' labels, in the order they run."""
+        return ", then ".join(member.label for member in self.members)
+
+    def trace(self, program: Program) -> Iterator[Move | Point]:
+        """Make a fresh trace: each member's clipped boxes in turn, as consecutive groups of the emitter."""
+        return emit_moves_for_grouped_updates(program, chain.from_iterable(member.boxes(program) for member in self.members))
+
+
 # The strategies a report can offer, and the orders every declaration supports, in tie-breaking order.
 STRATEGIES = ("reuse", "recompute")
 STATEMENT_ORDERS = (StatementOrder(release=True), StatementOrder(release=False))
-Order = StatementOrder | BoxOrder
+Order = StatementOrder | BoxOrder | BoxSequence
 
 
 def box_sides(program: Program, name: str, reference: Mapping[str, int] | None = None) -> dict[str, tuple[int, ...]]:
@@ -544,6 +606,18 @@ def _nesting(program: Program, name: str, supply: str) -> str:
     return "".join(axis for axis in free if axis in access.axes) + "".join(axis for axis in free if axis not in access.axes)
 
 
+def _sequences(program: Program, reference: Mapping[str, BoxOrder]) -> Iterator[BoxSequence]:
+    """Yield each sequence of plain boxes over a connected group whose every member reduces, one per combination of their sides."""
+    for group in candidate_groups(program):
+        sides = {name: box_sides(program, name, reference[name].sides if name in reference else None)
+                 for name in group if program.statement(name).reduction}
+        if len(sides) == len(group) > 1 and all(sides.values()):  # Each member reduces and has a free axis to tile.
+            boxes = {name: [dict(zip(sides[name], lengths, strict=True)) for lengths in product(*sides[name].values())]
+                     for name in group}
+            for chosen in product(*(boxes[name] for name in group)):
+                yield BoxSequence(tuple(BoxOrder(name, box) for name, box in zip(group, chosen, strict=True)))
+
+
 def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrder] | None = None) -> tuple[Order, ...]:
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
@@ -561,10 +635,16 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     (``BoxOrder.lines``), one per free axis of that statement when it has
     more than one. A box that makes its supply again repeats work unless
     ``makes_once`` holds, so the recompute family gets all of them and the
-    reuse family only those that repeat nothing. A tie between candidates
-    goes to the earlier order.
+    reuse family only those that repeat nothing. Last, each connected
+    group of statements whose every member reduces (``candidate_groups``)
+    is visited by a ``BoxSequence``, one plain box per member in
+    declaration order, with every combination of the members' sides near
+    their reference tiles. A group with a member that does not reduce, or
+    has no free axis, gets none: that member runs whole, which a box of
+    the other statement already does. A tie between candidates goes to the
+    earlier order.
 
-    >>> from deinsum import gemm, mttkrp
+    >>> from deinsum import fusion, gemm, mttkrp
     >>> p = gemm(8, 8, 8)
     >>> orders = candidate_orders(p, "reuse", {"C": BoxOrder("C", {"i": 2, "j": 2})})
     >>> [order.label for order in orders][:4]
@@ -579,8 +659,11 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     ['u in boxes of i by 1, l by 1', 'u in boxes of i by 1, l by 1, x made in lines of j', 'u in boxes of i by 1, l by 1, x made in lines of k', 'u in boxes of i by 1, l by 1, x made in lines of l']
     >>> next(order.label for order in again if isinstance(order, BoxOrder) and order.supply)  # Then the same box making x again.
     'u in boxes of i by 1, l by 1, x made in the box'
-    >>> len(candidate_orders(q, "reuse"))  # The stored orders repeat nothing; no supplied box here makes x once.
+    >>> len(candidate_orders(q, "reuse"))  # The stored orders repeat nothing; no supplied box here makes x once. No sequence: x does not reduce.
     66
+    >>> sequences = [order.label for order in candidate_orders(fusion(2, 2, 2), "reuse") if isinstance(order, BoxSequence)]
+    >>> len(sequences), sequences[0], sequences[-1]
+    (8, 'h in boxes of i by 1, j by 1, then y in boxes of i by 1', 'h in boxes of i by 2, j by 2, then y in boxes of i by 2')
     >>> candidate_orders(p, "spill")
     Traceback (most recent call last):
         ...
@@ -605,6 +688,7 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
                     if strategy == "recompute" or makes_once(program, name, box, supply):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
+    orders.extend(_sequences(program, reference))
     return tuple(orders)
 
 

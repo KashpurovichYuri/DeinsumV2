@@ -378,20 +378,25 @@ class AnalyzeIoTests(unittest.TestCase):
                          (29, 29, 4096, 4096))
         self.assertEqual((mixed.budget - mixed.capacity) * mixed.full_phases - mixed.artificial, mixed.value)
 
-    def test_no_generated_order_fits_where_the_producer_has_one_free_axis(self):
-        # RI-TJ at three and four words. V as one group holds every D word (each is read at every p) and J as one group every
-        # accumulator (p is its outer loop), 66 words either way; V has one free axis, so no line runs before J's boxes, and
-        # nothing generated fits under either rule. The no-fit names each order's peak and the words resident at the first one's.
-        for capacity in (3, 4):
-            for rule in (True, False):
-                self.assertIsInstance(analyze_io(ritj(8, 8), capacity=capacity, recomputation=rule).candidate(), NoFit)
-        report = analyze_io(ritj(8, 8), capacity=4)
-        outcome = report.candidate()
-        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses[:3]],
-                         [("statement order, store and release", 66), ("statement order, retain intermediates", 521), ("V in boxes of p by 1", 66)])
-        self.assertEqual(len(analyze_io(ritj(8, 8), capacity=4, recomputation=False).candidate().misses), 22)
-        with self.assertRaisesRegex(ValueError, r"no generated order fits: statement order, store and release peaks at 66 words with D\[0,0\], D\[0,1\], .* resident; "):
-            report.candidate_trace()
+    def test_an_order_boxing_each_member_fits_where_one_boxed_statement_does_not(self):
+        # RI-TJ at three and four words. An order boxing one statement runs the other whole, and either whole needs 64 words, so
+        # nothing of that family fits. V in single-p boxes and then J in single-point boxes fits three words under either rule
+        # and replays the declared J; at four words six such orders fit and the best moves 1,608: p by 2 halves the reads of D
+        # and a J box of two halves the reads of V, the tie with i by 2, j by 1 going to the earlier order.
+        ones = [[1] * 8 for _ in range(8)]
+        for capacity, rule, traffic, peak, label in (
+                (3, True, 2120, 3, "V in boxes of p by 1, then J in boxes of i by 1, j by 1"),
+                (3, False, 2120, 3, "V in boxes of p by 1, then J in boxes of i by 1, j by 1"),
+                (4, True, 1608, 4, "V in boxes of p by 2, then J in boxes of i by 1, j by 2"),
+                (4, False, 1608, 4, "V in boxes of p by 2, then J in boxes of i by 1, j by 2")):
+            with self.subTest(capacity=capacity, recomputation=rule):
+                report = analyze_io(ritj(8, 8), capacity=capacity, recomputation=rule)
+                chosen = report.candidate()
+                self.assertIsInstance(chosen, Candidate)
+                self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak, chosen.counted.updates),
+                                 (label, traffic, peak, 1024))
+                self.assertEqual(replay(ritj(8, 8), {"E": [ones for _ in range(8)], "D": ones}, capacity, report.candidate_trace(),
+                                        recomputation=report.recomputation).outputs, {"J": [[512] * 8 for _ in range(8)]})
 
     def test_an_unread_intermediate_is_created_and_never_stored(self):
         # An intermediate that no statement reads is created and dropped: no order of the report stores it, under either rule
@@ -486,6 +491,10 @@ class AnalyzeIoTests(unittest.TestCase):
         outer = Program({"k": 4, "l": 4}, [Statement(Access("A", "k"), Access("B", "l"), Access("s", ""), "kl")], ("s",))
         report = analyze_io(outer, capacity=6)
         self.assertIsInstance(analyze_io(outer, capacity=5).candidate(), NoFit)
+        # Where nothing generated fits, a candidate trace is refused, naming each order's peak and the words resident there.
+        with self.assertRaisesRegex(ValueError, r"no candidate trace at 5 words: no generated order fits: statement order, store and "
+                                                r"release peaks at 6 words with A\[0\], B\[0\], B\[1\], B\[2\], B\[3\], s\[\] resident; "):
+            analyze_io(outer, capacity=5).candidate_trace()
         self.assertEqual((report.soap_reference[0].branch, report.groups[0].tile), ("solver", None))
         self.assertIn("of which kl is streamed in its stated order and not cut", report.groups[0].explanation)
         self.assertIn("no box is derived, the statement having no free axis to cut", report.groups[0].explanation)

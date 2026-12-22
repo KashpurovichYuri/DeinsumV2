@@ -25,14 +25,14 @@ from .kernels.mttkrp import (
 from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
 from .schedules import (
-    BOX_SIDE, STRATEGIES, BoxOrder, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
+    BOX_SIDE, STRATEGIES, BoxOrder, BoxSequence, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
     box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
     schedule_in_statement_order,
 )
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
-    "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
+    "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
