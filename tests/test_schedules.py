@@ -189,6 +189,25 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(len(named(plain)), len(plain))  # Labels and nestings identify the orders, so nothing hides in the comparison.
         self.assertEqual(sides(candidate_orders(p, "reuse", (own, fused)), True), {(8, l) for l in (1, 2, 3, 4, 7, 8)})
 
+    def test_the_family_offers_one_cut_box_per_tile_that_cuts_the_reduction(self):
+        # A reference box that cuts the reduction gives the family one order of that shape beside the supplied boxes its free
+        # sides reference, with no span variant. It belongs to both strategies when no point repeats and otherwise to recompute:
+        # i by 2 makes x again in each i-block, i by 8 makes every x once.
+        p = mttkrp(8, 8, 8, 8)
+        tile = BoxOrder("u", {"i": 2, "l": 2}, supply="x", reduction_sides={"k": 2})
+
+        def cuts(orders):
+            """Name the box orders that cut the reduction."""
+            return [order.label for order in orders if isinstance(order, BoxOrder) and order.reduction_sides]
+
+        both = candidate_orders(p, "recompute", (tile,))
+        self.assertEqual(cuts(both), ["u in boxes of i by 2, l by 2, x made in the block, k in blocks of 2"])
+        self.assertEqual(cuts(candidate_orders(p, "reuse", (tile,))), [])
+        self.assertEqual(len([order for order in both if isinstance(order, BoxOrder) and order.supply and not order.reduction_sides]), 16 * 4)
+        whole = BoxOrder("u", {"i": 8, "l": 2}, supply="x", reduction_sides={"k": 2})
+        for strategy in ("reuse", "recompute"):
+            self.assertEqual(cuts(candidate_orders(p, strategy, (whole,))), ["u in boxes of i by 8, l by 2, x made in the block, k in blocks of 2"])
+
 
 class BoxUpdatesTest(unittest.TestCase):
     def test_box_overrunning_an_edge_is_clipped_and_stays_a_legal_order(self):
@@ -243,6 +262,39 @@ class BoxUpdatesTest(unittest.TestCase):
                               (BoxOrder("V", {"p": 1}, hold={"E": "ij"}), BoxOrder("J", {"i": 1, "j": 1}))):
             with self.subTest(member=member.label), self.assertRaisesRegex(ValueError, "plain boxes"):
                 BoxSequence((member, other))
+
+    def test_a_box_cut_on_a_reduction_axis_runs_consecutive_blocks(self):
+        # u in boxes of i by 2, l by 2 making x in the block, with k cut by 2 at 8^4: each box runs its steps in 32 blocks of two
+        # k in each j, each block a group, so a partial u is stored at a block's end and loaded by the next. Sixteen boxes read
+        # 10 words a block and 4 partials a block but the first, and store 4: 16 * (32 * 14 + 4) = 9152 transfers for 6144
+        # updates, x made again in each of the four i-blocks, in 8 words where the uncut box needs 25 and moves 2,624: the cut
+        # trades traffic for peak. The steps of a word stay in order, so the cut is legal.
+        p = mttkrp(8, 8, 8, 8)
+        order = BoxOrder("u", {"i": 2, "l": 2}, supply="x", reduction_sides={"k": 2})
+        self.assertEqual(order.label, "u in boxes of i by 2, l by 2, x made in the block, k in blocks of 2")
+        run = replay(p, None, p.total_words, order.trace(p))
+        self.assertEqual((run.traffic, run.updates, run.peak), (9152, 6144, 8))
+        stored = BoxOrder("u", {"i": 2, "l": 2}, supply="x")
+        whole = replay(p, None, p.total_words, stored.trace(p))
+        self.assertEqual((whole.traffic, whole.peak), (2624, 25))
+        # At unequal extents the last block of k is clipped: k by 2 over five values gives blocks of two, two and one in each j,
+        # the first box's u updates reading (j, k) as below, and the result is the statement order's.
+        q = mttkrp(2, 2, 5, 2)
+        cut = BoxOrder("u", {"i": 1, "l": 1}, supply="x", reduction_sides={"k": 2})
+        data = {"t": [[[n, 2 * n, 3 * n, -n, n + 1] for n in range(2)] for _ in range(2)],
+                "v": [[1, -2], [3, 1]], "w": [[2, 1], [-1, 4], [0, 3], [5, -2], [1, 1]]}
+        self.assertEqual(replay(q, data, q.total_words, cut.trace(q)).outputs,
+                         replay(q, data, q.total_words, schedule_in_statement_order(q)).outputs)
+        self.assertEqual([point.indices[1:3] for point in points(cut.trace(q)) if point.statement == "u"][:10],
+                         [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4)])
+        # A block is a run of consecutive steps of the declared order, so one axis is cut at a time: with j and k both cut in
+        # blocks of two, or k cut as the outer loop, a word's steps would come 0, 2, 1, 3. A free axis is no reduction axis.
+        with self.assertRaisesRegex(ValueError, "one reduction axis"):
+            BoxOrder("u", {"i": 2, "l": 2}, reduction_sides={"j": 2, "k": 2})
+        with self.assertRaisesRegex(ValueError, "positive integers"):
+            BoxOrder("u", {"i": 2, "l": 2}, reduction_sides={"k": 0})
+        with self.assertRaisesRegex(ValueError, "reduction axis"):
+            list(BoxOrder("u", {"i": 2, "l": 2}, reduction_sides={"i": 2}).trace(p))
 
 
 class SplitAndSpanTest(unittest.TestCase):

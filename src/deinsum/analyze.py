@@ -180,18 +180,19 @@ class Group:
     the reference tile: a statement's own box for a group of one, and for
     a pair joined by one product that only its consumer reads, the box of
     that consumer making the product again, the fused tile read on the
-    consumer's free axes. Any other group of several proposes none: no
-    one of its boxes runs exactly its points.
+    consumer's free axes and cut on one of its reduction axes. Any other
+    group of several proposes none: no one of its boxes runs exactly its
+    points.
 
     >>> from deinsum import gemm, mttkrp
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
     >>> group.statements, [access.name for access in group.projections], group.tile
-    (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}))
+    (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}, reduction_sides={}))
     >>> group.bound.value, [cover.proposer for cover in group.covers]
     (39, ['vertex enumeration'])
     >>> report = analyze_io(mttkrp(8, 8, 8, 8), capacity=64)
-    >>> [(group.statements, group.tile) for group in report.groups]  # u's own tile is 8 by 8; the pair's reads 4 by 8 on i and l.
-    [(('x',), None), (('u',), BoxOrder(statement='u', sides={'i': 8, 'l': 8}, supply=None, hold={}, within_step=None, lines={})), (('x', 'u'), BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={}))]
+    >>> [(group.statements, group.tile) for group in report.groups]  # u's own tile is 8 by 8; the pair's reads 4 by 4 by 4 by 8 and cuts k.
+    [(('x',), None), (('u',), BoxOrder(statement='u', sides={'i': 8, 'l': 8}, supply=None, hold={}, within_step=None, lines={}, reduction_sides={})), (('x', 'u'), BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={}, reduction_sides={'k': 4}))]
     """
 
     statements: tuple[str, ...]
@@ -435,7 +436,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     (12, 'compulsory floor', [('h',), ('score',), ('h', 'score')])
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> report.lower_bound, report.certificate.claimed, [g.tile for g in report.groups]
-    (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={})])
+    (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}, reduction_sides={})])
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
@@ -494,15 +495,16 @@ def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, re
     and at most the extent. A group of several is boxed only when one of
     its boxes runs exactly its points: a pair joined by one product that
     only its consumer reads, boxed as that consumer making the product
-    again, the fused tile read on the consumer's free axes. The member
-    boxed needs a reduction to stream and a free axis to cut.
+    again, the fused tile read on the consumer's free axes and cut on one
+    of its reduction axes (``_cut``). The member boxed needs a reduction
+    to stream and a free axis to cut.
 
     >>> from deinsum import gemm, mttkrp
     >>> _tile_order(gemm(8, 8, 8), ("C",), symbolic_graph(gemm(8, 8, 8)), analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
-    BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None, lines={})
+    BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None, lines={}, reduction_sides={})
     >>> p = mttkrp(8, 8, 8, 8)
-    >>> _tile_order(p, ("x", "u"), symbolic_graph(p), analyze_io(p, capacity=64).soap_reference[2])  # The fused tile, 4 by 8 on i and l.
-    BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={})
+    >>> _tile_order(p, ("x", "u"), symbolic_graph(p), analyze_io(p, capacity=64).soap_reference[2])  # The fused tile, 4 by 4 by 4 by 8 on i, j, k, l.
+    BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={}, reduction_sides={'k': 4})
     """
     if reference.branch != SOLVER or reference.inner_tile is None:
         return None
@@ -525,8 +527,33 @@ def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, re
     free = list(program.free_axes(name))
     if not free:  # Every length of the tile streams in the reduction's order, so there is nothing to cut.
         return None
-    return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[reference.variables.index(axis)][1])))
-                           for axis in free}, supply=supply)
+    return BoxOrder(name, {axis: _side(program, reference, axis) for axis in free}, supply=supply,
+                    reduction_sides=_cut(program, name, reference) if supply is not None else {})
+
+
+def _side(program: Program, reference: SoapReference, axis: str) -> int:
+    """Read a reference tile's side on one axis: the floor of its enclosure's upper end, at least one and at most the extent."""
+    return max(1, min(program.extents[axis], floor(reference.inner_tile[reference.variables.index(axis)][1])))
+
+
+def _ranked_reduction(program: Program, name: str, reference: SoapReference) -> list[str]:
+    """Rank a statement's reduction axes by the reference tile's side on them, the first on ties, as the pinned code chooses the axis it streams."""
+    reduction = program.statement(name).reduction
+    return sorted(reduction, key=lambda axis: (-_side(program, reference, axis), reduction.index(axis)))
+
+
+def _cut(program: Program, name: str, reference: SoapReference) -> dict[str, int]:
+    """Name the one reduction axis a consumer's pair cuts, where the tile has a side above one on it: the largest after the axis that streams, the first on ties.
+
+    A SOAP tile streams the reduction axis with the largest side and tiles
+    the rest; a box cuts one axis at a time, the largest of those left.
+    >>> from deinsum import mttkrp
+    >>> p = mttkrp(8, 8, 8, 8)
+    >>> _cut(p, "u", analyze_io(p, capacity=8).soap_reference[2]), _cut(p, "u", analyze_io(p, capacity=64).soap_reference[2])
+    ({'k': 2}, {'k': 4})
+    """
+    ranked = _ranked_reduction(program, name, reference)
+    return {ranked[1]: _side(program, reference, ranked[1])} if len(ranked) > 1 and _side(program, reference, ranked[1]) > 1 else {}
 
 
 def _tiles(groups: Iterable[Group]) -> tuple[BoxOrder, ...]:
@@ -1004,6 +1031,11 @@ def _reference_text(
             boxed = "no box of a member is derived from its tile"
         else:  # The family takes a supplied box's sides near the pair's tile beside the member's own.
             boxed = f"the box of {box.statement} that makes {box.supply} again takes its sides near its tile and near {box.statement}'s own"
+            if box.reduction_sides:
+                ((axis, by),) = box.reduction_sides.items()
+                boxed += (f"; the tile also cuts {axis} by {by}, {_ranked_reduction(program, box.statement, reference)[0]} streaming as "
+                          f"the reduction axis with the largest side, and the family offers that box once, {box.supply} made in the "
+                          "block, where a single statement's tile streams its whole reduction")
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  f"the axes, and {boxed}")
     if reference.branch == SOLVER:

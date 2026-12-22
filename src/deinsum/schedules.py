@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import chain, combinations, product
+from math import prod
 from typing import TypeVar
 
 from .graphs import candidate_groups, symbolic_graph
@@ -170,7 +171,7 @@ def _within_span(uses: Sequence[tuple], position: int) -> bool:
 
 
 def box_updates(
-    program: Program, name: str, box: Mapping[str, Iterable[int]], *, within_step: str | None = None,
+    program: Program, name: str, box: Mapping[str, Iterable[int]], *, within_step: str | None = None, steps: Iterable[int] | None = None,
 ) -> Iterator[Point]:
     """Yield a statement's updates inside a clipped box of its free axes, one reduction step at a time.
 
@@ -179,7 +180,10 @@ def box_updates(
     the declared reduction order, and within a step the free axes nest in
     ``within_step``, outermost first (the declared order by default). Every
     output word receives its steps in order, so the result is a legal order
-    wherever the box lies. Only points are yielded: pass them to
+    wherever the box lies. ``steps`` names the reduction steps visited, in
+    that order: the whole reduction by default, or one block's run of
+    consecutive steps for a box that cuts the reduction
+    (``BoxOrder.reduction_sides``). Only points are yielded: pass them to
     ``emit_moves_for_grouped_updates`` for the moves.
 
     >>> from deinsum import mttkrp
@@ -195,7 +199,7 @@ def box_updates(
     if sorted(order) != sorted(free):
         raise ValueError(f"expected a permutation of the free axes {''.join(free)!r} of {name}")
     indices = [tuple(_inside(box[axis], program.extents[axis], axis)) for axis in order]
-    for step in range(program.reduction_lengths[name]):
+    for step in range(program.reduction_lengths[name]) if steps is None else steps:
         for values in product(*indices):
             coordinates = dict(zip(order, values, strict=True))
             yield program.producer(Word(name, tuple(coordinates[axis] for axis in statement.output.axes)), step)
@@ -300,6 +304,19 @@ class BoxOrder:
     emitter releases a group's words before the next. No point repeats, so
     the order belongs to both strategies.
 
+    ``reduction_sides`` cuts the reduction: one axis, with the side it is
+    cut by. A box's steps are then cut into blocks, each a run of
+    consecutive steps of the declared order, that many values of the axis
+    in each value of the axes outside it and the axes inside it whole, the
+    last block clipped at the extent; each block is a group of the
+    emitter, so a partial accumulator is stored at a block's end and
+    loaded by the next, and the supply, if any, is made in each block.
+    One axis at a time, because a block of two axes at once is no run of
+    consecutive steps: a word's steps would come out of order, and replay
+    would reject the order. Cutting the reduction trades traffic for
+    peak. The cut repeats no supply point, so it belongs to both
+    strategies exactly when the box does.
+
     >>> from deinsum import gemm, mttkrp, replay, store_x_then_tile_u
     >>> p = gemm(2, 3, 2)
     >>> order = BoxOrder("C", {"i": 1, "j": 2})
@@ -329,6 +346,15 @@ class BoxOrder:
     Traceback (most recent call last):
         ...
     ValueError: lines run a statement before the boxes; a box that makes x again does not run its statement
+    >>> cut = BoxOrder("u", {"i": 2, "l": 1}, supply="x", reduction_sides={"k": 2})  # k by 2 in each j; j has two values here.
+    >>> cut.label
+    'u in boxes of i by 2, l by 1, x made in the block, k in blocks of 2'
+    >>> replay(q, data, q.total_words, cut.trace(q))
+    Replay(outputs={'u': [[58, 39], [67, 49]]}, reads=32, writes=8, peak=5, updates=24)
+    >>> BoxOrder("u", {"i": 2, "l": 1}, reduction_sides={"j": 2, "k": 2})
+    Traceback (most recent call last):
+        ...
+    ValueError: a box cuts one reduction axis at a time, not j and k: a block is a run of consecutive steps of the declared order
     """
 
     statement: str
@@ -337,9 +363,10 @@ class BoxOrder:
     hold: Mapping[str, str] = field(default_factory=dict)  # A span per tensor; "" holds from first to last touch.
     within_step: str | None = None  # The nesting of the free axes inside a step; None is the declared order.
     lines: Mapping[str, str] = field(default_factory=dict)  # A statement run in lines before the boxes, by its line's free axis.
+    reduction_sides: Mapping[str, int] = field(default_factory=dict)  # The side cut on one reduction axis; empty streams every step.
 
     def __post_init__(self) -> None:
-        """Check that the sides are positive integers, the supply a name and each span and line a string."""
+        """Check that the sides are positive integers, the supply a name and each span, line and reduction side well formed."""
         if not self.sides or any(type(side) is not int or side < 1 for side in self.sides.values()):
             raise ValueError("box sides are positive integers, one per free axis of the statement")
         if self.supply is not None and (not isinstance(self.supply, str) or not self.supply):
@@ -348,13 +375,19 @@ class BoxOrder:
             raise ValueError("a span is a string of distinct axes; the empty string holds from first to last touch")
         if any(not isinstance(axis, str) or len(axis) != 1 for axis in self.lines.values()):
             raise ValueError("a line names one free axis of the statement it runs")
+        if len(self.reduction_sides) > 1:
+            raise ValueError(f"a box cuts one reduction axis at a time, not {' and '.join(self.reduction_sides)}: "
+                             "a block is a run of consecutive steps of the declared order")
+        if any(type(side) is not int or side < 1 for side in self.reduction_sides.values()):
+            raise ValueError("reduction sides are positive integers, one per axis cut")
 
     @property
     def label(self) -> str:
-        """Name the order by its statement, its side lengths, its supply, its lines and its spans."""
+        """Name the order by its statement, its side lengths, its supply, its blocks, its lines and its spans."""
         parts = [f"{self.statement} in boxes of " + ", ".join(f"{axis} by {side}" for axis, side in self.sides.items())]
         if self.supply is not None:
-            parts.append(f"{self.supply} made in the box")
+            parts.append(f"{self.supply} made in {'the block' if self.reduction_sides else 'the box'}")
+        parts += [f"{axis} in blocks of {side}" for axis, side in self.reduction_sides.items()]
         parts += [f"{name} made in lines of {axis}" for name, axis in self.lines.items()]
         parts += [f"{tensor} held for {axes}" for tensor, axes in self.hold.items() if axes]  # The empty span narrows nothing.
         return ", ".join(parts)
@@ -399,17 +432,39 @@ class BoxOrder:
                                    for axis in program.free_axes(name)}).boxes(program)
 
     def boxes(self, program: Program) -> Iterator[tuple[Point, ...]]:
-        """Yield each clipped box's updates, tiling the free axes from zero in steps of the sides."""
+        """Yield each clipped box's groups, tiling the free axes from zero in steps of the sides: one group, or one per block of a cut reduction."""
         free = list(program.free_axes(self.statement))
         if set(self.sides) != set(free):
             raise ValueError(f"expected a box over the free axes {''.join(free)!r} of {self.statement}")
         for starts in product(*(range(0, program.extents[axis], self.sides[axis]) for axis in free)):
             box = {axis: range(start, start + self.sides[axis]) for axis, start in zip(free, starts, strict=True)}
-            yield tuple(self._box_group(program, box))
+            for steps in self.blocks(program):
+                yield tuple(self._box_group(program, box, steps))
 
-    def _box_group(self, program: Program, box: Mapping[str, range]) -> Iterator[Point]:
-        """Yield one box's updates, making each word of the supply that they read once before its first reader."""
-        updates = box_updates(program, self.statement, box, within_step=self.within_step)
+    def blocks(self, program: Program) -> Iterator[range]:
+        """Yield the runs of reduction steps a box visits as groups: the whole reduction, or one axis cut into runs of its side in each value of the axes outside it, the axes inside it whole."""
+        reduction = program.statement(self.statement).reduction
+        whole = range(program.reduction_lengths[self.statement])
+        if not self.reduction_sides:
+            yield whole
+            return
+        ((axis, side),) = self.reduction_sides.items()
+        if axis not in reduction:
+            raise ValueError(f"expected a reduction axis of {self.statement}, not {axis!r}: it reduces over {reduction!r}")
+        at = reduction.index(axis)
+        extents = program.extents
+        inside = prod(extents[inner] for inner in reduction[at + 1:])  # The steps one value of the cut axis spans.
+        for outside in product(*(range(extents[outer]) for outer in reduction[:at])):
+            base = 0
+            for outer, value in zip(reduction[:at], outside, strict=True):
+                base = base * extents[outer] + value
+            start_of = base * extents[axis] * inside
+            for start in range(0, extents[axis], side):
+                yield range(start_of + start * inside, start_of + min(extents[axis], start + side) * inside)
+
+    def _box_group(self, program: Program, box: Mapping[str, range], steps: range) -> Iterator[Point]:
+        """Yield one group's updates over a run of steps, making each word of the supply that they read once before its first reader."""
+        updates = box_updates(program, self.statement, box, within_step=self.within_step, steps=steps)
         if self.supply is None:
             yield from updates
             return
@@ -645,7 +700,11 @@ def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] 
     (``BoxOrder.lines``), one per free axis of that statement when it has
     more than one. A box that makes its supply again repeats work unless
     ``makes_once`` holds, so the recompute family gets all of them and the
-    reuse family only those that repeat nothing. Last, each connected
+    reuse family only those that repeat nothing. A reference box that cuts
+    the reduction (``BoxOrder.reduction_sides``) gives one more order of
+    its own shape, its supply made in each block and with no span
+    variant, to both strategies when no point repeats. Last, each
+    connected
     group of statements whose every member reduces (``candidate_groups``)
     is visited by a ``BoxSequence``, one plain box per member in
     declaration order, with every combination of the members' sides near
@@ -707,6 +766,11 @@ def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] 
                             strategy == "recompute" or makes_once(program, name, box, supply)):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
+            for tile in tiles:  # The one cut order: a reference box that cuts the reduction, in its own shape and with no span variant.
+                if tile.statement == name and tile.reduction_sides and tile.supply in dict(nestings) and (
+                        strategy == "recompute" or makes_once(program, name, tile.sides, tile.supply)):
+                    orders.append(BoxOrder(name, tile.sides, supply=tile.supply, reduction_sides=tile.reduction_sides,
+                                           within_step=dict(nestings)[tile.supply]))
     orders.extend(_sequences(program, own))
     return tuple(orders)
 

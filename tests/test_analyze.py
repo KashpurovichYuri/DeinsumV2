@@ -152,16 +152,17 @@ class AnalyzeIoTests(unittest.TestCase):
         # The family selects that order as best in the supplied family: at 8 by 3 by 3 by 3, where it replays in two
         # seconds, it wins at seven and eight words, and at nine words a box that holds nothing wins with fewer transfers.
         # The family holds the two statement orders and twelve boxes, each stored whole and in three lines of x and made again
-        # under four spans: t[i,j,k] is read within one step, so v and w are the tensors a span can narrow.
+        # under four spans: t[i,j,k] is read within one step, so v and w are the tensors a span can narrow. The recompute family
+        # also holds the pair's tile as an order once its side on k floors above one, at eight words and not at seven.
         q = mttkrp(8, 3, 3, 3)
         ones = [[1] * 3 for _ in range(3)]
         data = {"t": [[[1] * 3 for _ in range(3)] for _ in range(8)], "v": ones, "w": ones}
         held = "u in boxes of i by 4, l by 1, x made in the box, w held for jk"
-        for capacity, label, traffic, peak, updates in [(7, held, 312, 7, 270), (8, held, 312, 7, 270),
-                                                        (9, "u in boxes of i by 3, l by 1, x made in the box", 294, 9, 297)]:
+        for capacity, label, traffic, peak, updates, again in [(7, held, 312, 7, 270, 98), (8, held, 312, 7, 270, 99),
+                                                              (9, "u in boxes of i by 3, l by 1, x made in the box", 294, 9, 297, 99)]:
             with self.subTest(capacity=capacity):
                 report = analyze_io(q, capacity=capacity)
-                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [50, 98])  # Every supplied box repeats x here.
+                self.assertEqual([len(strategy.orders) for strategy in report.strategies], [50, again])  # Every supplied box repeats x here.
                 self.assertEqual(next(order for order in report.strategies[1].orders if isinstance(order, BoxOrder) and order.supply).within_step, "li")
                 chosen = report.candidate()
                 self.assertIsInstance(chosen, Candidate)
@@ -335,24 +336,50 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (1551, [2498, 1551]))
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
                       "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
-                      "the box of u that makes x again takes its sides near its tile and near u's own.", report.groups[2].explanation)
+                      "the box of u that makes x again takes its sides near its tile and near u's own; the tile also cuts k by 2, j "
+                      "streaming as the reduction axis with the largest side, and the family offers that box once, x made in the "
+                      "block, where a single statement's tile streams its whole reduction.", report.groups[2].explanation)
+
+    def test_a_pair_whose_tile_cuts_the_reduction_gets_that_box_once(self):
+        # MTTKRP at 8^4 and eight words. The pair's tile is 2 on every axis; the pinned code streams the reduction axis with the
+        # largest side, the first on ties, so j streams and k is cut by 2. The recompute family offers that box once and the
+        # reuse family not at all, i by 2 making x again in each i-block. Replayed, it is legal at 9,152 transfers for 6,144
+        # updates, a departure the explanation states: every other box streams the reduction whole.
+        p = mttkrp(8, 8, 8, 8)
+        report = analyze_io(p, capacity=8)
+
+        def cuts(orders):
+            """Name the box orders that cut the reduction."""
+            return [order for order in orders if isinstance(order, BoxOrder) and order.reduction_sides]
+
+        self.assertEqual([cuts(strategy.orders) for strategy in report.strategies],
+                         [[], [BoxOrder("u", {"i": 2, "l": 2}, supply="x", within_step="li", reduction_sides={"k": 2})]])  # Nested as a supplied box.
+        run = replay(p, None, p.total_words, cuts(report.strategies[1].orders)[0].trace(p))
+        self.assertEqual((run.traffic, run.updates), (9152, 6144))
+        data = {"t": [[[((i + 1) * (j + 2) + k) % 7 - 3 for k in range(8)] for j in range(8)] for i in range(8)],
+                "v": [[(j - l) % 5 - 2 for l in range(8)] for j in range(8)], "w": [[(k + 2 * l) % 6 - 3 for l in range(8)] for k in range(8)]}
+        self.assertEqual(replay(p, data, run.peak, cuts(report.strategies[1].orders)[0].trace(p)).outputs,
+                         replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
 
     def test_a_pair_with_a_tile_proposes_the_supplied_box_of_its_consumer(self):
         # MTTKRP at 8^4. The pair's fused tile is read on u's free axes: 2 by 2 at eight words and 4 by 8 at sixty-four, where
         # u's own tile is 2 by 2 and 8 by 8. The report hands both tiles to the family, so at sixty-four words a stored box tries
         # one to four, seven and eight and a supplied box those and five; at eight words both tiles give one to four and no
-        # order changes. A pair whose product is a final output, or has a reader outside the pair, proposes no box.
-        for capacity, own, fused, supplied, stored in ((8, {"i": 2, "l": 2}, {"i": 2, "l": 2}, [1, 2, 3, 4], [1, 2, 3, 4]),
-                                                       (64, {"i": 8, "l": 8}, {"i": 4, "l": 8}, [1, 2, 3, 4, 5, 7, 8], [1, 2, 3, 4, 7, 8])):
+        # order changes. The pair's tile also cuts k, as the tile of two statements can. A pair whose product is a final output,
+        # or has a reader outside the pair, proposes no box.
+        for capacity, own, fused, cut, supplied, stored in ((8, {"i": 2, "l": 2}, {"i": 2, "l": 2}, {"k": 2}, [1, 2, 3, 4], [1, 2, 3, 4]),
+                                                            (64, {"i": 8, "l": 8}, {"i": 4, "l": 8}, {"k": 4}, [1, 2, 3, 4, 5, 7, 8], [1, 2, 3, 4, 7, 8])):
             with self.subTest(capacity=capacity):
                 report = analyze_io(mttkrp(8, 8, 8, 8), capacity=capacity)
                 self.assertEqual([group.tile for group in report.groups],
-                                 [None, BoxOrder("u", own), BoxOrder("u", fused, supply="x")])
+                                 [None, BoxOrder("u", own), BoxOrder("u", fused, supply="x", reduction_sides=cut)])
                 boxes = [order for order in report.strategies[1].orders if isinstance(order, BoxOrder)]
                 self.assertEqual([sorted({order.sides["i"] for order in boxes if bool(order.supply) == kind}) for kind in (True, False)],
                                  [supplied, stored])
         self.assertIn("its work is the product of all the axes, and the box of u that makes x again takes its sides near its tile and "
-                      "near u's own.", analyze_io(mttkrp(8, 8, 8, 8), capacity=64).groups[2].explanation)
+                      "near u's own; the tile also cuts k by 4, j streaming as the reduction axis with the largest side, and the "
+                      "family offers that box once, x made in the block, where a single statement's tile streams its whole reduction.",
+                      analyze_io(mttkrp(8, 8, 8, 8), capacity=64).groups[2].explanation)
         joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
                                                    Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
         self.assertIsNone(analyze_io(joined, capacity=64).groups[2].tile)  # C is a final output.
