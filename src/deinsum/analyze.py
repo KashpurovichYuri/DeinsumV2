@@ -26,7 +26,7 @@ from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, Rule, describe_rule, resolve_rule
-from .schedules import STRATEGIES, BoxOrder, StatementOrder, candidate_orders, least_cost, replay_candidates
+from .schedules import STRATEGIES, BoxOrder, StatementOrder, box_supplies, candidate_orders, least_cost, replay_candidates
 from .schedules import Order
 
 # The branches upstream's ``SoapStatement.solve`` returns through, named as its recorder names them.
@@ -177,15 +177,21 @@ class Group:
     once: the statement's own for a group of one statement, and for several
     every cover of every combination of theirs. ``bound`` is the strongest
     count or ``None`` without a cover. ``tile`` is the integer box nearest
-    the reference tile of a group of one statement; a group of several
-    proposes none.
+    the reference tile: a statement's own box for a group of one, and for
+    a pair joined by one product that only its consumer reads, the box of
+    that consumer making the product again, the fused tile read on the
+    consumer's free axes. Any other group of several proposes none: no
+    one of its boxes runs exactly its points.
 
-    >>> from deinsum import gemm
+    >>> from deinsum import gemm, mttkrp
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
     >>> group.statements, [access.name for access in group.projections], group.tile
     (('C',), ['A', 'B', 'C'], BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}))
     >>> group.bound.value, [cover.proposer for cover in group.covers]
     (39, ['vertex enumeration'])
+    >>> report = analyze_io(mttkrp(8, 8, 8, 8), capacity=64)
+    >>> [(group.statements, group.tile) for group in report.groups]  # u's own tile is 8 by 8; the pair's reads 4 by 8 on i and l.
+    [(('x',), None), (('u',), BoxOrder(statement='u', sides={'i': 8, 'l': 8}, supply=None, hold={}, within_step=None, lines={})), (('x', 'u'), BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={}))]
     """
 
     statements: tuple[str, ...]
@@ -475,32 +481,57 @@ def _analyze_group(
                                    strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts, mixed, local)
     reference, data = _reference(program, group, capacity, counts, graph, solver)
     covers = tuple(dict.fromkeys(cover for count in counts for cover in (count.covers or (count.cover,))))
+    tile = _tile_order(program, group, graph, reference)
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
-                      _explain(program, certificate, reference, data, graph), covers, strongest,
-                      _tile_order(program, group[0], reference) if len(group) == 1 else None)
+                      _explain(program, certificate, reference, data, graph, tile), covers, strongest, tile)
     return _Analyzed(described, certificate, reference)
 
 
-def _tile_order(program: Program, name: str, reference: SoapReference) -> BoxOrder | None:
-    """Propose the integer box nearest the continuous reference: each tile length floored and clipped, on a statement with a reduction.
+def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:
+    """Propose the integer box nearest the continuous reference: a statement's own box, or the supplied box of the one member that makes the pair's product again.
 
-    >>> from deinsum import gemm
-    >>> _tile_order(gemm(8, 8, 8), "C", analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
+    Each length is the floor of its enclosure's upper end, at least one
+    and at most the extent. A group of several is boxed only when one of
+    its boxes runs exactly its points: a pair joined by one product that
+    only its consumer reads, boxed as that consumer making the product
+    again, the fused tile read on the consumer's free axes. The member
+    boxed needs a reduction to stream and a free axis to cut.
+
+    >>> from deinsum import gemm, mttkrp
+    >>> _tile_order(gemm(8, 8, 8), ("C",), symbolic_graph(gemm(8, 8, 8)), analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
     BoxOrder(statement='C', sides={'i': 2, 'j': 2}, supply=None, hold={}, within_step=None, lines={})
+    >>> p = mttkrp(8, 8, 8, 8)
+    >>> _tile_order(p, ("x", "u"), symbolic_graph(p), analyze_io(p, capacity=64).soap_reference[2])  # The fused tile, 4 by 8 on i and l.
+    BoxOrder(statement='u', sides={'i': 4, 'l': 8}, supply='x', hold={}, within_step=None, lines={})
     """
-    if reference.branch != SOLVER or reference.inner_tile is None or not program.statement(name).reduction:
+    if reference.branch != SOLVER or reference.inner_tile is None:
         return None
+    supply = None
+    if len(group) == 1:
+        name = group[0]
+        if not program.statement(name).reduction:
+            return None
+    else:
+        if len(group) != 2:  # Only a pair has a box, the supplied one, that runs exactly its points; a larger group's members pair off.
+            return None
+        inside = _internal(program, group, graph)
+        if len(inside) != 1:
+            return None
+        supply = inside[0]
+        readers = [member for member in group if supply in (program.statement(member).left.name, program.statement(member).right.name)]
+        if len(readers) != 1 or supply not in box_supplies(program, readers[0]):
+            return None  # No box makes again a final output, or a product another statement reads.
+        name = readers[0]
     free = list(program.free_axes(name))
     if not free:  # Every length of the tile streams in the reduction's order, so there is nothing to cut.
         return None
-    # Each length is the floor of its enclosure's upper end, at least one and at most the extent.
-    return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[program.axes[name].index(axis)][1])))
-                           for axis in free})
+    return BoxOrder(name, {axis: max(1, min(program.extents[axis], floor(reference.inner_tile[reference.variables.index(axis)][1])))
+                           for axis in free}, supply=supply)
 
 
-def _tiles(groups: Iterable[Group]) -> dict[str, BoxOrder]:
-    """Map each statement to the box nearest its reference tile, for those with one."""
-    return {group.tile.statement: group.tile for group in groups if group.tile is not None}
+def _tiles(groups: Iterable[Group]) -> tuple[BoxOrder, ...]:
+    """List the box nearest each group's reference tile, for the groups with one; a box names the statement and supply it refers to."""
+    return tuple(group.tile for group in groups if group.tile is not None)
 
 
 def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str, ...]:
@@ -857,7 +888,9 @@ def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) ->
     return "Projected words: " + "; ".join(said) + "."
 
 
-def _explain(program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph) -> str:
+def _explain(
+    program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph, box: BoxOrder | None,
+) -> str:
     """Explain one group's counts, the certified covers and the reference, with declared names."""
     group = certificate.statements
     floor = program.compulsory
@@ -868,7 +901,7 @@ def _explain(program: Program, certificate: GroupCertificate, reference: SoapRef
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
     head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
-    return f"{head}{_reference_text(program, certificate, reference, data, graph)} {end}"
+    return f"{head}{_reference_text(program, certificate, reference, data, graph, box)} {end}"
 
 
 def _uncovered(program: Program, group: tuple[str, ...]) -> str:
@@ -959,16 +992,20 @@ def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, .
 
 
 def _reference_text(
-    program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph,
+    program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph, box: BoxOrder | None,
 ) -> str:
-    """Say what the continuous reference gives, what the reference of a fused statement leaves out, and what the pinned code keeps of the data."""
+    """Say what the continuous reference gives, what the reference of a fused statement leaves out, which box takes its tile, and what the pinned code keeps of the data."""
     group = certificate.statements
     fused = ""
-    if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; its tile boxes no member.
+    if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; one box of a pair runs exactly its points.
         omitted = _internal(program, group, graph)
         leaves = "nothing the group produces" if not omitted else f"{_joined(omitted)}, produced inside the group and read by no statement outside it"
+        if box is None:
+            boxed = "no box of a member is derived from its tile"
+        else:  # The family takes a supplied box's sides near the pair's tile beside the member's own.
+            boxed = f"the box of {box.statement} that makes {box.supply} again takes its sides near its tile and near {box.statement}'s own"
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
-                 "the axes, and no box of a member is derived from its tile")
+                 f"the axes, and {boxed}")
     if reference.branch == SOLVER:
         tile = "no attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")

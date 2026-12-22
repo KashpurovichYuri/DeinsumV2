@@ -163,6 +163,32 @@ class ScheduleTests(unittest.TestCase):
                                                   Statement(Access("C", "ij"), Access("W", "ij"), Access("s", ""), "ij")], ("s",))
         self.assertFalse(any(isinstance(order, BoxSequence) for order in candidate_orders(uncut, "reuse")))
 
+    def test_a_supplied_box_takes_sides_near_both_its_own_tile_and_the_fused_tile(self):
+        # MTTKRP at 8^4, with u's own tile 8 by 8 and the pair's fused tile 4 by 8 on u's free axes. A stored box tries one to
+        # four, seven and eight, as near u's own tile; a supplied box, making x again, tries those and the fused tile's
+        # neighbourhood, one to five on i. A reference adds sides and removes none: no order leaves when either tile is added,
+        # and the reuse family keeps every box that makes x once, i by 8.
+        p = mttkrp(8, 8, 8, 8)
+        own, fused = BoxOrder("u", {"i": 8, "l": 8}), BoxOrder("u", {"i": 4, "l": 8}, supply="x")
+
+        def sides(orders, supplied):
+            """Keep the side pairs of the box orders of one kind, supplied or stored."""
+            return {(o.sides["i"], o.sides["l"]) for o in orders if isinstance(o, BoxOrder) and bool(o.supply) == supplied}
+
+        def named(orders):
+            """Identify each order by its label and the nesting its label leaves out."""
+            return {(order.label, getattr(order, "within_step", None)) for order in orders}
+
+        near_own = {(i, l) for i in (1, 2, 3, 4, 7, 8) for l in (1, 2, 3, 4, 7, 8)}
+        plain, alone, both = (candidate_orders(p, "recompute", tiles) for tiles in (None, (own,), (own, fused)))
+        self.assertEqual((sides(plain, True), sides(alone, True), sides(both, True)),
+                         ({(i, l) for i in range(1, 5) for l in range(1, 5)}, near_own, near_own | {(5, l) for l in (1, 2, 3, 4, 7, 8)}))
+        self.assertEqual((sides(plain, False), sides(alone, False), sides(both, False)),
+                         ({(i, l) for i in range(1, 5) for l in range(1, 5)}, near_own, near_own))
+        self.assertTrue(named(plain) <= named(alone) <= named(both))
+        self.assertEqual(len(named(plain)), len(plain))  # Labels and nestings identify the orders, so nothing hides in the comparison.
+        self.assertEqual(sides(candidate_orders(p, "reuse", (own, fused)), True), {(8, l) for l in (1, 2, 3, 4, 7, 8)})
+
 
 class BoxUpdatesTest(unittest.TestCase):
     def test_box_overrunning_an_edge_is_clipped_and_stays_a_legal_order(self):

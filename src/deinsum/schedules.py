@@ -606,11 +606,15 @@ def _nesting(program: Program, name: str, supply: str) -> str:
     return "".join(axis for axis in free if axis in access.axes) + "".join(axis for axis in free if axis not in access.axes)
 
 
-def _sequences(program: Program, reference: Mapping[str, BoxOrder]) -> Iterator[BoxSequence]:
+def _beside(*tried: Mapping[str, tuple[int, ...]]) -> dict[str, tuple[int, ...]]:
+    """Union the side lengths tried per free axis, ascending, so that a reference adds sides and removes none."""
+    return {axis: tuple(sorted({side for table in tried for side in table[axis]})) for axis in tried[0]}
+
+
+def _sequences(program: Program, own: Mapping[str, Mapping[str, int]]) -> Iterator[BoxSequence]:
     """Yield each sequence of plain boxes over a connected group whose every member reduces, one per combination of their sides."""
     for group in candidate_groups(program):
-        sides = {name: box_sides(program, name, reference[name].sides if name in reference else None)
-                 for name in group if program.statement(name).reduction}
+        sides = {name: box_sides(program, name, own.get(name)) for name in group if program.statement(name).reduction}
         if len(sides) == len(group) > 1 and all(sides.values()):  # Each member reduces and has a free axis to tile.
             boxes = {name: [dict(zip(sides[name], lengths, strict=True)) for lengths in product(*sides[name].values())]
                      for name in group}
@@ -618,19 +622,25 @@ def _sequences(program: Program, reference: Mapping[str, BoxOrder]) -> Iterator[
                 yield BoxSequence(tuple(BoxOrder(name, box) for name, box in zip(group, chosen, strict=True)))
 
 
-def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrder] | None = None) -> tuple[Order, ...]:
+def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] | None = None) -> tuple[Order, ...]:
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
     Both strategies start from statement order: released between statements,
     the fallback that needs the least fast memory, then retained. Then each
     statement with a reduction is visited box by box over its free axes with
-    every combination of the side lengths ``box_sides`` lists, near the
-    reference tile ``tiles`` gives for it when one was derived, in ascending
-    sides and declared statement order. A statement without a reduction, or
+    every combination of the side lengths ``box_sides`` lists: one to
+    ``BOX_SIDE`` and, near each reference tile ``tiles`` gives for the box,
+    that tile's side on an axis and its two neighbours, in ascending sides
+    and declared statement order. A statement without a reduction, or
     without a free axis, has nothing to stream inside a box and gets none.
-    Each box is stored first, then makes again each intermediate it alone
-    reads (``box_supplies``), the axes that index it nesting outermost, and
-    each comes with every span variant of ``box_spans``. A stored box comes
+    A reference names the box it is for by its statement and its supply: a
+    stored box takes the sides near the statement's own tile, and a
+    supplied box, making ``supply`` again, those near the statement's own
+    tile and near the tile of the pair of statements whose points it runs,
+    the fused statement's; a reference adds sides and removes none. Each
+    box is stored first, then makes again each intermediate it alone reads
+    (``box_supplies``), the axes that index it nesting outermost, and each
+    comes with every span variant of ``box_spans``. A stored box comes
     whole and with the statement of each supply it reads run in lines
     (``BoxOrder.lines``), one per free axis of that statement when it has
     more than one. A box that makes its supply again repeats work unless
@@ -646,7 +656,7 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
 
     >>> from deinsum import fusion, gemm, mttkrp
     >>> p = gemm(8, 8, 8)
-    >>> orders = candidate_orders(p, "reuse", {"C": BoxOrder("C", {"i": 2, "j": 2})})
+    >>> orders = candidate_orders(p, "reuse", (BoxOrder("C", {"i": 2, "j": 2}),))
     >>> [order.label for order in orders][:4]
     ['statement order, store and release', 'statement order, retain intermediates', 'C in boxes of i by 1, j by 1', 'C in boxes of i by 1, j by 2']
     >>> len(orders), len(candidate_orders(p, "recompute"))
@@ -671,24 +681,33 @@ def candidate_orders(program: Program, strategy: str, tiles: Mapping[str, BoxOrd
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {strategy!r}; the candidates are {STRATEGIES}")
-    reference = tiles or {}
+    tiles = tuple(tiles or ())
+    own = {tile.statement: tile.sides for tile in tiles if tile.supply is None}
+    fused = {(tile.statement, tile.supply): tile.sides for tile in tiles if tile.supply is not None}
     orders: list[Order] = list(STATEMENT_ORDERS)
     for name, statement in program.statements.items():
-        sides = box_sides(program, name, reference[name].sides if name in reference else None) if statement.reduction else {}
+        sides = box_sides(program, name, own.get(name)) if statement.reduction else {}
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             supplies = box_supplies(program, name)
             lined = tuple((supply, axis) for supply in supplies for axis in _line_axes(program, supply))
             nestings = tuple((supply, _nesting(program, name, supply)) for supply in supplies)
-            for lengths in product(*sides.values()):
+            # A supplied box takes its statement's own sides beside its pair's, where the pair has a tile.
+            near = {}
+            for supply, _ in nestings:
+                pair = fused.get((name, supply))
+                near[supply] = sides if pair is None else _beside(sides, box_sides(program, name, pair))
+            for lengths in product(*_beside(sides, *near.values()).values()):
                 box = dict(zip(sides, lengths, strict=True))
-                for spans in box_spans(program, name):
-                    orders.append(BoxOrder(name, box, hold=spans))
-                    orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
+                if all(box[axis] in sides[axis] for axis in sides):
+                    for spans in box_spans(program, name):
+                        orders.append(BoxOrder(name, box, hold=spans))
+                        orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
                 for supply, nesting in nestings:
-                    if strategy == "recompute" or makes_once(program, name, box, supply):
+                    if all(box[axis] in near[supply][axis] for axis in sides) and (
+                            strategy == "recompute" or makes_once(program, name, box, supply)):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
-    orders.extend(_sequences(program, reference))
+    orders.extend(_sequences(program, own))
     return tuple(orders)
 
 

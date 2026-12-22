@@ -335,7 +335,41 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (1551, [2498, 1551]))
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
                       "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
-                      "no box of a member is derived from its tile.", report.groups[2].explanation)
+                      "the box of u that makes x again takes its sides near its tile and near u's own.", report.groups[2].explanation)
+
+    def test_a_pair_with_a_tile_proposes_the_supplied_box_of_its_consumer(self):
+        # MTTKRP at 8^4. The pair's fused tile is read on u's free axes: 2 by 2 at eight words and 4 by 8 at sixty-four, where
+        # u's own tile is 2 by 2 and 8 by 8. The report hands both tiles to the family, so at sixty-four words a stored box tries
+        # one to four, seven and eight and a supplied box those and five; at eight words both tiles give one to four and no
+        # order changes. A pair whose product is a final output, or has a reader outside the pair, proposes no box.
+        for capacity, own, fused, supplied, stored in ((8, {"i": 2, "l": 2}, {"i": 2, "l": 2}, [1, 2, 3, 4], [1, 2, 3, 4]),
+                                                       (64, {"i": 8, "l": 8}, {"i": 4, "l": 8}, [1, 2, 3, 4, 5, 7, 8], [1, 2, 3, 4, 7, 8])):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(mttkrp(8, 8, 8, 8), capacity=capacity)
+                self.assertEqual([group.tile for group in report.groups],
+                                 [None, BoxOrder("u", own), BoxOrder("u", fused, supply="x")])
+                boxes = [order for order in report.strategies[1].orders if isinstance(order, BoxOrder)]
+                self.assertEqual([sorted({order.sides["i"] for order in boxes if bool(order.supply) == kind}) for kind in (True, False)],
+                                 [supplied, stored])
+        self.assertIn("its work is the product of all the axes, and the box of u that makes x again takes its sides near its tile and "
+                      "near u's own.", analyze_io(mttkrp(8, 8, 8, 8), capacity=64).groups[2].explanation)
+        joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
+                                                   Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
+        self.assertIsNone(analyze_io(joined, capacity=64).groups[2].tile)  # C is a final output.
+        fan = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("h", "ij"), "k"),
+                                               Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
+                                               Statement(Access("h", "ij"), Access("v", "i"), Access("z", "j"), "i")], ("y", "z"))
+        self.assertIsNone(next(group for group in analyze_io(fan, capacity=64).groups if group.statements == ("h", "y")).tile)  # z reads h.
+        # A larger group proposes none even with one internal product and a tile of its own: no one box runs exactly its
+        # points. C, a GEMM and a final output, joins P to the group; only P is read inside it, by y.
+        chain = Program({"i": 8, "j": 8, "k": 8, "m": 8}, [Statement(Access("A", "im"), Access("B", "mk"), Access("C", "ik"), "m"),
+                                                         Statement(Access("C", "ik"), Access("D", "kj"), Access("P", "ij"), "k"),
+                                                         Statement(Access("P", "ij"), Access("w", "j"), Access("y", "i"), "j")], ("C", "y"))
+        report = analyze_io(chain, capacity=64)
+        self.assertEqual([round(float(high), 3) for _, high in report.soap_reference[5].inner_tile], [8.0, 40.317, 1.587, 8.0])  # The triple has a tile.
+        self.assertEqual([(group.statements, group.tile) for group in report.groups],
+                         [(("C",), BoxOrder("C", {"i": 8, "k": 8})), (("P",), BoxOrder("P", {"i": 8, "j": 8})), (("y",), None),
+                          (("C", "P"), None), (("P", "y"), None), (("C", "P", "y"), None)])
 
     def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
         # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
