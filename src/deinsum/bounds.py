@@ -1,6 +1,5 @@
 """Bound sequential traffic by counting phases (research notes 1, 3, 4 and 5)."""
 
-from collections import defaultdict
 from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -10,10 +9,8 @@ from math import ceil, prod
 from .covers import Cover, WorkCap, cover_family, tensor_weights, uncovered_axes
 from .model import Access, Move, Point, Program, Statement, Word
 
-# A cover weights the three projections of a statement equally. The other adds the two factors of a
-# product the statement reads and weights its direct operand twice.
+# A cover weights the three projections of a statement equally; the standalone three-projection count takes it.
 THREE_PROJECTIONS = (Fraction(1, 2),) * 3
-WITH_FACTORS = (Fraction(2, 3), Fraction(1, 3), Fraction(1, 3), Fraction(1, 3))
 
 
 @dataclass(frozen=True)
@@ -386,13 +383,16 @@ def phase_bounds(
       only a trace that makes each one once.
     - For a final output reading a reduction-free product of two inputs and one
       direct input, map the factors through the product's ordered dimensions
-      into the consumer's coordinates. If the direct input, mapped factors
-      and output cover the domain with weights (2/3, 1/3, 1/3, 1/3), bound
-      the updates using products made in this phase. Sum weights on the
-      same tensor: only the union of its addresses is charged. Add the
-      three-projection cap for incoming products to cover every legal trace.
-      The mandatory output store pays for a first creation; this argument
-      gives no extra count for an intermediate destination or a failed cover.
+      into the consumer's coordinates. Each supply class evaluates the
+      documented family of certified covers of its own roles and the caps are
+      summed by tensor, so only the union of a tensor's addresses is charged:
+      the direct input, the mapped factors and the output bound the updates
+      using products made in this phase, and the consumer's own three
+      projections the updates using products made earlier. The mixed count is
+      the strongest term over the combinations, a tie keeping the least
+      covers, and covers every legal trace. The mandatory output store pays
+      for a first creation; this argument gives no extra count for an
+      intermediate destination or for roles no cover admits.
     - The same structure gives a stronger count that holds only while every
       consumed product is made in its consumer's phase at that budget;
       ``phase_local_holds`` checks a trace for it.
@@ -414,19 +414,32 @@ def phase_bounds(
                             if all(axis not in access.axes for access in consumer.accesses))
         raise ValueError(f"statement does not admit a cover: no access of {statement} depends on axis {uncovered!r}")
     bounds = [counts[0]]
-    product_cap = _local_product_cap(program, consumer)
-    if product_cap is not None:
-        product, local = product_cap
+    classes = _supply_classes(program, consumer)
+    incoming_caps = [count.cover.cap(consumer.accesses) for count in counts if count.cover is not None]
+    local_caps = _role_caps(program, statement, classes[1], solver) if classes is not None else ()
+    if classes is not None and local_caps and incoming_caps:
+        product = classes[0]
         work = program.work_of(statement)
-        incoming = WorkCap.from_weights(THREE_PROJECTIONS)
-        bounds.append(phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE))
-        conditional = phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory)
+        mixed = [phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE)
+                 for local in local_caps for incoming in incoming_caps]
+        bounds.append(max(mixed, key=lambda count: count.value))  # A tie keeps the family's least covers, which come first.
+        conditional = max((phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory) for local in local_caps),
+                          key=lambda count: count.value)
         bounds.append(replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget))))
     return tuple(bounds)
 
 
-def _local_product_cap(program: Program, consumer: Statement) -> tuple[str, WorkCap] | None:
-    """Derive the product name and local work cap from the factor accesses charged in its consumer's phase."""
+def _supply_classes(
+    program: Program, consumer: Statement,
+) -> tuple[str, tuple[Access, ...], tuple[Access, ...]] | None:
+    """Find the product a consumer reads and map into its coordinates the roles each supply class charges.
+
+    Return the product's name, the roles charged to an update whose product
+    was made in the consumer's counting phase, its direct input, the two
+    factors mapped through the producer's dimensions and its output, and
+    those charged to an update whose product was made earlier. ``None``
+    comes back without the structure the counts need.
+    """
     read = [access for access in (consumer.left, consumer.right) if access.name in program.statements]
     if len(read) != 1 or consumer.output.name not in program.outputs:
         return None
@@ -441,16 +454,14 @@ def _local_product_cap(program: Program, consumer: Statement) -> tuple[str, Work
     # even when the two statements use different axis names or permutations.
     rename = dict(zip(maker.output.axes, product.axes, strict=True))
     mapped = tuple(Access(factor.name, "".join(rename[a] for a in factor.axes)) for factor in factors)
-    projections = (direct, *mapped, consumer.output)
-    if uncovered_axes(program.axes[consumer.output.name], projections, WITH_FACTORS):
-        return None
+    return product.name, (direct, *mapped, consumer.output), (direct, product, consumer.output)
 
-    # Each role's image is contained in its tensor's union of charged addresses.
-    # Apply AM–GM to those disjoint unions only after checking the role cover.
-    tensor_weights_by_name = defaultdict(Fraction)
-    for access, weight in zip(projections, WITH_FACTORS, strict=True):
-        tensor_weights_by_name[access.name] += weight
-    return product.name, WorkCap.from_weights(tensor_weights_by_name.values())
+
+def _role_caps(program: Program, statement: str, roles: Sequence[Access], solver) -> tuple[WorkCap, ...]:
+    """List the work caps of the roles under every certified cover of their documented family, the least cover first."""
+    axes = program.axes[statement]
+    family = cover_family(tuple(tuple(int(axis in access.axes) for axis in axes) for access in roles), solver=solver)
+    return tuple(cover.cap(roles) for cover in family)
 
 
 def three_projection_bound(program: Program, statement: str, capacity: int, *, budget: int | None = None) -> int:
@@ -505,8 +516,7 @@ def phase_local_holds(
     first creation of an output word of ``statement``. The statement must be
     one for which ``phase_bounds`` forms the conditional count: it reads
     exactly one produced tensor, a reduction-free product of two inputs,
-    and writes a final output, with both its three projections and the
-    composed factor projections covering its domain. Report whether every update
+    and writes a final output whose supply classes admit covers. Report whether every update
     finds its product made in the update's own phase. If so, the conditional
     bound of ``phase_bounds`` at this budget covers the trace. The trace
     itself is checked only by ``replay``.
@@ -521,14 +531,16 @@ def phase_local_holds(
     >>> [phase_local_holds(eight, "u", trace, 8, budget) for budget in (19, 20, 22)]
     [False, True, True]
     """
-    consumer = _three_projection_statement(program, statement, capacity)
+    if type(capacity) is not int or capacity < 3:
+        raise ValueError("the three distinct words require capacity of at least three")
+    consumer = program.statement(statement)
     if type(budget) is not int or budget <= capacity:
         raise ValueError("the projection budget must be an integer greater than capacity")
-    product_cap = _local_product_cap(program, consumer)
-    if product_cap is None:
+    classes = _supply_classes(program, consumer)
+    if classes is None or not _role_caps(program, statement, classes[1], None):
         raise ValueError(f"{statement} has no phase-local count: it needs exactly one product of two inputs "
-                         "with no reduction axes, a final output, and composed projections covering its axes")
-    product, _ = product_cap
+                         "with no reduction axes, a final output, and roles a cover admits")
+    product = classes[0]
     phase, marks, made = 0, 0, {}
     for op in trace:
         words = program.words(op) if isinstance(op, Point) else None

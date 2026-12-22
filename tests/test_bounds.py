@@ -231,6 +231,8 @@ class PhaseCountTests(unittest.TestCase):
             with self.subTest(statement=statement, extents=dict(program.extents)):
                 self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
                 self.assertEqual(phase_bounds(program, statement, 8)[0].scope, Scope(made_once=(product,)))
+                with self.assertRaisesRegex(ValueError, "has no phase-local count"):
+                    phase_local_holds(program, statement, [], 8, 19)
         # Dropping that axis of extent one is the only change that forms the factor counts.
         self.assertEqual(len(phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), ("u",)), "u", 8)), 3)
         # A product that is also a final output is computed once under every rule, and its final store pays its own mark.
@@ -262,16 +264,19 @@ class PhaseCountTests(unittest.TestCase):
         maker, consumer = base.statements.values()
         shared = replace(maker, right=Access(maker.left.name, "kl"))
         p = Program(base.extents, (shared, consumer), base.outputs)
-        # Two factor roles on v: the local tensor weights in thirds are (2, 2, 1).
+        # Two factor roles on v: the least cover's tensor weights in thirds are (2, 2, 1), capping at 58; the equal weights
+        # of the family cap at 136 there and are not kept.
         bounds = phase_bounds(p, "u", 13, budget=33)
         self.assertEqual([(b.cap, b.value) for b in bounds], [(36, 136), (94, 136), (58, 136)])
 
-        # The direct operand can share storage with a factor too: the weights become (3, 1, 1).
+        # The direct operand can share storage with a factor too: each cover sums A's two roles to one. The least cover is
+        # (1/2, 1/2, 0, 0), capping at X, and the equal weights (1, 1/2, 1/2) by tensor cap at X^2/8: both 8 at X = 8, where
+        # the thirds fixed before this family, an interior point of this program's cover polytope, gave 6.
         p = Program(dict(i=2, k=3), (
             Statement(Access("A", "ik"), Access("B", "k"), Access("x", "ik"), ""),
             Statement(Access("x", "ik"), Access("A", "ik"), Access("U", "i"), "k"),
         ), ("U",))
-        self.assertEqual([b.cap for b in phase_bounds(p, "U", 3, budget=8)], [4, 10, 6])
+        self.assertEqual([b.cap for b in phase_bounds(p, "U", 3, budget=8)], [4, 12, 8])
 
     def test_a_stated_budget_must_exceed_the_capacity(self):
         half = WorkCap.from_weights((Fraction(1, 2),) * 3)
@@ -292,19 +297,33 @@ class PhaseCountTests(unittest.TestCase):
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):
-    def test_transposed_factor_missing_a_consumer_axis_keeps_only_the_compute_once_count(self):
-        # Only B[j,i] and U[i,j] cover j (2/3). Giving one tensor both factor roles cannot repair that cover.
-        for right, n, k, expected in [("D", 64, 24, 11264), ("B", 2, 2, 12)]:
+    def test_each_supply_class_takes_its_weights_from_the_covers_of_its_roles(self):
+        # Roles the fixed thirds left uncovered take certified covers, the strongest term of the family kept. With an output of
+        # one axis, l is covered by v and w alone: the optimal vertices of (t, v, w, u) are (1/2, 1/2, 1/2, 1/2), (1, 1, 0, 0)
+        # and (1, 0, 1, 0), whose centroid (5/6, 1/2, 1/2, 1/6) caps at X^2 (5/12)^(5/6) / 4 (1/12)^(1/6), 28 at X = 19; the
+        # equal weights cover too and, of the same exponent and the smaller constant, cap at X^2/16, 22. (t, x, u) takes
+        # (1/2, 1, 1/2), X^2/8, 45, its equal weights not covering l.
+        narrow = Program(dict(i=8, j=8, k=8, l=8), (
+            Statement(Access("v", "jl"), Access("w", "kl"), Access("x", "jkl"), ""),
+            Statement(Access("t", "ijk"), Access("x", "jkl"), Access("u", "i"), "jkl")), ("u",))
+        once, mixed, local = phase_bounds(narrow, "u", 8, budget=19)
+        self.assertEqual((once.cap, mixed.cap, local.cap), (45, 22 + 45, 22))
+        self.assertEqual((once.scope, mixed.scope, local.scope),
+                         (Scope(made_once=("x",)), EVERY_TRACE, Scope(phase_local=PhaseLocal("x", 19))))
+        self.assertTrue(phase_local_holds(narrow, "u", [], 8, 19))  # Where the count exists, its premise is checkable on a trace.
+
+    def test_roles_the_thirds_left_uncovered_take_certified_covers(self):
+        # Only B[j,i] and U[i,j] cover j, at 2/3 under thirds on (T, B, D, U); the roles' own covers are taken instead, 1/2 on
+        # each role, summed to 1 on B when it takes both factor roles. x alone covers i, j and k, so the incoming cap is X.
+        for right, n, k, compulsory, local_cap in [("D", 64, 24, 11264, 1024), ("B", 2, 2, 12, 2048)]:
             p = Program(dict(i=n, j=n, k=k), (
                 Statement(Access("B", "ij"), Access(right, "jk"), Access("x", "ikj"), ""),
                 Statement(Access("T", "ik"), Access("x", "jki"), Access("U", "ij"), "k"),
             ), ("U",))
             with self.subTest(factor=right):
-                (once,) = phase_bounds(p, "U", 51, budget=128)
-                self.assertEqual(once.value, expected)
-                self.assertEqual(once.scope, Scope(made_once=("x",)))
-                with self.assertRaisesRegex(ValueError, "has no phase-local count"):
-                    phase_local_holds(p, "U", [], 51, 128)
+                bounds = phase_bounds(p, "U", 51, budget=128)
+                self.assertEqual([b.value for b in bounds], [compulsory] * 3)  # A large capacity: every count stays at its floor.
+                self.assertEqual([b.cap for b in bounds], [128, local_cap + 128, local_cap])
 
     def test_a_cut_between_product_and_consumer_breaks_the_premise(self):
         p = mttkrp(8, 1, 1, 1)
@@ -328,6 +347,13 @@ class PhaseLocalPremiseTests(unittest.TestCase):
                 self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
                 with self.assertRaisesRegex(ValueError, "has no phase-local count"):
                     phase_local_holds(program, statement, [], 8, 19)
+        # An axis of the product that no factor, direct input or output indexes leaves the roles without a cover.
+        loose = Program(dict(i=2, j=2, k=2, m=2), (
+            Statement(Access("v", "j"), Access("w", "k"), Access("x", "jkm"), ""),
+            Statement(Access("t", "ij"), Access("x", "jkm"), Access("u", "i"), "jkm")), ("u",))
+        self.assertEqual(len(phase_bounds(loose, "u", 8)), 1)
+        with self.assertRaisesRegex(ValueError, "has no phase-local count"):
+            phase_local_holds(loose, "u", [], 8, 19)
 
     def test_the_compared_schedules_do_not_satisfy_the_premise(self):
         p = mttkrp(8, 8, 8, 8)
