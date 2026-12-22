@@ -457,6 +457,24 @@ class AnalyzeIoTests(unittest.TestCase):
                          (29, 29, 4096, 4096))
         self.assertEqual((mixed.budget - mixed.capacity) * mixed.full_phases - mixed.artificial, mixed.value)
 
+    def test_tiny_mttkrp_selection_misses_the_ten_word_optimum_but_attains_the_eleven_word_floor(self):
+        # tests/test_exact.py rules out 20 at ten words even with recomputation.
+        # tests/test_mttkrp.py replays the separate 21- and 20-transfer witnesses.
+        program = mttkrp(2, 2, 2, 2)
+        inputs = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]],
+                  "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
+        for capacity, optimum, excess in ((10, 21, 3), (11, 20, 0)):
+            for rule in (False, True):
+                with self.subTest(capacity=capacity, recomputation=rule):
+                    report = analyze_io(program, capacity, recomputation=rule)
+                    chosen = report.candidate()
+                    self.assertIsInstance(chosen, Candidate)
+                    run = replay(program, inputs, capacity, report.candidate_trace(), rule)
+                    self.assertEqual(run.outputs, {"u": [[58, 39], [67, 49]]})
+                    self.assertEqual(report.lower_bound, 20)
+                    self.assertEqual(chosen.counted.cost, run.cost)
+                    self.assertEqual(run.cost, (optimum + excess, capacity, 24))
+
     def test_an_order_boxing_each_member_fits_where_one_boxed_statement_does_not(self):
         # RI-TJ at three and four words. An order boxing one statement runs the other whole, and either whole needs 64 words, so
         # nothing of that family fits. V in single-p boxes and then J in single-point boxes fits three words under either rule
