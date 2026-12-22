@@ -6,7 +6,8 @@ from math import ceil, isqrt
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Move, PhaseBound, Point, Program, Statement, StatementOrder, Word, WorkCap, emit_moves_for_grouped_updates, fusion, gemm,
+    Access, BoxOrder, EVERY_TRACE, Move, PhaseBound, PhaseLocal, Point, Program, Scope, Statement, StatementOrder, Word, WorkCap,
+    emit_moves_for_grouped_updates, fusion, gemm,
     group_counts, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds,
     recompute_x_in_box, replay, schedule_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
@@ -137,7 +138,7 @@ class PhaseCountTests(unittest.TestCase):
         # The right-ends test carries the artificial charge, as the note states it. The charge moves the bound and the best
         # count together above the floor, so it shortens a walk only where the floor clamps the count: here by one budget.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
-        charged = phase_bound(3, 10, (linear,), artificial=17)
+        charged = phase_bound(3, 10, (linear,), artificial=17, scope=Scope(made_once=("x",)))
         self.assertEqual((charged.value, charged.budget, charged.term, charged.stop.rule, charged.stop.evaluated), (0, 19, -1, "right ends", 3))
         self.assertEqual((phase_bound(3, 10, (linear,)).stop.rule, phase_bound(3, 10, (linear,)).stop.evaluated), ("right ends", 4))
 
@@ -170,7 +171,7 @@ class PhaseCountTests(unittest.TestCase):
         top = max(value for value, _, _ in scanned)
         self.assertEqual((best.value, best.cap), (top, dict((x, cap) for _, x, cap in scanned)[best.budget]))  # cap is the members' sum at X.
         self.assertIn(best.budget, [x for value, x, _ in scanned if value == top])
-        self.assertEqual(best.scope, "every legal trace under the strict rule, and elsewhere only a trace that makes each V once")
+        self.assertEqual(best.scope, Scope(made_once=("V",)))
         self.assertEqual(top, 757)  # V alone counts the same: J has its work and its cap, so joining them changes nothing.
         self.assertEqual(group_counts(program, ("V", "J"), 3, budget=6)[0].cap,
                          sum(cover.cap(program.statements[name].accesses).floor(6) for cover, name in zip(counts[0].covers, ("V", "J"))))
@@ -204,12 +205,18 @@ class PhaseCountTests(unittest.TestCase):
 
     def test_bounds_name_the_traces_they_cover(self):
         once, mixed, local = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)
-        self.assertEqual((once.scope, mixed.scope), (
+        # The scope is data: the tensors a trace outside the strict rule must make once, and any phase-local premise with its budget.
+        self.assertEqual((once.scope, mixed.scope, local.scope),
+                         (Scope(made_once=("x",)), EVERY_TRACE, Scope(phase_local=PhaseLocal("x", 19))))
+        # Against a rule: permitting x to repeat leaves the compute-once count off every trace and no rule admits the local one.
+        self.assertEqual([scope.covers(frozenset({"x"})) for scope in (once.scope, mixed.scope, local.scope)], [False, True, False])
+        self.assertEqual([scope.covers(frozenset()) for scope in (once.scope, mixed.scope, local.scope)], [True, True, False])
+        self.assertEqual([str(scope) for scope in (once.scope, mixed.scope, local.scope)], [
             "every legal trace under the strict rule, and elsewhere only a trace that makes each x once",
-            "every legal trace under every rule"))
-        self.assertIn("every consumed x is made in its consumer's counting phase", local.scope)
+            "every legal trace under every rule",
+            "only a trace whose every consumed x is made in its consumer's counting phase at this budget, as phase_local_holds checks"])
         self.assertGreater(local.value, once.value)  # Stronger, and conditional on that premise.
-        self.assertEqual([b.scope for b in phase_bounds(gemm(8, 8, 8), "C", 8)], ["every legal trace under every rule"])
+        self.assertEqual([b.scope for b in phase_bounds(gemm(8, 8, 8), "C", 8)], [EVERY_TRACE])
 
     def test_premises_are_read_from_the_declaration(self):
         chained = Program(dict(i=2, j=2, k=2, l=2), (
@@ -223,17 +230,17 @@ class PhaseCountTests(unittest.TestCase):
         for program, statement, product in [(fusion(2, 2, 2), "y", "h"), (chained, "u", "x"), (one_step, "u", "x")]:
             with self.subTest(statement=statement, extents=dict(program.extents)):
                 self.assertEqual(len(phase_bounds(program, statement, 8)), 1)
-                self.assertIn(f"a trace that makes each {product} once", phase_bounds(program, statement, 8)[0].scope)
+                self.assertEqual(phase_bounds(program, statement, 8)[0].scope, Scope(made_once=(product,)))
         # Dropping that axis of extent one is the only change that forms the factor counts.
         self.assertEqual(len(phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), ("u",)), "u", 8)), 3)
         # A product that is also a final output is computed once under every rule, and its final store pays its own mark.
         once = phase_bounds(Program(dict(i=8, j=8, k=8, l=8), (x, u), outputs=("u", "x")), "u", 8)[0]
-        self.assertEqual((once.value, once.budget, once.artificial, once.scope), (3010, 22, 0, "every legal trace under every rule"))
+        self.assertEqual((once.value, once.budget, once.artificial, once.scope), (3010, 22, 0, EVERY_TRACE))
         # A destination created at step zero is a mark only when its final store pays for it: an intermediate destination
         # is created without a transfer, so the counts that use the factors are not formed for it.
         (three,) = phase_bounds(mttkrp_then_dot(outputs=("z",)), "u", 8)
         self.assertEqual((three.value, three.artificial), (2434, 576))  # Both x and u are made once, 3010 - 512 - 64.
-        self.assertIn("makes each x, u once", three.scope)
+        self.assertEqual(three.scope, Scope(made_once=("x", "u")))
         self.assertEqual([b.value for b in phase_bounds(mttkrp_then_dot(outputs=("u", "z")), "u", 8)], [2498, 1551, 3212])
 
     def test_composed_factors_cover_the_consumer_after_permuting_the_product(self):
@@ -275,6 +282,14 @@ class PhaseCountTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity of at least three"):
             phase_local_holds(mttkrp(8, 8, 8, 8), "u", [], 2, 5)
 
+    def test_a_count_with_artificial_charges_must_name_what_a_trace_makes_once(self):
+        # Subtracting artificial charges is exact only where each marked tensor is made once: the scope must say so.
+        linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
+        with self.assertRaisesRegex(ValueError, "artificial charges needs a scope"):
+            phase_bound(3, 10, (linear,), artificial=17)
+        charged = phase_bound(3, 10, (linear,), artificial=17, scope=Scope(made_once=("x",)))
+        self.assertEqual((charged.term, charged.scope.covers(frozenset({"x"})), charged.scope.covers(frozenset())), (-1, False, True))
+
 
 class PhaseLocalPremiseTests(unittest.TestCase):
     def test_transposed_factor_missing_a_consumer_axis_keeps_only_the_compute_once_count(self):
@@ -287,7 +302,7 @@ class PhaseLocalPremiseTests(unittest.TestCase):
             with self.subTest(factor=right):
                 (once,) = phase_bounds(p, "U", 51, budget=128)
                 self.assertEqual(once.value, expected)
-                self.assertIn("makes each x once", once.scope)
+                self.assertEqual(once.scope, Scope(made_once=("x",)))
                 with self.assertRaisesRegex(ValueError, "has no phase-local count"):
                     phase_local_holds(p, "U", [], 51, 128)
 

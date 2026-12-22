@@ -1,7 +1,7 @@
 """Bound sequential traffic by counting phases (research notes 1, 3, 4 and 5)."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
@@ -14,7 +14,70 @@ from .model import Access, Move, Point, Program, Statement, Word
 # product the statement reads and weights its direct operand twice.
 THREE_PROJECTIONS = (Fraction(1, 2),) * 3
 WITH_FACTORS = (Fraction(2, 3), Fraction(1, 3), Fraction(1, 3), Fraction(1, 3))
-EVERY_TRACE = "every legal trace under every rule"
+
+
+@dataclass(frozen=True)
+class PhaseLocal:
+    """Name a phase-local premise: every consumed word of ``product`` is made in its consumer's counting phase at ``budget`` words.
+
+    >>> PhaseLocal("x", 19)
+    PhaseLocal(product='x', budget=19)
+    """
+
+    product: str
+    budget: int
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Name the traces a count covers, as data rather than a sentence.
+
+    A count covers every legal trace under a rule when that rule permits
+    none of ``made_once`` to repeat and ``phase_local`` is ``None``
+    (``covers``); under the strict rule that is every count without a
+    phase-local premise. Outside the strict rule a count with ``made_once``
+    covers only a trace that makes each of them once. Under every rule a
+    count with ``phase_local`` covers only a trace meeting that premise,
+    which ``phase_local_holds`` tests. The rule is not a field: it is what
+    ``covers`` answers for a rule, and a field repeating it could disagree
+    with the tensors made once.
+
+    >>> from deinsum import mttkrp
+    >>> once, mixed, local = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)
+    >>> [(b.scope.made_once, b.scope.phase_local) for b in (once, mixed, local)]
+    [(('x',), None), ((), None), ((), PhaseLocal(product='x', budget=19))]
+    >>> [b.scope.covers(frozenset({"x"})) for b in (once, mixed, local)]
+    [False, True, False]
+    >>> str(local.scope)
+    "only a trace whose every consumed x is made in its consumer's counting phase at this budget, as phase_local_holds checks"
+    >>> mixed.scope.covers({"x": True})
+    Traceback (most recent call last):
+        ...
+    ValueError: pass the names a rule permits to repeat, as resolve_rule returns them, not the rule mapping
+    """
+
+    made_once: tuple[str, ...] = ()
+    phase_local: PhaseLocal | None = None
+
+    def covers(self, permitted: Set[str]) -> bool:
+        """Return whether every legal trace under a rule permitting ``permitted`` to repeat satisfies the scope."""
+        if not isinstance(permitted, Set):
+            raise ValueError("pass the names a rule permits to repeat, as resolve_rule returns them, not the rule mapping")
+        return self.phase_local is None and not any(name in self.made_once for name in permitted)
+
+    def __str__(self) -> str:
+        """Name the scope as the explanations do."""
+        clauses = []
+        if self.made_once:
+            clauses.append(f"every legal trace under the strict rule, and elsewhere only a trace that makes each "
+                           f"{', '.join(self.made_once)} once")
+        if self.phase_local is not None:
+            clauses.append(f"only a trace whose every consumed {self.phase_local.product} is made in its consumer's counting "
+                           "phase at this budget, as phase_local_holds checks")
+        return ", and ".join(clauses) if clauses else "every legal trace under every rule"
+
+
+EVERY_TRACE = Scope()  # The scope of a count that needs no premise: every legal trace under every rule.
 
 
 @dataclass(frozen=True)
@@ -66,7 +129,7 @@ class PhaseBound:
     the one budget; a tighter cap would share that budget between them, at
     the price of a share per member fixed in advance.
 
-    >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, "traces that make each x once")
+    >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, Scope(made_once=("x",)))
     >>> bound.term, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE).term
     (2498, 28)
     """
@@ -78,7 +141,7 @@ class PhaseBound:
     full_phases: int
     compulsory: int
     artificial: int
-    scope: str
+    scope: Scope
     charged: tuple[tuple[str, Fraction], ...] = ()
     cover: Cover | None = None
     stop: Stop | None = None
@@ -92,7 +155,7 @@ class PhaseBound:
 
 def phase_bound(
     capacity: int, work: int, caps: Sequence[WorkCap], *, artificial: int = 0, floor: int = 0,
-    budget: int | None = None, scope: str = "", charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
+    budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
     covers: tuple[Cover, ...] = (),
 ) -> PhaseBound:
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
@@ -101,7 +164,10 @@ def phase_bound(
     ``X``. All but the last counting phase carry ``X - capacity`` marks, and
     each mark is a transfer except for the ``artificial`` ones. So the
     ``work`` updates need ``(X - S) * (ceil(work / cap(X)) - 1) - artificial``
-    transfers, and no estimate lowers the compulsory ``floor``. Without a
+    transfers, and no estimate lowers the compulsory ``floor``. ``scope``
+    names the traces the count covers, and a count with ``artificial``
+    charges must name the tensors a trace makes once, since the subtraction
+    is exact only there. Without a
     ``budget`` a strongest integer budget above the capacity is taken, the
     first the rule reaches, and ``stop`` says why none past it is stronger.
     Caps all linear in the budget are settled by ``_linear``. Otherwise the
@@ -126,6 +192,8 @@ def phase_bound(
         raise ValueError("a phase count needs at least one work cap")
     if budget is not None and (type(budget) is not int or budget <= capacity):
         raise ValueError("the projection budget must be an integer greater than capacity")
+    if artificial and not scope.made_once:
+        raise ValueError("a count with artificial charges needs a scope naming the tensors a trace makes once")
 
     def cap(x: int) -> int:
         """Sum the exact floors of the caps at one budget."""
@@ -232,12 +300,10 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
             best = candidate
 
 
-def _marked(program: Program, accesses: Iterable[Access]) -> tuple[list[str], int, str]:
+def _marked(program: Program, accesses: Iterable[Access]) -> tuple[list[str], int, Scope]:
     """Name the intermediates whose creation a phase charges artificially, their word count and the scope that implies."""
     marked = list(dict.fromkeys(access.name for access in accesses if access.name in program.intermediates))
-    scope = EVERY_TRACE if not marked else (
-        f"every legal trace under the strict rule, and elsewhere only a trace that makes each {', '.join(marked)} once")
-    return marked, sum(program.tensors[name].size for name in marked), scope
+    return marked, sum(program.tensors[name].size for name in marked), Scope(made_once=tuple(marked))
 
 
 def cover_counts(
@@ -353,10 +419,9 @@ def phase_bounds(
         product, local = product_cap
         work = program.work_of(statement)
         incoming = WorkCap.from_weights(THREE_PROJECTIONS)
-        conditional = (f"only a trace whose every consumed {product} is made in its consumer's counting phase "
-                       "at this budget, as phase_local_holds checks")
         bounds.append(phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE))
-        bounds.append(phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory, scope=conditional))
+        conditional = phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory)
+        bounds.append(replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget))))
     return tuple(bounds)
 
 

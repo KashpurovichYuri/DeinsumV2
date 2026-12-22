@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import floor, prod
 
-from .bounds import EVERY_TRACE, PhaseBound, group_counts, phase_bound
+from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, phase_bound
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
@@ -62,7 +62,7 @@ class GroupCertificate:
     work: int
     marked: tuple[str, ...]
     artificial: int
-    scope: str
+    scope: Scope
     counts: tuple[PhaseBound, ...]
 
 

@@ -102,6 +102,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Conditional bound**: A lower bound that holds only for the **traces** meeting a stated premise at a stated budget. The phase-local bound of MTTKRP needs every consumed product to be made in its consumer's phase; `phase_local_holds` tests a trace for it, and a strategy label cannot certify it.
 
+**Scope** (`Scope`): The **traces** a count covers, as data on the count rather than a sentence: the **intermediates** a trace outside the **strict rule** must make once (`made_once`), and any phase-local premise with its product and budget (`PhaseLocal`). `Scope.covers` answers whether every legal trace under a rule satisfies the scope, the rule given as the names it permits to repeat: a count covers every trace under a rule when none of `made_once` is permitted and the scope carries no premise. A count with **artificial charges** must name what a trace makes once.
+
 **Augmented reads**: Real loads plus the specific creation charges in a **phase** argument. In the GEMM note, the first update of each output address counts as one augmented read without a load; its mandatory final store covers that charge when bounding total **traffic**.
 
 **Projection budget** ($X$): An upper bound on the sum of the specified **projection** sizes. In a **phase** proof, $S$ words at entry plus at most $X-S$ new charges cover those addresses if each was resident, loaded, or charged on creation; they need not all fit simultaneously.

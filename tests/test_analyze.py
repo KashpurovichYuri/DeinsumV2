@@ -4,7 +4,7 @@ from fractions import Fraction
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Candidate, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, fusion, gemm,
+    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, Point, Program, Statement, Word, analyze_io, candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
 
@@ -53,7 +53,7 @@ class AnalyzeIoTests(unittest.TestCase):
                          (39, 27, "phase count of C"))  # Compulsory: 9 + 9 + 9 words; two updates per phase at X=6.
         (proof,) = report.certificate.groups
         (count,) = proof.counts
-        self.assertEqual((proof.statements, proof.work, proof.marked, proof.scope), (("C",), 27, (), "every legal trace under every rule"))
+        self.assertEqual((proof.statements, proof.work, proof.marked, proof.scope), (("C",), 27, (), EVERY_TRACE))
         self.assertEqual((count.value, count.budget, count.cap, count.full_phases), (39, 6, 2, 13))
         self.assertEqual((count.stop.rule, count.stop.evaluated, count.stop.through), ("envelope", 6, 9))  # Budgets 4 to 9, not 4 to 27.
         cover = count.cover
