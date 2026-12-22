@@ -9,7 +9,7 @@
 from .analyze import (
     Candidate, Certificate, Group, GroupCertificate, Infeasible, Miss, NoFit, Report, SoapReference, Strategy, analyze_io,
 )
-from .bounds import EVERY_TRACE, PhaseBound, PhaseLocal, Scope, Stop, cover_counts, group_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
+from .bounds import EVERY_TRACE, ChargedClass, PhaseBound, PhaseLocal, Scope, Stop, cover_counts, group_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
 from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
@@ -32,7 +32,7 @@ from .schedules import (
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
-    "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "Cover", "CoverProposer", "DagExcerpt",
+    "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",

@@ -216,6 +216,9 @@ class PhaseCountTests(unittest.TestCase):
             "every legal trace under every rule",
             "only a trace whose every consumed x is made in its consumer's counting phase at this budget, as phase_local_holds checks"])
         self.assertGreater(local.value, once.value)  # Stronger, and conditional on that premise.
+        # The last counting phase holds the work the full phases leave: 8^4 updates in each case.
+        self.assertEqual([(b.cap, b.full_phases, b.last_phase) for b in (once, mixed, local)], [(19, 215, 11), (29, 141, 7), (14, 292, 8)])
+        self.assertEqual([b.cap * b.full_phases + b.last_phase for b in (once, mixed, local)], [4096] * 3)
         self.assertEqual([b.scope for b in phase_bounds(gemm(8, 8, 8), "C", 8)], [EVERY_TRACE])
 
     def test_premises_are_read_from_the_declaration(self):
@@ -258,6 +261,14 @@ class PhaseCountTests(unittest.TestCase):
             with self.subTest(extents=p.extents, budget=budget):
                 bounds = phase_bounds(p, "z", capacity, budget=budget)
                 self.assertEqual([(b.value, b.budget) for b in bounds], expected)
+        # Each supply class is listed as the accesses it charges in the consumer's coordinates, so that a checker maps the
+        # factors through the correspondence, the producer's dimension paired with the axis of the read that selects it.
+        p = Program(dict(i=8, j=8, k=8, l=8, a=8, b=8, c=8), (maker, consumer), ("z",))
+        made, arriving = phase_bounds(p, "z", 8)[1].classes
+        self.assertEqual((made.roles, made.correspondence, made.cap),
+                         ((Access("r", "ijk"), Access("p", "jl"), Access("q", "kl"), Access("z", "il")), (("c", "l"), ("a", "j"), ("b", "k")), 14))
+        self.assertEqual((arriving.roles, arriving.correspondence, arriving.cap),
+                         ((Access("y", "ljk"), Access("r", "ijk"), Access("z", "il")), (), 15))
 
     def test_shared_factor_storage_is_charged_once_after_checking_the_role_cover(self):
         base = mttkrp(2, 2, 2, 32)

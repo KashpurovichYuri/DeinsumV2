@@ -78,6 +78,36 @@ EVERY_TRACE = Scope()  # The scope of a count that needs no premise: every legal
 
 
 @dataclass(frozen=True)
+class ChargedClass:
+    """List the accesses a count charges together under one certified cover, and that cover's floor at the count's budget.
+
+    A count of a statement's own phases charges the statement's accesses; a
+    group's count charges each member's under its own cover, one class per
+    member. A consumer's supply classes charge, for a product made in the
+    consumer's counting phase, the direct input, the product's two factors
+    and the output, each factor mapped through ``correspondence``, which
+    pairs every dimension of the producer's output with the axis of the
+    consumer's read that selects it; and, for a product made in an earlier
+    phase, the consumer's own accesses. ``cover`` gives one weight per
+    access of ``roles``, and the count's ``cap`` is the sum of the ``cap``
+    of its classes, each cover's weights summed by tensor.
+
+    >>> from deinsum import gemm, mttkrp
+    >>> (count,) = phase_bounds(gemm(8, 8, 8), "C", 8)
+    >>> [(c.roles, c.cap) for c in count.classes]
+    [((Access(name='A', axes='ik'), Access(name='B', axes='kj'), Access(name='C', axes='ij')), 15)]
+    >>> made, arriving = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)[1].classes
+    >>> (made.correspondence, made.cap), (arriving.roles, arriving.cap)
+    (((('j', 'j'), ('k', 'k'), ('l', 'l')), 14), ((Access(name='t', axes='ijk'), Access(name='x', axes='jkl'), Access(name='u', axes='il')), 15))
+    """
+
+    roles: tuple[Access, ...]
+    cover: Cover
+    cap: int
+    correspondence: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class Stop:
     """Justify why no budget past ``through`` gives a larger count.
 
@@ -124,11 +154,15 @@ class PhaseBound:
     statements are counted together, ``covers`` holds one certified cover per
     statement, ``cover`` is ``None`` and ``cap`` is the sum of their caps at
     the one budget; a tighter cap would share that budget between them, at
-    the price of a share per member fixed in advance.
+    the price of a share per member fixed in advance. ``classes`` lists, per
+    cap, the accesses it charges under its cover with that cover's floor at
+    the budget, so that the projections are read and not implied through a
+    cover's incidence; ``last_phase`` is the work the last counting phase
+    holds, the work less ``cap`` times ``full_phases``.
 
-    >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, Scope(made_once=("x",)))
-    >>> bound.term, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE).term
-    (2498, 28)
+    >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, Scope(made_once=("x",)), 11)
+    >>> bound.term, bound.last_phase, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE, 64).term
+    (2498, 11, 28)
     """
 
     value: int
@@ -139,10 +173,12 @@ class PhaseBound:
     compulsory: int
     artificial: int
     scope: Scope
+    last_phase: int
     charged: tuple[tuple[str, Fraction], ...] = ()
     cover: Cover | None = None
     stop: Stop | None = None
     covers: tuple[Cover, ...] = ()
+    classes: tuple[ChargedClass, ...] = ()
 
     @property
     def term(self) -> int:
@@ -153,7 +189,7 @@ class PhaseBound:
 def phase_bound(
     capacity: int, work: int, caps: Sequence[WorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
-    covers: tuple[Cover, ...] = (),
+    covers: tuple[Cover, ...] = (), classes: Sequence[tuple[Sequence[Access], Cover, Sequence[tuple[str, str]]]] = (),
 ) -> PhaseBound:
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
 
@@ -164,7 +200,8 @@ def phase_bound(
     transfers, and no estimate lowers the compulsory ``floor``. ``scope``
     names the traces the count covers, and a count with ``artificial``
     charges must name the tensors a trace makes once, since the subtraction
-    is exact only there. Without a
+    is exact only there. ``classes`` lists, per cap, the accesses it charges
+    under its cover. Without a
     ``budget`` a strongest integer budget above the capacity is taken, the
     first the rule reaches, and ``stop`` says why none past it is stronger.
     Caps all linear in the budget are settled by ``_linear``. Otherwise the
@@ -200,8 +237,10 @@ def phase_bound(
         """Evaluate the count at one integer budget."""
         limit = cap(x)
         full = max(0, -(-work // limit) - 1) if limit else 0
+        listed = tuple(ChargedClass(tuple(roles), cover_of, work_cap.floor(x), tuple(correspondence))
+                       for (roles, cover_of, correspondence), work_cap in (zip(classes, caps, strict=True) if classes else ()))
         return PhaseBound(max(floor, (x - capacity) * full - artificial), capacity, x, limit, full, floor, artificial, scope,
-                          charged, cover, stop, covers)
+                          work - limit * full, charged, cover, stop, covers, listed)
 
     if budget is not None:
         return at(budget, Stop(STATED, 1, budget))
@@ -362,7 +401,8 @@ def group_counts(
         charged = tuple(entry for cover, statement in zip(chosen, members, strict=True)
                         for entry in tensor_weights(statement.accesses, cover.weights))
         counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
-                                  charged=charged, cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else ()))
+                                  charged=charged, cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else (),
+                                  classes=tuple((statement.accesses, cover, ()) for cover, statement in zip(chosen, members, strict=True))))
     return tuple(sorted(counts, key=lambda count: -count.value))
 
 
@@ -439,30 +479,36 @@ def supply_counts(
     """
     consumer = program.statement(statement)
     classes = _supply_classes(program, consumer)
-    incoming_caps = [count.cover.cap(consumer.accesses) for count in counts if count.cover is not None]
-    local_caps = _role_caps(program, statement, classes[1], solver) if classes is not None else ()
-    if classes is None or not local_caps or not incoming_caps:
+    if classes is None:
         return ()
-    product = classes[0]
+    product, roles, correspondence = classes
+    # Per class and per cover of its family: the cap over the roles, and what the count lists for it.
+    local = [(cover.cap(roles), (roles, cover, correspondence)) for cover in _role_covers(program, statement, roles, solver)]
+    incoming = [(count.cover.cap(consumer.accesses), (consumer.accesses, count.cover, ()))
+                for count in counts if count.cover is not None]
+    if not local or not incoming:
+        return ()
     work = program.work_of(statement)
-    mixed = [phase_bound(capacity, work, (local, incoming), budget=budget, floor=program.compulsory, scope=EVERY_TRACE)
-             for local in local_caps for incoming in incoming_caps]
-    conditional = max((phase_bound(capacity, work, (local,), budget=budget, floor=program.compulsory) for local in local_caps),
-                      key=lambda count: count.value)
+    mixed = [phase_bound(capacity, work, (near[0], far[0]), budget=budget, floor=program.compulsory, scope=EVERY_TRACE,
+                         classes=(near[1], far[1])) for near in local for far in incoming]
+    conditional = max((phase_bound(capacity, work, (near[0],), budget=budget, floor=program.compulsory, classes=(near[1],))
+                       for near in local), key=lambda count: count.value)
     # A tie keeps the family's least covers, which come first.
     return max(mixed, key=lambda count: count.value), replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget)))
 
 
 def _supply_classes(
     program: Program, consumer: Statement,
-) -> tuple[str, tuple[Access, ...], tuple[Access, ...]] | None:
-    """Find the product a consumer reads and map into its coordinates the roles each supply class charges.
+) -> tuple[str, tuple[Access, ...], tuple[tuple[str, str], ...]] | None:
+    """Find the product a consumer reads and map into its coordinates the accesses charged to a product made in its phase.
 
-    Return the product's name, the roles charged to an update whose product
+    Return the product's name; the roles charged to an update whose product
     was made in the consumer's counting phase, its direct input, the two
-    factors mapped through the producer's dimensions and its output, and
-    those charged to an update whose product was made earlier. ``None``
-    comes back without the structure the counts need.
+    factors mapped through the producer's dimensions and its output; and
+    the correspondence, each dimension of the producer's output paired with
+    the axis of the consumer's read that selects it. An update whose product
+    was made earlier charges the consumer's own accesses, which need no
+    mapping. ``None`` comes back without the structure the counts need.
     """
     read = [access for access in (consumer.left, consumer.right) if access.name in program.statements]
     if len(read) != 1 or consumer.output.name not in program.outputs:
@@ -476,16 +522,15 @@ def _supply_classes(
 
     # Dimension h of the read selects dimension h of the producer's output,
     # even when the two statements use different axis names or permutations.
-    rename = dict(zip(maker.output.axes, product.axes, strict=True))
-    mapped = tuple(Access(factor.name, "".join(rename[a] for a in factor.axes)) for factor in factors)
-    return product.name, (direct, *mapped, consumer.output), (direct, product, consumer.output)
+    correspondence = tuple(zip(maker.output.axes, product.axes, strict=True))
+    mapped = tuple(Access(factor.name, "".join(dict(correspondence)[a] for a in factor.axes)) for factor in factors)
+    return product.name, (direct, *mapped, consumer.output), correspondence
 
 
-def _role_caps(program: Program, statement: str, roles: Sequence[Access], solver) -> tuple[WorkCap, ...]:
-    """List the work caps of the roles under every certified cover of their documented family, the least cover first."""
+def _role_covers(program: Program, statement: str, roles: Sequence[Access], solver) -> tuple[Cover, ...]:
+    """List the certified covers of the roles' documented family over the statement's axes, the least cover first."""
     axes = program.axes[statement]
-    family = cover_family(tuple(tuple(int(axis in access.axes) for axis in axes) for access in roles), solver=solver)
-    return tuple(cover.cap(roles) for cover in family)
+    return cover_family(tuple(tuple(int(axis in access.axes) for axis in axes) for access in roles), solver=solver)
 
 
 def three_projection_bound(program: Program, statement: str, capacity: int, *, budget: int | None = None) -> int:
@@ -561,7 +606,7 @@ def phase_local_holds(
     if type(budget) is not int or budget <= capacity:
         raise ValueError("the projection budget must be an integer greater than capacity")
     classes = _supply_classes(program, consumer)
-    if classes is None or not _role_caps(program, statement, classes[1], None):
+    if classes is None or not _role_covers(program, statement, classes[1], None):
         raise ValueError(f"{statement} has no phase-local count: it needs exactly one product of two inputs "
                          "with no reduction axes, a final output, and roles a cover admits")
     product = classes[0]

@@ -108,6 +108,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Phase-local count** (`GroupCertificate.phase_local`): The **conditional bound** of a consumer that grants the whole budget to its updates using a **local product** alone. It is carried on the certificate with its **scope** and claimed under no rule; `phase_local_holds` tests a trace for its premise.
 
+**Charged class** (`ChargedClass`, a count's `classes`): The accesses a count charges together under one certified cover, with that cover's floor at the count's budget: a statement's own accesses, a group member's under its own cover, or a consumer's supply class, whose class for a **local product** maps the product's factors through the correspondence that pairs each dimension of the producer's output with the axis of the consumer's read that selects it. A count's `cap` is the sum of its classes' floors, and `last_phase` the work those floors leave to the last counting phase.
+
 **Augmented reads**: Real loads plus the specific creation charges in a **phase** argument. In the GEMM note, the first update of each output address counts as one augmented read without a load; its mandatory final store covers that charge when bounding total **traffic**.
 
 **Projection budget** ($X$): An upper bound on the sum of the specified **projection** sizes. In a **phase** proof, $S$ words at entry plus at most $X-S$ new charges cover those addresses if each was resident, loaded, or charged on creation; they need not all fit simultaneously.

@@ -56,6 +56,9 @@ class AnalyzeIoTests(unittest.TestCase):
         (count,) = proof.counts
         self.assertEqual((proof.statements, proof.work, proof.marked, proof.scope), (("C",), 27, (), EVERY_TRACE))
         self.assertEqual((count.value, count.budget, count.cap, count.full_phases), (39, 6, 2, 13))
+        # The projections are listed as the accesses charged with their weights, not implied through the cover's incidence.
+        self.assertEqual([(charged.roles, charged.cover.weights, charged.cap) for charged in count.classes],
+                         [((Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), (Fraction(1, 2),) * 3, 2)])
         self.assertEqual((count.stop.rule, count.stop.evaluated, count.stop.through), ("envelope", 6, 9))  # Budgets 4 to 9, not 4 to 27.
         cover = count.cover
         self.assertEqual((cover.weights, cover.exponent, cover.proposer, cover.optimal),
@@ -355,6 +358,25 @@ class AnalyzeIoTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 other = analyze_io(beside, capacity=8, recomputation=rule)
                 self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
+
+    def test_the_certificate_checks_the_mixed_count_by_arithmetic(self):
+        # Listed on the certificate: each supply class's accesses in the consumer's coordinates, the certified cover kept and
+        # its floor at the budget, then the phases and the marks. A checker covers the axes from the accesses and weights and
+        # multiplies; nothing is derived again.
+        proof = analyze_io(mttkrp(8, 8, 8, 8), capacity=8).certificate.groups[1]
+        mixed = proof.mixed
+        made, arriving = mixed.classes
+        self.assertEqual((made.roles, made.cover.weights, made.cap, made.correspondence),
+                         ((Access("t", "ijk"), Access("v", "jl"), Access("w", "kl"), Access("u", "il")),
+                          (Fraction(2, 3), Fraction(1, 3), Fraction(1, 3), Fraction(1, 3)), 14, (("j", "j"), ("k", "k"), ("l", "l"))))
+        self.assertEqual((arriving.roles, arriving.cover.weights, arriving.cap),
+                         ((Access("t", "ijk"), Access("x", "jkl"), Access("u", "il")), (Fraction(1, 2),) * 3, 15))
+        for charged in mixed.classes:  # Every consumer axis is covered to at least one by the accesses that read it.
+            self.assertTrue(all(sum(weight for access, weight in zip(charged.roles, charged.cover.weights) if axis in access.axes) >= 1
+                                for axis in "ijkl"), charged.roles)
+        self.assertEqual((sum(charged.cap for charged in mixed.classes), mixed.cap, mixed.cap * mixed.full_phases + mixed.last_phase, proof.work),
+                         (29, 29, 4096, 4096))
+        self.assertEqual((mixed.budget - mixed.capacity) * mixed.full_phases - mixed.artificial, mixed.value)
 
     def test_no_generated_order_fits_where_the_producer_has_one_free_axis(self):
         # RI-TJ at three and four words. V as one group holds every D word (each is read at every p) and J as one group every
