@@ -106,7 +106,7 @@ class Certificate:
     input_words: int
     output_words: int
     compulsory: int
-    rule: str
+    rule: Mapping[str, bool]
     lower_bound: int
     claimed: str
     groups: tuple[GroupCertificate, ...]
@@ -412,9 +412,10 @@ class Report:
     def _counts_of(self, strategy: str) -> list[tuple[Order, Replay]]:
         """Count a strategy's orders without values under its rule, once, each replayed to the end so its peak is known."""
         if strategy not in self._counts:
-            rule = False if strategy == "reuse" else self.recomputation
-            traces = ((order, order.trace(self.program)) for order in candidate_orders(self.program, strategy, _tiles(self.groups)))
-            self._counts[strategy] = replay_candidates(self.program, None, self.program.total_words, traces, recomputation=rule)
+            family = next(s for s in self.strategies if s.name == strategy)
+            traces = ((order, order.trace(self.program)) for order in family.orders)
+            self._counts[strategy] = replay_candidates(self.program, None, self.program.total_words, traces,
+                                                       recomputation=family.certificate.rule)
         return self._counts[strategy]
 
 
@@ -457,7 +458,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     certificates = {"reuse": (reuse.lower_bound, _premises(analyzed, permitted), reuse), "recompute": (every.lower_bound, (), every)}
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     tiles = _tiles(entry.group for entry in analyzed)
-    strategies = tuple(Strategy(name, candidate_orders(program, name, tiles), *certificates[name]) for name in names)
+    strategies = tuple(Strategy(name, candidate_orders(program, name, tiles, recomputation=rule), *certificates[name]) for name in names)
     return Report(program, capacity, rule, every.lower_bound, tuple(entry.group for entry in analyzed), strategies,
                   tuple(entry.reference for entry in analyzed), every, _infeasible(program, capacity))
 
@@ -575,7 +576,7 @@ def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str
                  "the report's rule" for tensors in marked)
 
 
-def _certificate(program: Program, rule: str, analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> Certificate:
+def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> Certificate:
     """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)

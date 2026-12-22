@@ -488,7 +488,8 @@ class BoxSequence:
     box that stores what it reads, makes no supply again, runs no lines and
     holds no span, since such a box recomposes the statements around its
     own. Each member's boxes are groups of the emitter, the earlier
-    statement's before the later's, so an intermediate the later member
+    statement's before the later's. Every nonmember runs whole in its
+    declared position, including between members. An intermediate the later member
     reads is stored once at the end of the earlier member's boxes and
     loaded back by each box whose updates read it. No point repeats, so the
     order belongs to both strategies. A statement as one group holds every
@@ -538,8 +539,13 @@ class BoxSequence:
         return ", then ".join(member.label for member in self.members)
 
     def trace(self, program: Program) -> Iterator[Move | Point]:
-        """Make a fresh trace: each member's clipped boxes in turn, as consecutive groups of the emitter."""
-        return emit_moves_for_grouped_updates(program, chain.from_iterable(member.boxes(program) for member in self.members))
+        """Visit the entire program, replacing each member's group by its clipped boxes."""
+        boxes = {member.statement: member for member in self.members}
+        if tuple(boxes) != tuple(name for name in program.statements if name in boxes):
+            raise ValueError("a sequence must name declared statements in declaration order")
+        groups = (group for name in program.statements
+                  for group in (boxes[name].boxes(program) if name in boxes else (program.points(name),)))
+        return emit_moves_for_grouped_updates(program, groups)
 
 
 # The strategies a report can offer, and the orders every declaration supports, in tie-breaking order.
@@ -633,12 +639,16 @@ def _line_axes(program: Program, supply: str) -> str:
     return free if len(free) > 1 else ""
 
 
-def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: str) -> bool:
-    """Tell whether boxes of these sides make each word of the supply once: no free axis it does not index is cut.
+def makes_once(
+    program: Program, name: str, sides: Mapping[str, int], supply: str, *, reduction_sides: Mapping[str, int] | None = None,
+) -> bool:
+    """Tell whether all reads of each supplied word lie in one emitter group.
 
-    The updates that read one word of the supply agree on the supply's axes,
-    so they lie in as many boxes as there are blocks along the free axes
-    the supply does not index.
+    A word fixes a group coordinate exactly when every read indexes that
+    axis at the same tensor dimension. Otherwise the dense domain admits
+    reads in different groups: the axis is absent or two independent word
+    coordinates can select different blocks. A reduction cut starts a new
+    group at each outer index, even if its own side covers its extent.
 
     >>> from deinsum import fusion, mttkrp
     >>> p = mttkrp(8, 8, 8, 8)
@@ -647,10 +657,17 @@ def makes_once(program: Program, name: str, sides: Mapping[str, int], supply: st
     >>> makes_once(fusion(8, 8, 8), "y", {"i": 1}, "h")  # h[i,j] leaves no free axis of y free.
     True
     """
-    statement = program.statements[name]
-    access = next(access for access in (statement.left, statement.right) if access.name == supply)
-    free = [axis for axis in program.free_axes(name) if axis not in access.axes]
-    return all(sides[axis] >= program.extents[axis] for axis in free)
+    statement = program.statement(name)
+    reads = [access.axes for access in (statement.left, statement.right) if access.name == supply]
+    if not reads:
+        raise ValueError(f"{name} does not read {supply}")
+    fixed = {axes[0] for axes in zip(*reads, strict=True) if len(set(axes)) == 1}
+    widths = dict(sides)
+    if reduction_sides:
+        ((cut, side),) = reduction_sides.items()
+        widths.update(dict.fromkeys(statement.reduction[:statement.reduction.index(cut)], 1))
+        widths[cut] = side
+    return all(axis in fixed or width >= program.extents[axis] for axis, width in widths.items())
 
 
 def _nesting(program: Program, name: str, supply: str) -> str:
@@ -677,7 +694,9 @@ def _sequences(program: Program, own: Mapping[str, Mapping[str, int]]) -> Iterat
                 yield BoxSequence(tuple(BoxOrder(name, box) for name, box in zip(group, chosen, strict=True)))
 
 
-def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] | None = None) -> tuple[Order, ...]:
+def candidate_orders(
+    program: Program, strategy: str, tiles: Iterable[BoxOrder] | None = None, *, recomputation: Rule = True,
+) -> tuple[Order, ...]:
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
     Both strategies start from statement order: released between statements,
@@ -699,8 +718,8 @@ def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] 
     whole and with the statement of each supply it reads run in lines
     (``BoxOrder.lines``), one per free axis of that statement when it has
     more than one. A box that makes its supply again repeats work unless
-    ``makes_once`` holds, so the recompute family gets all of them and the
-    reuse family only those that repeat nothing. A reference box that cuts
+    ``makes_once`` holds. Only the recompute family can repeat work, and
+    only for a supply permitted by ``recomputation``. A reference box that cuts
     the reduction (``BoxOrder.reduction_sides``) gives one more order of
     its own shape, its supply made in each block and with no span
     variant, to both strategies when no point repeats. Last, each
@@ -740,6 +759,7 @@ def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] 
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {strategy!r}; the candidates are {STRATEGIES}")
+    permitted = resolve_rule(program, recomputation) if strategy == "recompute" else frozenset()
     tiles = tuple(tiles or ())
     own = {tile.statement: tile.sides for tile in tiles if tile.supply is None}
     fused = {(tile.statement, tile.supply): tile.sides for tile in tiles if tile.supply is not None}
@@ -763,12 +783,12 @@ def candidate_orders(program: Program, strategy: str, tiles: Iterable[BoxOrder] 
                         orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
                 for supply, nesting in nestings:
                     if all(box[axis] in near[supply][axis] for axis in sides) and (
-                            strategy == "recompute" or makes_once(program, name, box, supply)):
+                            supply in permitted or makes_once(program, name, box, supply)):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
             for tile in tiles:  # The one cut order: a reference box that cuts the reduction, in its own shape and with no span variant.
                 if tile.statement == name and tile.reduction_sides and tile.supply in dict(nestings) and (
-                        strategy == "recompute" or makes_once(program, name, tile.sides, tile.supply)):
+                        tile.supply in permitted or makes_once(program, name, tile.sides, tile.supply, reduction_sides=tile.reduction_sides)):
                     orders.append(BoxOrder(name, tile.sides, supply=tile.supply, reduction_sides=tile.reduction_sides,
                                            within_step=dict(nestings)[tile.supply]))
     orders.extend(_sequences(program, own))

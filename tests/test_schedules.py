@@ -208,6 +208,33 @@ class ScheduleTests(unittest.TestCase):
         for strategy in ("reuse", "recompute"):
             self.assertEqual(cuts(candidate_orders(p, strategy, (whole,))), ["u in boxes of i by 8, l by 2, x made in the block, k in blocks of 2"])
 
+    def test_reuse_requires_every_read_of_a_word_in_the_same_box_and_reduction_block(self):
+        # A square reads a word through two different axes. Even if both
+        # slots index i and j, swapping them can put the word in another box.
+        for axes, left, right in (("ij", "ik", "kj"), ("ijk", "ijk", "jik")):
+            p = Program(dict(i=2, j=2, k=2), (
+                Statement(Access("a", axes), Access("b", axes), Access("x", axes), ""),
+                Statement(Access("x", left), Access("x", right), Access("y", "ij"), "k")), ("y",))
+            supplied = [o for o in candidate_orders(p, "reuse") if isinstance(o, BoxOrder) and o.supply]
+            with self.subTest(reads=(left, right)):
+                self.assertEqual([o.sides for o in supplied], [{"i": 2, "j": 2}])
+                self.assertEqual(replay(p, None, p.total_words, supplied[0].trace(p), False).updates, p.work)
+
+        # Cutting k even at its full extent starts another block at each j.
+        # x[k,l] repeats across j; x[j,l] repeats only on a proper k cut.
+        for axes, side, once in (("kl", 3, False), ("jl", 2, False), ("jl", 3, True)):
+            p = Program(dict(j=2, k=3, l=2), (
+                Statement(Access("a", axes), Access("b", axes), Access("x", axes), ""),
+                Statement(Access("t", "jk"), Access("x", axes), Access("u", "l"), "jk")), ("u",))
+            tile = BoxOrder("u", {"l": 1}, supply="x", reduction_sides={"k": side})
+            with self.subTest(read=axes, side=side):
+                run = replay(p, None, p.total_words, tile.trace(p), True)
+                self.assertEqual(run.updates == p.work, once)
+                for strategy, rule in (("reuse", True), ("recompute", {}), ("recompute", True)):
+                    orders = candidate_orders(p, strategy, (tile,), recomputation=rule)
+                    self.assertEqual(any(isinstance(o, BoxOrder) and o.reduction_sides for o in orders),
+                                     once or (strategy == "recompute" and rule is True))
+
 
 class BoxUpdatesTest(unittest.TestCase):
     def test_box_overrunning_an_edge_is_clipped_and_stays_a_legal_order(self):

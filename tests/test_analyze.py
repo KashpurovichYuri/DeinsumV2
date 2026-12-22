@@ -437,6 +437,13 @@ class AnalyzeIoTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 other = analyze_io(beside, capacity=8, recomputation=rule)
                 self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
+        # A permission about y must not admit a narrow i box remaking x, even
+        # in the recompute family. Exercise selection as well as the bound.
+        tiny = Program(dict(i=2, j=2, k=2, l=2, n=2), beside.statements.values(), beside.outputs)
+        report = analyze_io(tiny, 10, recomputation={"y": True})
+        self.assertEqual(report.candidate().counted.traffic, 37)
+        run = replay(tiny, None, 10, report.candidate_trace("recompute"), report.recomputation)
+        self.assertEqual((run.traffic, run.updates), (37, tiny.work))
 
     def test_the_certificate_checks_the_mixed_count_by_arithmetic(self):
         # Listed on the certificate: each supply class's accesses in the consumer's coordinates, the certified cover kept and
@@ -557,6 +564,11 @@ class AnalyzeIoTests(unittest.TestCase):
                       "whom it is stored or made again under the rule", producer.explanation)
         self.assertIn("Data i*k + k*j + i*j + j + i counts every projection outside the group; the pinned code's simplification "
                       "keeps the same terms.", producer.explanation)  # Every loop of y indexes h[i,j], so no dimension can be carried.
+        # An order boxing (h,y) still owes z; one boxing (h,z) must run y between them.
+        inputs = {"A": [[1, 2], [-1, 0]], "B": [[2, 1], [3, -1]], "w": [1, 2], "v": [2, -1]}
+        self.assertIsInstance(report.fallback, Miss)
+        run = replay(fan, inputs, 4, report.candidate_trace(), False)
+        self.assertEqual((run.outputs, run.updates), ({"y": [6, -4], "z": [18, -1]}, fan.work))
 
     def test_where_the_declaration_does_not_settle_the_pinned_data_the_report_names_what_the_pass_may_state(self):
         # The pinned pass attaches dimensions to a read from its SDFG's loops, which the declaration does not settle. Where it
