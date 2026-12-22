@@ -174,7 +174,7 @@ class ReferenceTests(unittest.TestCase):
         # The pass itself, run on einsum strings with upstream's own generator and its solve stopped after the data, so that
         # no solver is asked: where the declaration settles every access, each statement's Dom_size is the package's recorded
         # data; where a consumer reads a transient under a loop the read does not index, the pass carries that loop and states
-        # more, and the package says so instead of attributing its data to the pass.
+        # more, and the package names that in the reference's ``beyond`` instead of attributing its data to the pass.
         import contextlib
         import io
         import os
@@ -217,12 +217,10 @@ class ReferenceTests(unittest.TestCase):
             return sorted(terms(size) for size in sizes)
 
         def settled(program):
-            """Return the recorded data of each statement alone whose declaration settles it, and the others' limits."""
+            """Return the recorded data of each statement alone whose declaration settles it, and what the pass may state beyond the others'."""
             singles = [reference for reference in analyze_io(program, capacity=8).soap_reference if len(reference.statements) == 1]
-            explanations = [group.explanation for group in analyze_io(program, capacity=8).groups if len(group.statements) == 1]
-            settled = [terms(reference.recorded_data) for reference, explanation in zip(singles, explanations, strict=True) if "the pinned pass" not in explanation]
-            return sorted(settled), [explanation.partition("the pinned pass")[2].split(". ")[0] + "." for explanation in explanations
-                                     if "the pinned pass" in explanation]
+            return (sorted(terms(reference.recorded_data) for reference in singles if reference.beyond is None),
+                    [reference.beyond for reference in singles if reference.beyond is not None])
 
         chains = {
             "ik,kj->ij": gemm(8, 8, 8),
@@ -238,7 +236,7 @@ class ReferenceTests(unittest.TestCase):
                                                      Statement(Access("h", "i"), Access("w", "ij"), Access("y", "i"), "j")], ("y",))
         settled_data, limits = settled(beyond)
         self.assertEqual(stated("ik,k,ij->i"), sorted(settled_data + [terms("2*i*j + 2*i")]))
-        self.assertEqual(limits, [" may carry a loop of y on its read of h, counting it beyond its size."])
+        self.assertEqual(limits, ["the pinned pass may carry a loop of y on its read of h, counting it beyond its size"])
 
     def test_mttkrps_references_map_onto_the_recorded_replies(self):
         # Upstream's path is our declaration: x[j,k,l] = v[j,l] w[k,l], then u[i,l] reduced over (j, k) by t[i,j,k] x[j,k,l].

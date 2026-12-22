@@ -361,6 +361,24 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(replay(p, data, run.peak, cuts(report.strategies[1].orders)[0].trace(p)).outputs,
                          replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
 
+    def test_a_reference_carries_what_the_pass_may_state_beyond_its_data_as_a_field(self):
+        # recorded_data is the package's own data. What the pinned pass may state beyond it, where the declaration does not
+        # settle the pass's value, is a field, not a sentence a reader has to find in the explanation: a consumer reading h under
+        # a loop its read does not index, and a statement of a scalar output. MTTKRP settles every access: None throughout.
+        unsettled = Program({"i": 8, "k": 8, "j": 8}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                                      Statement(Access("h", "i"), Access("w", "ij"), Access("y", "i"), "j")], ("y",))
+        self.assertEqual([(r.statements, r.recorded_data, r.beyond) for r in analyze_io(unsettled, capacity=8).soap_reference],
+                         [(("h",), "i*k + k + i", None),
+                          (("y",), "2*i + i*j", "the pinned pass may carry a loop of y on its read of h, counting it beyond its size"),
+                          (("h", "y"), "i*k + k + 2*i + i*j",
+                           "the pinned pass counts h at nothing or at its size, by the loops of y, so its data may differ")])
+        scalar = Program({"i": 2, "k": 3}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+                                            Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i")], ("score",))
+        self.assertEqual([r.beyond for r in analyze_io(scalar, capacity=5).soap_reference],
+                         [None, "the pinned pass states no data for a statement with a scalar output",
+                          "the pinned pass states no data for a statement with a scalar output"])
+        self.assertEqual([r.beyond for r in analyze_io(mttkrp(8, 8, 8, 8), capacity=8).soap_reference], [None, None, None])
+
     def test_a_pair_with_a_tile_proposes_the_supplied_box_of_its_consumer(self):
         # MTTKRP at 8^4. The pair's fused tile is read on u's free axes: 2 by 2 at eight words and 4 by 8 at sixty-four, where
         # u's own tile is 2 by 2 and 8 by 8. The report hands both tiles to the family, so at sixty-four words a stored box tries

@@ -136,20 +136,25 @@ class SoapReference:
     stand beside it, under their members' covers.
 
     ``required_data`` counts every projection outside the group.
-    ``recorded_data`` is that data as the pinned code's simplification
-    keeps it (``_recorded``): one entry per array and access, the output of
-    a reduction-free member dropped and of a reducing one kept at its size,
-    then the terms of low degree dropped. Where the declaration does not
-    settle what the pinned pass itself would sum, the group's explanation
-    says so beside it (``_data_scope``) instead of attributing the data to
-    the pinned code.
+    ``recorded_data`` is the semantic data (``_recorded``): one entry per
+    array and access, the output of a reduction-free member dropped and of
+    a reducing one kept at its size, then the terms of low degree dropped.
+    The pinned code's simplification keeps it wherever the declaration
+    settles every access. Where it does not, the pass may state something
+    else, and ``beyond`` names what, a clause; ``None`` where the
+    declaration settles the pass's own value (``_data_scope``). The
+    explanation repeats the clause beside the data.
 
-    >>> from deinsum import fusion, mttkrp
-    >>> [(r.required_data, r.recorded_data) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference]
-    [('i*j*k + k + i*j', 'i*j*k + i*j'), ('i*j + j + i', 'i*j + j + i'), ('i*j*k + k + j + i', 'i*j*k')]
+    >>> from deinsum import Access, Program, Statement, fusion, mttkrp
+    >>> [(r.required_data, r.recorded_data, r.beyond) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference]
+    [('i*j*k + k + i*j', 'i*j*k + i*j', None), ('i*j + j + i', 'i*j + j + i', None), ('i*j*k + k + j + i', 'i*j*k', None)]
     >>> reference = analyze_io(mttkrp(8, 8, 8, 8), capacity=8).soap_reference[0]
-    >>> reference.required_data, reference.recorded_data  # x is written without reducing: its own term goes.
-    ('j*l + k*l + j*k*l', 'j*l + k*l')
+    >>> reference.required_data, reference.recorded_data, reference.beyond  # x is written without reducing: its own term goes.
+    ('j*l + k*l + j*k*l', 'j*l + k*l', None)
+    >>> scalar = Program({"i": 2, "k": 3}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
+    ...                                    Statement(Access("h", "i"), Access("w", "i"), Access("score", ""), "i")], ("score",))
+    >>> analyze_io(scalar, capacity=5).soap_reference[1].beyond
+    'the pinned pass states no data for a statement with a scalar output'
     """
 
     group: str
@@ -160,6 +165,7 @@ class SoapReference:
     recorded_data: str
     work: str
     branch: str
+    beyond: str | None = None  # What the pinned pass may state beyond recorded_data where the declaration does not settle it.
     responder: str | None = None
     intensity: tuple[Fraction, Fraction] | None = None
     budget: Fraction | None = None
@@ -625,12 +631,11 @@ class _Input:
 
 @dataclass(frozen=True)
 class _Data:
-    """A group's data as the pinned code keeps it: the expression, the products kept with their counts, the intermediates among them and what the pass may state beyond them."""
+    """A group's data: the expression, the products kept with their counts and the intermediates among them."""
 
     recorded: str
     kept: Mapping[tuple[str, ...], int]
     internal: tuple[str, ...]
-    limit: str | None
 
 
 def _reference(
@@ -653,9 +658,9 @@ def _reference(
     variables = tuple(axis for axis in program.extents if any(axis in program.axes[statement.output.name] for statement in statements))
     inputs = tuple(dict.fromkeys(access.name for access in accesses if access.name in program.inputs))
     data = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
-    kept = _kept_data(program, statements, inside, graph)
+    kept, beyond = _kept_data(program, statements, inside, graph)
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
-                              recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS)
+                              recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
     if not variables:
         return reference, kept
     if len(group) == 1:
@@ -785,12 +790,14 @@ def _data_scope(
     return limit, tuple(nothing)
 
 
-def _kept_data(program: Program, statements: Sequence[Statement], internal: Sequence[str], graph: SymbolicGraph) -> _Data:
-    """Keep a group's data as the pinned code does, saying what the pass may state beyond it."""
+def _kept_data(
+    program: Program, statements: Sequence[Statement], internal: Sequence[str], graph: SymbolicGraph,
+) -> tuple[_Data, str | None]:
+    """Keep a group's data as the pinned code does, and name what the pass may state beyond it, or ``None`` where the declaration settles it."""
     inputs = _pinned_inputs(program, statements, internal)
-    limit, nothing = _data_scope(program, statements, inputs, internal, graph)
+    beyond, nothing = _data_scope(program, statements, inputs, internal, graph)
     recorded, kept = _recorded(inputs, nothing)
-    return _Data(recorded, kept, tuple(tensor for tensor in internal if _product(program.statement(tensor).output.axes) in kept), limit)
+    return _Data(recorded, kept, tuple(tensor for tensor in internal if _product(program.statement(tensor).output.axes) in kept)), beyond
 
 
 def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fraction], ...] | None:
@@ -1066,6 +1073,6 @@ def _data_text(reference: SoapReference, data: _Data) -> str:
         [f"counting {_joined(data.internal)} at {'their' if len(data.internal) > 1 else 'its'} output size"] if data.internal else [])
     counted = f" Data {reference.required_data} counts every projection outside the group; the pinned code's "
     keeps = "the same terms" if not parts else f"{data.recorded}, " + " and ".join(parts)
-    if data.limit is None:
+    if reference.beyond is None:
         return counted + f"simplification keeps {keeps}."
-    return counted + f"degree rule on it keeps {keeps}; {data.limit}."
+    return counted + f"degree rule on it keeps {keeps}; {reference.beyond}."
