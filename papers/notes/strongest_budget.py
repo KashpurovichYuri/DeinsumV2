@@ -32,7 +32,10 @@ def scan(S, W, caps, artificial=0):
     best, budgets, x = -artificial, [], S + 1
     while True:
         cap = sum(limit.floor(x) for limit in caps)
-        value = (x - S) * (ceil(Fraction(W, cap)) - 1) - artificial if cap else -artificial
+        if not cap:
+            x += 1
+            continue
+        value = (x - S) * (ceil(Fraction(W, cap)) - 1) - artificial
         if value > best:
             best, budgets = value, [x]
         elif value == best:
@@ -167,8 +170,10 @@ def box_table(all_sizes):
     if all_sizes:
         rows = winners(large, range(5, 13))
         assert rows[8] == (5248, 7, 4608)
-        cut = analyze_io(large, 8).groups[-1].tile
-        assert replay(large, None, 8, cut.trace(large)).cost == (9152, 8, 6144)
+        report = analyze_io(large, 8)
+        cut, = (order for order in report.strategies[1].orders if isinstance(order, BoxOrder) and order.reduction_sides)
+        assert cut.within_step == "li" and cut.reduction_sides == {"k": 2}
+        assert replay(large, None, 8, cut.trace(large), report.recomputation).cost == (9152, 8, 6144)
     hand_order = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
     same = list(hand_order.trace(large)) == list(recompute_x_in_box(large, 4, 1, hold={"w": "jk"}))
     run = replay(large, None, 8, hand_order.trace(large))

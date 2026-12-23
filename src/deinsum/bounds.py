@@ -218,7 +218,8 @@ def phase_bound(
     are sums of roots of rationals, so each is enclosed between rationals
     certified by integer powers, and the enclosure is kept in the stop. The
     caps must never fall as the budget rises and must reach the work at some
-    budget; a budget whose cap is zero gives no count.
+    budget. For positive work, skip zero-cap budgets and refuse an
+    explicitly requested one: no phase could hold even one update.
 
     >>> from fractions import Fraction
     >>> half = WorkCap.from_weights((Fraction(1, 2),) * 3)
@@ -255,10 +256,14 @@ def phase_bound(
         return replace(count, classes=listed, charged=tuple(entry for part in listed for entry in part.charged))
 
     if budget is not None:
+        if work and not cap(budget):
+            raise ValueError("a zero work cap cannot certify a phase for positive work")
         return certify(at(budget, Stop(STATED, 1, budget)))
     if all(limit.exponent == 1 for limit in caps):
         return certify(_linear(capacity, work, artificial, caps, cap, at))
     x = capacity + 1
+    while work and not cap(x):
+        x += 1
     best = at(x, Stop(ENVELOPE, 1, x))
     while cap(x) < work:
         x += 1
@@ -316,7 +321,7 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
     # X1 = min{X > S : c(X) >= W} lies in [ceil(W / high), ceil((W + k) / low)].
     lower, upper = max(capacity + 1, ceil(Fraction(work) / high)), ceil(Fraction(work + k) / low)
     if upper <= capacity:
-        return at(capacity + 1, Stop(FITS, 0, capacity))
+        return at(capacity + 1, Stop(FITS, 1, capacity + 1))
     while lower < upper:
         middle = (lower + upper) // 2
         if cap(middle) >= work:
@@ -324,7 +329,7 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
         else:
             lower = middle + 1
     if lower - 1 <= capacity or cap(lower - 1) == 0:
-        return at(capacity + 1, Stop(FITS, 0, capacity))  # One phase holds the work, or no budget below it holds an update.
+        return at(lower, Stop(FITS, 1, lower))  # One phase holds the work, or no budget below it holds an update.
     best = at(lower - 1, Stop(CLOSED_FORM, 1, lower - 1))
     if low * (capacity - 1) >= 2 * k:
         return best

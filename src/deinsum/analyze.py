@@ -86,6 +86,7 @@ class GroupCertificate:
 class Certificate:
     """Certify a reported lower bound: the compulsory floor, each group's counts and the term claimed.
 
+    ``capacity`` records S even when no phase count applies.
     ``rule`` spells the recomputation rule the counts are read under, the
     strict rule for the compute-once family's certificate, and ``claimed``
     names the term reported: the compulsory floor, or the phase count of one
@@ -103,6 +104,7 @@ class Certificate:
     input_words: int
     output_words: int
     compulsory: int
+    capacity: int
     rule: Mapping[str, bool]
     lower_bound: int
     claimed: str
@@ -123,7 +125,8 @@ class SoapReference:
     where the package forms no reference), ``responder`` the proposer that
     answered a solver exchange, and the irrational quantities are enclosed
     between rationals certified by integer powers. ``count`` is the finite
-    certificate at the reference budget, when that budget is an integer.
+    certificate of a single statement at an integer reference budget
+    whose cap holds at least one update.
 
     A group of several statements has the reference of the fused statement
     upstream would form: its data is the group's external accesses, an
@@ -455,13 +458,13 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
     permitted = resolve_rule(program, recomputation)
-    rule = describe_rule(program, permitted)
     graph = symbolic_graph(program)
     analyzed = tuple(_analyze_group(program, group, capacity, solver, graph) for group in candidate_groups(program))
-    every = _certificate(program, rule, analyzed, permitted)
+    every = _certificate(program, capacity, analyzed, permitted)
+    rule = every.rule
     # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
     # once; its premises carry that bound to the report's rule. The permitted family's certificate is the report's own.
-    reuse = _certificate(program, describe_rule(program, frozenset()), analyzed, frozenset())
+    reuse = _certificate(program, capacity, analyzed, frozenset()) if permitted else every
     certificates = {"reuse": (reuse.lower_bound, _premises(analyzed, permitted), reuse), "recompute": (every.lower_bound, (), every)}
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     tiles = _tiles(entry.group for entry in analyzed)
@@ -582,7 +585,7 @@ def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str
                  "the report's rule" for name in marked)
 
 
-def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> Certificate:
+def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...], permitted: frozenset[str]) -> Certificate:
     """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
@@ -604,12 +607,15 @@ def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_An
         explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
                        f"{floor_text[0].upper()}{floor_text[1:]}. No evaluated phase count above it covers every trace under this rule"
                        f"{largest}. {COMBINED} {considered} {FALLBACK}")
-        return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, "compulsory floor", groups, explanation)
-    count, claimed = best[1]
-    explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
-                   f"traffic. The {claimed} gives {count.value} transfers, above the compulsory floor: "
-                   f"{floor_text}. {COMBINED} {considered} {FALLBACK}")
-    return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, count.value, claimed, groups, explanation)
+        value, claimed = compulsory, "compulsory floor"
+    else:
+        count, claimed = best[1]
+        value = count.value
+        explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
+                       f"traffic. The {claimed} gives {value} transfers, above the compulsory floor: "
+                       f"{floor_text}. {COMBINED} {considered} {FALLBACK}")
+    return Certificate(program.inputs, program.outputs, read, stored, compulsory, capacity, describe_rule(program, permitted),
+                       value, claimed, groups, explanation)
 
 
 def _product(axes: str) -> tuple[str, ...]:
@@ -687,7 +693,7 @@ def _reference(
         return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading), kept
     budget = cap.continuous_budget(capacity)
     at_budget = None
-    if len(group) == 1 and budget.denominator == 1:
+    if len(group) == 1 and budget.denominator == 1 and cap.floor(int(budget)):
         strongest = next(count for count in counts if count.cover == optimal)
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                                 scope=strongest.scope, cover=optimal, classes=((accesses, optimal, ()),))
@@ -946,7 +952,7 @@ def _explain(
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
     if reference.branch is None:
-        return f"No update fits zero words; no phase count or continuous reference is needed. {end}"
+        return f"No update fits zero words; no phase count or continuous reference is needed.{_data_text(reference, data)} {end}"
     head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
     return f"{head}{_reference_text(program, certificate, reference, data, graph, box)} {end}"
 

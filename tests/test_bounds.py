@@ -298,6 +298,14 @@ class PhaseCountTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity of at least three"):
             phase_local_holds(mttkrp(8, 8, 8, 8), "u", [], 2, 5)
 
+    def test_a_budget_holding_no_update_cannot_certify_the_last_phase(self):
+        for weights in ((Fraction(1, 2),) * 3, (Fraction(1, 3),) * 3):
+            cap = WorkCap.from_weights(weights)
+            bound = phase_bound(1, 1, (cap,))
+            self.assertEqual((bound.budget, bound.cap, bound.last_phase), (3, 1, 1))
+            with self.assertRaisesRegex(ValueError, "zero work cap"):
+                phase_bound(1, 1, (cap,), budget=2)
+
     def test_a_count_with_artificial_charges_must_name_what_a_trace_makes_once(self):
         # Subtracting artificial charges is exact only where each marked tensor is made once: the scope must say so.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))

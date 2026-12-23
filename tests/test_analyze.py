@@ -372,8 +372,8 @@ class AnalyzeIoTests(unittest.TestCase):
 
         self.assertEqual([cuts(strategy.orders) for strategy in report.strategies],
                          [[], [BoxOrder("u", {"i": 2, "l": 2}, supply="x", within_step="li", reduction_sides={"k": 2})]])  # Nested as a supplied box.
-        run = replay(p, None, p.total_words, cuts(report.strategies[1].orders)[0].trace(p))
-        self.assertEqual((run.traffic, run.updates), (9152, 6144))
+        run = replay(p, None, report.capacity, cuts(report.strategies[1].orders)[0].trace(p), report.recomputation)
+        self.assertEqual(run.cost, (9152, 8, 6144))
         data = {"t": [[[((i + 1) * (j + 2) + k) % 7 - 3 for k in range(8)] for j in range(8)] for i in range(8)],
                 "v": [[(j - l) % 5 - 2 for l in range(8)] for j in range(8)], "w": [[(k + 2 * l) % 6 - 3 for l in range(8)] for k in range(8)]}
         self.assertEqual(replay(p, data, run.peak, cuts(report.strategies[1].orders)[0].trace(p)).outputs,
@@ -413,8 +413,8 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual([sorted({order.sides["i"] for order in boxes if bool(order.supply) == kind}) for kind in (True, False)],
                                  [supplied, stored])
         self.assertIn("its work is the product of all the axes, and the box of u that makes x again takes its sides near its tile and "
-                      "near u's own; the tile also cuts k by 4, j streaming as the reduction axis with the largest side, and the "
-                      "family offers that box once, x made in the block, where a single statement's tile streams its whole reduction.",
+                      "near u's own; the tile also cuts k by 4, j streaming as the reduction axis with the largest side; "
+                      "the cut box requires permission to repeat x, making its supply in each block",
                       analyze_io(mttkrp(8, 8, 8, 8), capacity=64).groups[2].explanation)
         joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
                                                    Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
@@ -696,6 +696,9 @@ class AnalyzeIoTests(unittest.TestCase):
         # access depends on leaves the budget a free parameter, upstream's free_parameter return.
         scalar = Program({}, [Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")], ("x",))
         report = analyze_io(scalar, capacity=2)
+        empty = analyze_io(scalar, capacity=0)
+        self.assertEqual((empty.certificate.capacity, report.certificate.capacity), (0, 2))
+        self.assertIn(empty.soap_reference[0].beyond, empty.groups[0].explanation)
         self.assertIsInstance(report.candidate(), Candidate)
         self.assertEqual((report.soap_reference[0].branch, report.certificate.groups[0].counts), ("no_free_symbols", ()))
         self.assertIn("Compulsory traffic only for x: it has no axis, so no cover bounds the work of a phase. Continuous reference: "
