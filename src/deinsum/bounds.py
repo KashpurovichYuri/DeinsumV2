@@ -1,7 +1,7 @@
 """Bound sequential traffic by counting phases (research notes 1, 3, 4 and 5)."""
 
 from collections.abc import Iterable, Sequence, Set
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import product
 from math import ceil, prod
@@ -90,7 +90,8 @@ class ChargedClass:
     consumer's read that selects it; and, for a product made in an earlier
     phase, the consumer's own accesses. ``cover`` gives one weight per
     access of ``roles``, and the count's ``cap`` is the sum of the ``cap``
-    of its classes, each cover's weights summed by tensor.
+    of its classes. ``charged`` lists the weights summed by tensor within
+    this class, not across classes with separate budgets.
 
     >>> from deinsum import gemm, mttkrp
     >>> (count,) = phase_bounds(gemm(8, 8, 8), "C", 8)
@@ -105,6 +106,11 @@ class ChargedClass:
     cover: Cover
     cap: int
     correspondence: tuple[tuple[str, str], ...] = ()
+    charged: tuple[tuple[str, Fraction], ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Record the tensor shares used for the cap alongside the access weights."""
+        object.__setattr__(self, "charged", tensor_weights(self.roles, self.cover.weights))
 
 
 @dataclass(frozen=True)
@@ -156,8 +162,8 @@ class PhaseBound:
     the one budget; a tighter cap would share that budget between them, at
     the price of a share per member fixed in advance. ``classes`` lists, per
     cap, the accesses it charges under its cover with that cover's floor at
-    the budget, so that the projections are read and not implied through a
-    cover's incidence; ``last_phase`` is the work the last counting phase
+    the budget. ``charged`` concatenates their tensor shares in class order;
+    ``last_phase`` is the work the last counting phase
     holds, the work less ``cap`` times ``full_phases``.
 
     >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, Scope(made_once=("x",)), 11)
@@ -234,19 +240,25 @@ def phase_bound(
         """Sum the exact floors of the caps at one budget."""
         return sum(limit.floor(x) for limit in caps)
 
-    def at(x: int, stop: Stop) -> PhaseBound:
+    def at(x: int, stop: Stop | None) -> PhaseBound:
         """Evaluate the count at one integer budget."""
         limit = cap(x)
         full = max(0, -(-work // limit) - 1) if limit else 0
-        listed = tuple(ChargedClass(tuple(roles), cover_of, work_cap.floor(x), tuple(correspondence))
-                       for (roles, cover_of, correspondence), work_cap in (zip(classes, caps, strict=True) if classes else ()))
         return PhaseBound(max(floor, (x - capacity) * full - artificial), capacity, x, limit, full, floor, artificial, scope,
-                          work - limit * full, charged, cover, stop, covers, listed)
+                          work - limit * full, charged, cover, stop, covers)
+
+    def certify(count: PhaseBound) -> PhaseBound:
+        """Attach the individual projection floors and charges at the selected budget only."""
+        if not classes:
+            return count
+        listed = tuple(ChargedClass(tuple(roles), choice, limit.floor(count.budget), tuple(correspondence))
+                       for (roles, choice, correspondence), limit in zip(classes, caps, strict=True))
+        return replace(count, classes=listed, charged=tuple(entry for part in listed for entry in part.charged))
 
     if budget is not None:
-        return at(budget, Stop(STATED, 1, budget))
+        return certify(at(budget, Stop(STATED, 1, budget)))
     if all(limit.exponent == 1 for limit in caps):
-        return _linear(capacity, work, artificial, caps, cap, at)
+        return certify(_linear(capacity, work, artificial, caps, cap, at))
     x = capacity + 1
     best = at(x, Stop(ENVELOPE, 1, x))
     while cap(x) < work:
@@ -256,8 +268,8 @@ def phase_bound(
             best = candidate
         fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.term)
         if fallen is not None:
-            return replace(best, stop=Stop(ENVELOPE, x - capacity, x, fallen))
-    return replace(best, stop=Stop(FITS, x - capacity, x))
+            return certify(replace(best, stop=Stop(ENVELOPE, x - capacity, x, fallen)))
+    return certify(replace(best, stop=Stop(FITS, x - capacity, x)))
 
 
 def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
@@ -399,10 +411,8 @@ def group_counts(
     counts = []
     for chosen in product(*families):
         caps = tuple(cover.cap(statement.accesses) for cover, statement in zip(chosen, members, strict=True))
-        charged = tuple(entry for cover, statement in zip(chosen, members, strict=True)
-                        for entry in tensor_weights(statement.accesses, cover.weights))
         counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
-                                  charged=charged, cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else (),
+                                  cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else (),
                                   classes=tuple((statement.accesses, cover, ()) for cover, statement in zip(chosen, members, strict=True))))
     return tuple(sorted(counts, key=lambda count: -count.term))
 

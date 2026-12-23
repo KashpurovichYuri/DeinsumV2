@@ -67,6 +67,7 @@ class AnalyzeIoTests(unittest.TestCase):
         (reference,) = report.soap_reference
         self.assertEqual((reference.group, reference.branch, reference.responder, reference.budget), ("C", "solver", "vertex enumeration", 9))
         self.assertEqual((reference.count.value, reference.count.budget), (30, 9))  # The continuous budget 3S, counted exactly.
+        self.assertEqual([(c.roles, c.cap) for c in reference.count.classes], [(count.classes[0].roles, 5)])
         self.assertEqual(reference.required_data, "i*k + k*j + i*j")
         self.assertRegex(report.groups[0].explanation, r"tile 1\.732 by 1\.732 by 1\.732 on \([ijk, ]+\), of which k is streamed in its "
                          r"stated order and not cut")  # The reduction's length is named; only the free axes are cut.
@@ -308,9 +309,9 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
                       merged.explanation)
         self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
-                      "artificially and made once; J is a final output, stored once.", merged.explanation)
+                      "artificially in the compute-once count; J is a final output, stored at least once.", merged.explanation)
         self.assertTrue(merged.explanation.endswith("Fallback: statement order, store and release, which every declaration supports."))
-        self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, stored or made again under the rule.",
+        self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, retained, stored or remade if permitted.",
                       report.groups[0].explanation)
         # Each reference says which projections its data counts and what the pinned code's simplification keeps: the terms
         # within one degree of the leading one, p*i*j here, so the output p is dropped from each statement, and in the group
@@ -329,8 +330,8 @@ class AnalyzeIoTests(unittest.TestCase):
                          ["p*i*j + i*j", "p*i*j + i*j", "p*i*j + 2*i*j"])
         self.assertIn("A tighter cap would share that budget between the members, at the price of a share per member fixed in "
                       "advance, which no control needs.", merged.explanation)
-        self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and loaded here, charged "
-                      "artificially and made once; J is a final output, stored once.", report.groups[1].explanation)
+        self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and retained or loaded here, "
+                      "charged artificially in the compute-once count; J is a final output, stored at least once.", report.groups[1].explanation)
         # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
         report = analyze_io(ritj(8, 8), capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
@@ -489,6 +490,10 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((sum(charged.cap for charged in mixed.classes), mixed.cap, mixed.cap * mixed.full_phases + mixed.last_phase, proof.work),
                          (29, 29, 4096, 4096))
         self.assertEqual((mixed.budget - mixed.capacity) * mixed.full_phases - mixed.artificial, mixed.value)
+        group = analyze_io(mttkrp(8, 8, 8, 8), 8).groups[1]
+        self.assertIn(made.cover, group.covers)
+        self.assertIn("weights 2/3, 1/3, 1/3, 1/3 on (t, v, w, u)", group.explanation)
+        self.assertIn("exponent 5/3", group.explanation)
 
     def test_tiny_mttkrp_selection_misses_the_ten_word_optimum_but_attains_the_eleven_word_floor(self):
         # tests/test_exact.py rules out 20 at ten words even with recomputation.
@@ -542,7 +547,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Projected words: A and B are inputs, loaded; h is created here and read by no statement, so no order of "
                       "the report stores it.", report.groups[0].explanation)
 
-    def test_an_output_read_inside_a_group_is_stored_once(self):
+    def test_an_output_read_inside_a_group_still_requires_a_final_store(self):
         # A final output that a later statement also reads joins both statements in a group that produces and reads it. The
         # group must still store it, so the fused statement's data keeps it; the first statement's group stores it for the later
         # reader and the second's loads it back. Every offered order traces, so a candidate or a no-fit is reported.
@@ -550,11 +555,11 @@ class AnalyzeIoTests(unittest.TestCase):
                                                    Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
         report = analyze_io(joined, capacity=4)
         self.assertIn("Projected words: A and B are inputs, loaded; C is created here and read by E later and is a final output, "
-                      "stored once.", report.groups[0].explanation)
-        self.assertIn("Projected words: D is an input, loaded; C is incoming, a final output made outside this group and loaded "
-                      "here; E is a final output, stored once.", report.groups[1].explanation)
+                      "stored at least once.", report.groups[0].explanation)
+        self.assertIn("Projected words: D is an input, loaded; C is incoming, a final output made outside this group and retained or loaded "
+                      "here; E is a final output, stored at least once.", report.groups[1].explanation)
         self.assertIn("Projected words: A, B and D are inputs, loaded; C is created by C and read by E inside this group and is "
-                      "a final output, stored once; E is a final output, stored once.", report.groups[2].explanation)
+                      "a final output, stored at least once; E is a final output, stored at least once.", report.groups[2].explanation)
         self.assertIn("its data omits nothing the group produces, its work is the product of all the axes, and no box of a member "
                       "is derived from its tile", report.groups[2].explanation)
         self.assertEqual(report.soap_reference[2].required_data, "i*k + k*i + i + i*j + i")  # C stays: the group stores it.
@@ -568,7 +573,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Data i*k + k*i + i + i*j + i counts every projection outside the group; the pinned code's degree rule on "
                       "it keeps the same terms; the pinned pass counts C at nothing or at its size, by the loops of E, so its "
                       "data may differ.", report.groups[2].explanation)
-        self.assertIn("reads each word of A, B and D once and stores each word of C and E once: 16 transfers", report.certificate.explanation)
+        self.assertIn("reads each word of A, B and D at least once and stores each word of C and E at least once: 16 transfers",
+                      report.certificate.explanation)
         for rule in (True, False):
             report = analyze_io(joined, capacity=4, recomputation=rule)
             self.assertIsInstance(report.candidate(), (Candidate, NoFit))
@@ -586,8 +592,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(fused.required_data, "i*k + k*j + i*j + j + i")  # z still reads h: the group stores it.
         self.assertIn("its data omits nothing the group produces, its work is the product of all the axes, and no box of a member "
                       "is derived from its tile", producer.explanation)
-        self.assertIn("h is created by h and read by y inside this group, charged artificially and made once, and by z later, for "
-                      "whom it is stored or made again under the rule", producer.explanation)
+        self.assertIn("h is created by h and read by y inside this group, charged artificially in the compute-once count, and by z "
+                      "outside it, for whom it can be retained, stored or remade if permitted", producer.explanation)
         self.assertIn("Data i*k + k*j + i*j + j + i counts every projection outside the group; the pinned code's simplification "
                       "keeps the same terms.", producer.explanation)  # Every loop of y indexes h[i,j], so no dimension can be carried.
         # An order boxing (h,y) still owes z; one boxing (h,z) must run y between them.
@@ -736,6 +742,18 @@ class AnalyzeIoTests(unittest.TestCase):
                                                                   "statement order, retain intermediates", "h in boxes of i by 1",
                                                                   "h in boxes of i by 2"])  # score has no free axis to box.
         self.assertEqual(list(only.orders[-1].trace(weighted)), list(strict.candidate_trace()))  # An order reaches its trace.
+
+    def test_reuse_lists_each_permitted_intermediate_once_across_overlapping_groups(self):
+        chain = Program(dict(i=2, j=2, k=2), (
+            Statement(Access("A", "ik"), Access("b", "k"), Access("x", "i"), "k"),
+            Statement(Access("x", "i"), Access("C", "ij"), Access("y", "j"), "i"),
+            Statement(Access("y", "j"), Access("w", "j"), Access("z", ""), "j")), ("z",))
+        for rule, names in ((True, ("x", "y")), ({"x": True}, ("x",))):
+            report = analyze_io(chain, 8, recomputation=rule)
+            self.assertEqual(report.strategies[0].hypotheses, tuple(
+                f"traces of this family make each {name} once, so the strict rule's counts cover them under the report's rule"
+                for name in names))
+            self.assertEqual(replay(chain, None, 8, report.candidate_trace("reuse"), False).updates, chain.work)
 
     def test_the_report_alone_does_not_enumerate_the_declaration(self):
         report = analyze_io(mttkrp(10**6, 10**6, 10**6, 10**6), capacity=8)  # t has 10**18 words.

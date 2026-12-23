@@ -282,6 +282,10 @@ class PhaseCountTests(unittest.TestCase):
         # of the family cap at 136 there and are not kept.
         bounds = phase_bounds(p, "u", 13, budget=33)
         self.assertEqual([(b.cap, b.value) for b in bounds], [(36, 136), (94, 136), (58, 136)])
+        made, incoming = bounds[1].classes
+        self.assertEqual(made.charged, (("t", Fraction(2, 3)), ("v", Fraction(2, 3)), ("u", Fraction(1, 3))))
+        self.assertEqual(bounds[1].charged, made.charged + incoming.charged)
+        self.assertEqual(bounds[2].charged, made.charged)
 
         # The direct operand can share storage with a factor too: each cover sums A's two roles to one. The least cover is
         # (1/2, 1/2, 0, 0), capping at X, and the equal weights (1, 1/2, 1/2) by tensor cap at X^2/8: both 8 at X = 8, where

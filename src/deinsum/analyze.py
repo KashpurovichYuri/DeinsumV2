@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import floor, prod
 
-from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, phase_bound, supply_counts
+from .bounds import EVERY_TRACE, ChargedClass, PhaseBound, Scope, group_counts, phase_bound, supply_counts
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
@@ -181,7 +181,7 @@ class Group:
     """Describe one candidate group of statements and the proof counted for it.
 
     ``covers`` lists the certified covers its counts were taken under, each
-    once: the statement's own for a group of one statement, and for several
+    once: the statement's own and its supply classes' for one member, and for several
     every cover of every combination of theirs. ``bound`` is the strongest
     count or ``None`` without a cover. ``tile`` is the integer box nearest
     the reference tile: a statement's own box for a group of one, and for
@@ -498,7 +498,7 @@ def _analyze_group(
     certificate = GroupCertificate(group, sum(program.work_of(statement.output.name) for statement in statements), marked,
                                    strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts, mixed, local)
     reference, data = _reference(program, group, capacity, counts, graph, solver)
-    covers = tuple(dict.fromkeys(cover for count in counts for cover in (count.covers or (count.cover,))))
+    covers = tuple(dict.fromkeys(part.cover for count in (*counts, mixed, local) if count for part in count.classes))
     tile = _tile_order(program, group, graph, reference)
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
                       _explain(program, certificate, reference, data, graph, tile), covers, strongest, tile)
@@ -580,10 +580,9 @@ def _tiles(groups: Iterable[Group]) -> tuple[BoxOrder, ...]:
 
 def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str, ...]:
     """State, once per intermediate, the premise each compute-once count needs from a trace outside the strict rule."""
-    marked = tuple(dict.fromkeys(entry.certificate.marked for entry in analyzed
-                                 if entry.certificate.marked and not entry.certificate.scope.covers(permitted)))
-    return tuple(f"traces of this family make each {', '.join(tensors)} once, so the strict rule's counts cover them under "
-                 "the report's rule" for tensors in marked)
+    marked = dict.fromkeys(name for entry in analyzed for name in entry.certificate.scope.made_once if name in permitted)
+    return tuple(f"traces of this family make each {name} once, so the strict rule's counts cover them under "
+                 "the report's rule" for name in marked)
 
 
 def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> Certificate:
@@ -591,8 +590,8 @@ def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_An
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
     stored = sum(program.tensors[name].size for name in program.outputs)
-    floor_text = (f"every legal trace reads each word of {_joined(program.inputs)} once and stores each word of "
-                  f"{_joined(program.outputs)} once: {compulsory} transfers")
+    floor_text = (f"every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
+                  f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory")
     considered = f"Groups considered: {_names(tuple(entry.certificate.statements for entry in analyzed))}."
     claims = []
     for entry in analyzed:
@@ -694,7 +693,7 @@ def _reference(
     if len(group) == 1 and budget.denominator == 1:
         strongest = next(count for count in counts if count.cover == optimal)
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
-                                scope=strongest.scope, charged=strongest.charged, cover=optimal)
+                                scope=strongest.scope, cover=optimal, classes=((accesses, optimal, ()),))
     return replace(reference, branch=SOLVER, responder=optimal.proposer, intensity=(low, high), budget=budget,
                    lengths=optimal.lengths, inner_tile=_tile(optimal, budget, accesses), leading_term=leading, count=at_budget), kept
 
@@ -904,20 +903,21 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
     output = tensor in program.outputs
     if tensor not in group:
         if output:
-            return f"{tensor} is incoming, a final output made outside this group and loaded here"
-        return f"{tensor} is incoming, made by {tensor} outside this group and loaded here, charged artificially and made once"
+            return f"{tensor} is incoming, a final output made outside this group and retained or loaded here"
+        return (f"{tensor} is incoming, made by {tensor} outside this group and retained or loaded here, "
+                "charged artificially in the compute-once count")
     if here:
         said = f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
-        said += " and is a final output, stored once" if output else ", charged artificially and made once"
+        said += " and is a final output, stored at least once" if output else ", charged artificially in the compute-once count"
         if later:
-            said += f", and by {_joined(later)} later" + ("" if output else ", for whom it is stored or made again under the rule")
+            said += f", and by {_joined(later)} outside it" + ("" if output else ", for whom it can be retained, stored or remade if permitted")
         return said
     if later:
         if output:
-            return f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored once"
-        return f"{tensor} is created here and read by {_joined(later)} later, stored or made again under the rule"
+            return f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored at least once"
+        return f"{tensor} is created here and read by {_joined(later)} later, retained, stored or remade if permitted"
     if output:
-        return f"{tensor} is a final output, stored once"
+        return f"{tensor} is a final output, stored at least once"
     return f"{tensor} is created here and read by no statement, so no order of the report stores it"
 
 
@@ -962,21 +962,27 @@ def _uncovered(program: Program, group: tuple[str, ...]) -> str:
             f"bounds the work of a phase.")
 
 
+def _cover_text(part: ChargedClass) -> str:
+    """Distinguish the certified weights on accesses from the charges on storage."""
+    cover = part.cover
+    roles = ", ".join(access.name for access in part.roles)
+    shares = ", ".join(f"{tensor} {weight}" for tensor, weight in part.charged)
+    least = ", the least, certified by a primal/dual pair" if cover.optimal else ""
+    return (f"weights {_weights(cover.weights)} on ({roles}) sum by tensor to {shares}; "
+            f"exponent {cover.exponent}{least}, proposed by {cover.proposer}")
+
+
 def _count_text(program: Program, certificate: GroupCertificate) -> str:
     """Say how a group's points are counted in phases, under which covers, and whether the count stands above the floor."""
     group = certificate.statements
     floor = program.compulsory
     count = certificate.counts[0]
     if len(group) == 1:
-        cover = count.cover
-        text = (f"Phase count of {_name(group)}: weights {_weights(cover.weights)} on "
-                f"({', '.join(access.name for access in program.statements[group[0]].accesses)}) "
-                f"sum by tensor to {', '.join(f'{tensor} {weight}' for tensor, weight in count.charged)}; exponent {cover.exponent}"
-                + (", the least, certified by a primal/dual pair" if cover.optimal else "") + f", proposed by {cover.proposer}. ")
+        text = f"Phase count of {_name(group)}: {_cover_text(count.classes[0])}. "
     else:
         works = _joined([f"{member} {program.work_of(member)}" for member in group])
         text = (f"Phase count of {_name(group)}: {certificate.work} points, {works}; at X={count.budget} a phase holds at most "
-                f"{count.cap} points, {_shares(program, group, count)}, summed; ")
+                f"{count.cap} points, {_shares(group, count)}, summed; ")
     if count.value > floor:
         text += (f"{count.budget - count.capacity} marks in each of {count.full_phases} full phases"
                  + (f" less {count.artificial} artificial" if count.artificial else "")
@@ -999,7 +1005,7 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
                      + f", a term of at most {other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
         else:
             proposers = _joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))
-            text += (f" Also evaluated: {_shares(program, group, other)}, a term of at most {other.term} at X={other.budget}, "
+            text += (f" Also evaluated: {_shares(group, other)}, a term of at most {other.term} at X={other.budget}, "
                      f"proposed by {proposers}.")
     if certificate.mixed is not None and certificate.phase_local is not None:
         text += _supply_text(certificate)
@@ -1018,15 +1024,21 @@ def _supply_text(certificate: GroupCertificate) -> str:
                  f"{mixed.value} transfers for {mixed.scope}, no product's creation being a mark. ")
     else:
         text += f"a term of at most {mixed.term}, which does not exceed the compulsory floor {mixed.compulsory}. "
-    return text + (f"Only with every consumed {product} made in its consumer's counting phase at X={local.budget} does a phase hold "
+    made, incoming = mixed.classes
+    text += (f"Local cap {made.cap}: {_cover_text(made)}. Incoming cap {incoming.cap}: {_cover_text(incoming)}. ")
+    if local.classes[0].cover != made.cover:
+        text += f"Phase-local cover: {_cover_text(local.classes[0])}. "
+    else:
+        text += "The phase-local count uses the same local cover. "
+    return text + (f"If every consumed {product} is made in its consumer's counting phase at X={local.budget}, a phase holds "
                    f"at most {local.cap} of {name}'s updates, bounding traffic below by {local.value} for {local.scope}: a "
                    "conditional count, claimed under no rule.")
 
 
-def _shares(program: Program, group: tuple[str, ...], count: PhaseBound) -> str:
+def _shares(group: tuple[str, ...], count: PhaseBound) -> str:
     """Name each member's share of a phase: its cap at the budget under its cover."""
-    return _joined([f"{member} {cover.cap(program.statement(member).accesses).floor(count.budget)} under weights "
-                    f"{_weights(cover.weights)} (exponent {cover.exponent})" for member, cover in zip(group, count.covers, strict=True)])
+    return _joined([f"{member} {part.cap} under weights {_weights(part.cover.weights)} (exponent {part.cover.exponent})"
+                    for member, part in zip(group, count.classes, strict=True)])
 
 
 def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
