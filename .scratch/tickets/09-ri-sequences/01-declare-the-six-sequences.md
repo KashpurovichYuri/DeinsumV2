@@ -4,9 +4,9 @@
 
 **Spec:** [09 — RI contraction sequences](../../specs/09-ri-sequences.md)
 
-**Blocked by:** the closure of [08 — Analyze I/O](../../specs/08-analyze-io.md), whose report computes the capacity term.
+**Blocked by:** none. [08 — Analyze I/O](../../specs/08-analyze-io.md) is closed.
 
-**Status:** starts when milestone 08 closes; not started.
+**Status:** ready, transformed sequences first; not started.
 
 - [ ] `ri(variant, nao, naux, nocc)` builds the declarations of the spec's table for `TJ`, `TK`, `TJK`, `J`, `K` and `JK`, refuses any other variant and any extent that is not a positive integer as the other declarations do, and records the changes of assumption against the paper in its docstring with a runnable example.
 - [ ] At `N_AO=N_aux=8` and `N_occ=2` the floors are 640, 592, 720, 704, 656 and 848 in that order, and each report names every Coulomb statement of exponent one and every exchange statement of exponent `3/2`, the last exchange statement's weights summed by tensor to `(1, 1/2)`.
