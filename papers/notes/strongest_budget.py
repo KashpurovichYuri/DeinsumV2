@@ -12,12 +12,11 @@ checks note 4's winning order trace for trace against the hand schedule.
 
 import argparse
 from fractions import Fraction
-from itertools import combinations
 from math import ceil, comb, exp, log
 from time import perf_counter
 
 from deinsum import (
-    BOX_SIDE, Access, BoxOrder, Program, Statement, WorkCap, analyze_io, candidate_orders, mttkrp, optimal_cover, phase_bound,
+    BOX_SIDE, Access, BoxOrder, Program, Statement, WorkCap, analyze_io, least_cost, mttkrp, optimal_cover, phase_bound,
     phase_bounds, recompute_x_in_box, replay, tile_constants,
 )
 
@@ -28,30 +27,30 @@ LINEAR = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
 FOUR_TERMS = ((1, 1, 0, 0), (0, 0, 1, 1), (1, 0, 1, 0), (0, 1, 0, 1))
 
 
-def scan(S, W, caps, artificial=0, floor=0):
-    """Count every budget up to the first whose cap holds the work; return the best value, its budgets and the evaluations."""
-    best, budgets, x = floor, [], S + 1
+def scan(S, W, caps, artificial=0):
+    """Scan all budgets through the first whose cap holds the work; maximize before applying the floor."""
+    best, budgets, x = -artificial, [], S + 1
     while True:
         cap = sum(limit.floor(x) for limit in caps)
-        if cap >= W:
-            return best, budgets, x - S
-        value = max(floor, (x - S) * (ceil(Fraction(W, cap)) - 1) - artificial) if cap else floor
+        value = (x - S) * (ceil(Fraction(W, cap)) - 1) - artificial if cap else -artificial
         if value > best:
             best, budgets = value, [x]
         elif value == best:
             budgets.append(x)
+        if cap >= W:
+            return best, budgets, x - S
         x += 1
 
 
-def skip(S, W, caps, artificial=0, floor=0):
-    """Jump to twice the budget once every count up to there is bounded by the count at it; return the budgets evaluated."""
-    best, x, evaluations = floor, S + 1, 0
+def skip(S, W, caps, artificial=0):
+    """Skip through twice the budget when none can improve the best term; return the maximum and evaluation count."""
+    best, x, evaluations = -artificial, S + 1, 0
     while True:
         cap = sum(limit.floor(x) for limit in caps)
         evaluations += 1
         if cap >= W:
-            return evaluations
-        phases = ceil(Fraction(W, cap)) - 1
+            return best, evaluations
+        phases = ceil(Fraction(W, cap)) - 1 if cap else 0
         best = max(best, (x - S) * phases - artificial)
         if cap and (2 * x - S) * phases - artificial <= best:
             x = 2 * x + 1
@@ -75,7 +74,7 @@ def cover_table(timed):
         entropy = -sum(w / alpha * log(w / alpha) for w in weights if w)
         cap = WorkCap.from_weights(weights)
         print(f"  ab + cd + ac + bd <= X, weights {tuple(str(w) for w in weights)}: exponent {alpha}, entropy {entropy:.4f}, "
-              f"constant exp(-alpha H) = {exp(-alpha * entropy):.4f}, cap 1 at X=4: {cap.floor(4)}, at X=16: {cap.floor(16)}")
+              f"constant exp(-alpha H) = {exp(-alpha * entropy):.4f}, cap at X=4: {cap.floor(4)}, at X=16: {cap.floor(16)}")
     cover = optimal_cover(FOUR_TERMS)
     a, b, c, d = 2, 2, 2, 2  # Attained at X = 16: a*b + c*d + a*c + b*d = 16 <= 16 and a*b*c*d = 16.
     print(f"  the default keeps {tuple(str(w) for w in cover.weights)} (proposed by {cover.proposer}); the tile of side 2 at X=16 "
@@ -88,23 +87,24 @@ def cover_table(timed):
 def stopping_table():
     """Compare the stopping rule with the scan and the skip on the note's controls."""
     print("Part B. Budgets evaluated: the package's rule | the full scan | the integer-only skip")
-    once = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)[0]
+    once, mixed, _ = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)
     controls = [
-        ("GEMM 8^3, S=8", phase_bound(8, 512, (HALF,), floor=192), 8, 512, (HALF,), 0, 192, True),
-        ("GEMM 64^3, S=64", phase_bound(64, 64**3, (HALF,)), 64, 64**3, (HALF,), 0, 0, True),
-        ("GEMM 128^3, S=128", phase_bound(128, 128**3, (HALF,)), 128, 128**3, (HALF,), 0, 0, False),
-        ("square 2(X/3)^(3/2), S=8", phase_bound(8, 512, (SQUARE,), floor=128), 8, 512, (SQUARE,), 0, 128, True),
-        ("MTTKRP, each x once, S=8", once, 8, 4096, (HALF,), 512, 704, True),
-        ("MTTKRP, mixed, S=8", phase_bound(8, 4096, (FUSED, HALF)), 8, 4096, (FUSED, HALF), 0, 704, True),
-        ("linear X/2, S=8", phase_bound(8, 512, (LINEAR,)), 8, 512, (LINEAR,), 0, 0, True),
+        ("GEMM 8^3", phase_bound(8, 512, (HALF,), floor=192), 512, (HALF,)),
+        ("GEMM 8^3", phase_bound(32, 512, (HALF,), floor=192), 512, (HALF,)),
+        ("GEMM 64^3", phase_bound(64, 64**3, (HALF,)), 64**3, (HALF,)),
+        ("GEMM 128^3", phase_bound(128, 128**3, (HALF,)), 128**3, (HALF,)),
+        ("square 2(X/3)^(3/2)", phase_bound(8, 512, (SQUARE,), floor=128), 512, (SQUARE,)),
+        ("MTTKRP, each x once", once, 4096, (HALF,)),
+        ("MTTKRP, mixed", mixed, 4096, (FUSED, HALF)),
+        ("linear X/2", phase_bound(8, 512, (LINEAR,)), 512, (LINEAR,)),
     ]
-    for name, bound, S, W, caps, artificial, floor, cheap in controls:
-        value, budgets, scanned = scan(S, W, caps, artificial, floor) if cheap else (None, [], None)
-        skipped = skip(S, W, caps, artificial, floor) if cheap else None
-        agreement = "" if value is None else f"; the scan gives {value} at {len(budgets)} budget(s) from X={budgets[0]}"
-        print(f"  {name}: {bound.value} at X={bound.budget} by {bound.stop.rule}, {bound.stop.evaluated} | {scanned} | {skipped}{agreement}")
-        if value is not None:
-            assert (value, bound.budget in budgets) == (bound.value, True), name
+    for name, bound, work, caps in controls:
+        term, budgets, scanned = scan(bound.capacity, work, caps, bound.artificial)
+        other, skipped = skip(bound.capacity, work, caps, bound.artificial)
+        print(f"  {name}, S={bound.capacity}: term {bound.term} at X={bound.budget} by {bound.stop.rule}, "
+              f"{bound.stop.evaluated} | {scanned} | {skipped}; scan maximizers {budgets}; bound {bound.value}")
+        assert term == other == bound.term and bound.budget in budgets, name
+        assert max(bound.compulsory, term) == bound.value, name
 
 
 def bijection_table():
@@ -119,26 +119,43 @@ def bijection_table():
         predicted = max(floor, 3 * (ceil(Fraction(W, 2)) - 1) - p)
         # V is an intermediate, so its count assumes it is made once: the strict rule claims it, the default rule keeps the floor.
         strict = analyze_io(program, capacity=3, recomputation=False)
-        count = strict.certificate.statements[0].counts[0]
-        at_three, at_four = strict.lower_bound, analyze_io(program, capacity=4).lower_bound
-        condition = (p - 4) * n * n > 2 * p + 6
+        count = strict.certificate.groups[0].counts[0]
+        at_three, at_four = strict.lower_bound, analyze_io(program, capacity=4, recomputation=False).lower_bound
+        condition = (p - 4) * n * n > 2 * p + 6 - 3 * (W % 2)
         print(f"  p={p}, n={n}: floor {floor}; V's strongest count at S=3 is {count.value} at X={count.budget}, so the strict rule "
-              f"claims {at_three}, {'above' if at_three > floor else 'at'} the floor, as (p-4)n^2 > 2p+6 = {condition} says; "
+              f"claims {at_three}, {'above' if at_three > floor else 'at'} the floor, parity-adjusted condition {condition}; "
               f"at S=4 the claim is {at_four}")
-        assert at_three == predicted and at_four == floor and (at_three > floor) == condition
+        assert count.value == at_three == predicted and at_four == floor and (at_three > floor) == condition
+        assert analyze_io(program, capacity=3).lower_bound == floor
 
 
 def winners(program, capacities):
-    """Replay the box family of one program without values and print its best order at each capacity."""
-    rows = []
-    for order in candidate_orders(program, "recompute"):
-        run = replay(program, None, program.total_words, order.trace(program))
-        rows.append((run.traffic, run.peak, run.updates, order.label))
+    """Measure each distinct order once, then replay each winner at its own capacity."""
+    measured = []
+    rows = {}
     for capacity in capacities:
-        fitting = [row for row in rows if row[1] <= capacity]
-        best = min(fitting, key=lambda row: (row[0], row[1], row[2], rows.index(row)))
+        report = analyze_io(program, capacity)
+        # Preserve the report's tie order and the reference boxes offered at this S.
+        reuse, again = report.strategies
+        fitting = []
+        assert all(order in again.orders for order in reuse.orders)
+        for strategy in report.strategies:
+            for order in strategy.orders:
+                if strategy is again and order in reuse.orders:
+                    continue
+                run = next((result for previous, result in measured if previous == order), None)
+                if run is None:
+                    run = replay(program, None, program.total_words, order.trace(program), strategy.certificate.rule)
+                    measured.append((order, run))
+                if run.peak <= capacity:
+                    fitting.append((order, run))
+        order, best = least_cost(fitting)
+        witness = replay(program, None, capacity, order.trace(program), report.recomputation)
+        assert witness.cost == best.cost and report.lower_bound <= witness.traffic
+        rows[capacity] = witness.cost
         extents = "x".join(str(program.extents[axis]) for axis in "ijkl")
-        print(f"  {extents} at S={capacity}: {best[0]} transfers, peak {best[1]}, {best[2]} updates | {best[3]}")
+        print(f"  {extents} at S={capacity}: {len(again.orders)} orders, {best.traffic} transfers, peak {best.peak}, "
+              f"{best.updates} updates | {order.label}")
     return rows
 
 
@@ -149,10 +166,12 @@ def box_table(all_sizes):
     large = mttkrp(8, 8, 8, 8)
     if all_sizes:
         rows = winners(large, range(5, 13))
-        assert [(rows and min((r for r in rows if r[1] <= s), key=lambda r: (r[0], r[1], r[2], rows.index(r))))[:3] for s in (7, 8, 9)] == [(5312, 7, 5120)] * 3
+        assert rows[8] == (5248, 7, 4608)
+        cut = analyze_io(large, 8).groups[-1].tile
+        assert replay(large, None, 8, cut.trace(large)).cost == (9152, 8, 6144)
     winner = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
     same = list(winner.trace(large)) == list(recompute_x_in_box(large, 4, 1, hold={"w": "jk"}))
-    run = replay(large, None, large.total_words, winner.trace(large))
+    run = replay(large, None, 8, winner.trace(large))
     stored = replay(large, None, large.total_words, BoxOrder("u", {"i": 1, "l": 4}).trace(large))
     bare = replay(large, None, large.total_words, BoxOrder("u", {"i": 4, "l": 1}, supply="x", within_step="li").trace(large))
     print(f"  8^4: {winner.label}: {run.traffic} transfers, peak {run.peak}, {run.updates} updates; the same trace as the hand "

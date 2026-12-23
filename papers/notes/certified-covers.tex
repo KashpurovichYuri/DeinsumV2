@@ -13,12 +13,11 @@ phase by a cover and found the strongest integer budget by trying every
 budget. Four additions follow, each checked by the package. The cover is the
 solution of a linear program, which the package certifies in exact
 arithmetic instead of trusting a solver, and whose constant it reads as an
-entropy (Part A). The strongest budget is found without a scan, by three
-arguments (Part B). A statement whose updates are in bijection with the
-addresses of one operand stays at its compulsory floor at every capacity but
-three, and at three exactly under a stated condition (Part C). The winning
-order of note 4, Part C, is one order derived from the declaration, which a
-finite documented family of such orders selects (Part D). A report at one
+entropy (Part A). The integer search can stop early with a proof (Part B).
+For a statement in bijection with one operand we give conditions under
+which its phase count improves on compulsory traffic only at three words
+(Part C). The finite family derived from the declaration includes both
+stored and recomputing orders of note 4, Part C (Part D). A report at one
 capacity returns the floor or the strongest count with the traces it covers,
 the continuous reference, and on request the best order of its family with
 the replay that counted it. Run \texttt{PYTHONPATH=src python
@@ -26,6 +25,25 @@ papers/notes/strongest\_budget.py} for the tables of Parts B, C and D at a
 size that replays in seconds, with the scan and an integer-only skip beside
 the stopping rule; with \texttt{--all} it also replays the family at $8^4$,
 which takes about a minute, and times the enumeration of Part A.
+
+\textbf{What the numbers certify.} At $8^4$ and $S=8$, MTTKRP has a
+compulsory floor of 704 transfers. Counting the updates of $u$ according to
+where their product $x$ was made gives a lower bound of 1,551 for every
+legal trace. If every $x$ is made once, a different count gives 2,498.
+The stronger 3,212 requires every consumed $x$ to be made in its consumer's
+counting phase at $X=19$; permission to recompute does not imply this.
+The continuous fused term $3\cdot8^4/S^{2/3}=3{,}072$ is a reference,
+not the finite claim. The generated order costs 5,248 and makes each $x$
+once, so it can be compared with the first two bounds at this capacity.
+
+\textbf{Charge by tensor.} The cover is checked on the accesses, and its
+weights are summed by tensor over the union of that tensor's charged
+addresses. The matrix square $C=MM$ reads $M$ twice, as $M[i,k]$ and
+$M[k,j]$; its three half weights become $(1,\tfrac12)$ on $(M,C)$ and the
+cap is $2(X/3)^{3/2}$, floored to 45 at $X=24$. Charging the two reads as
+disjoint addresses would give 22, unjustified because they overlap. A cube
+of side three already does 27 updates on 18 words. The reference certifies a
+tile only for separate tensors with positive shares and sides at least one.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
@@ -50,7 +68,7 @@ budget; its work grows as $X^{\sum_\beta h_\beta e_\beta}$. This is the request 
 upstream's \texttt{SoapStatement.solve} hands to its solver.
 
 \textbf{Lemma 1 (a pair certifies).} For feasible $w$ and $e$,
-$\sum_mw_m\ \ge\ \sum_mw_m\sum_\beta E_{m\beta}e_\beta\ \ge\
+$\sum_mw_m\ \ge\ \sum_mw_m\sum_\beta E_{m\beta}e_\beta\ =\
 \sum_\beta e_\beta\sum_mw_mE_{m\beta}\ \ge\ \sum_\beta h_\beta e_\beta$.
 So a pair with $\sum_mw_m=\sum_\beta h_\beta e_\beta$ certifies that no
 cover has less weight and no tile grows faster: both are optimal. This
@@ -69,7 +87,7 @@ independent tight constraints among the rows of $A$ and of $-I$. So the
 vertices are found by solving each choice of $n$ constraints and keeping the
 feasible solutions. The primal optimum and the dual optimum so found agree,
 which the enumeration checks rather than assumes. The default proposer
-returns the centroid of each optimal set, a rational optimal point because
+returns the mean of the distinct optimal vertices, a rational optimal point because
 the optimal face is convex; an adapter to HiGHS returns one vertex. The cost
 is $\binom{n+r}{n}$ rational systems for each program, twice that in all:
 
@@ -77,14 +95,11 @@ is $\binom{n+r}{n}$ rational systems for each program, twice that in all:
 \begin{tabular}{lrrrr}\toprule
 Incidence & $3\times3$ & $4\times4$ & $6\times6$ & $8\times8$\\\midrule
 Systems & 40 & 140 & 1{,}848 & 25{,}740\\
-Time, a cycle incidence & --- & --- & 0.6 s & 11 s\\\bottomrule
+Time, a cycle incidence & --- & --- & 0.2 s & 2.8 s\\\bottomrule
 \end{tabular}\end{center}
 
-The times are what the program measures for a cycle incidence, each access
-reading two axes; a random $10\times10$ instance did not finish in ten
-minutes. No incidence
-of the declarations planned through RI-TJ exceeds $6\times6$, so the exact
-default serves them, and the seam is ready before it is needed.
+The times are illustrative, for one run with each access reading two
+neighbouring axes of a cycle. The system counts are independent of hardware.
 
 \textbf{The exponent is not the constant.} For a cover of weight $\alpha$
 note 4 gives $\chi_w(X)=CX^{\alpha}$ with $C=\prod_m(w_m/\alpha)^{w_m}$.
@@ -95,8 +110,8 @@ With $\theta=w/\alpha$, a probability vector,
 so among covers of one weight the most spread is the tightest. Take
 $ab+cd+ac+bd\le X$ for the work $abcd$, the incidence
 $\bigl((1,1,0,0),(0,0,1,1),(1,0,1,0),(0,1,0,1)\bigr)$. Its optimal vertices
-are $(1,1,0,0)$ and $(0,0,1,1)$, of weight two, and their midpoint
-$(\tfrac12,\tfrac12,\tfrac12,\tfrac12)$:
+are $(1,1,0,0)$ and $(0,0,1,1)$, of weight two. Compare the first vertex
+with their midpoint:
 
 \begin{center}\small
 \begin{tabular}{llrrl}\toprule
@@ -111,28 +126,21 @@ and the attained cap is 16, the tile of side two reading 16 words and doing
 all-positive optimal cover and refuses this request; a cover of optimal
 weight still bounds the work where no tile attains the cap.
 
-\textbf{Charge by tensor.} The cover is checked on the accesses, and its
-weights are summed by tensor over the union of that tensor's charged
-addresses. The matrix square $C=MM$ reads $M$ twice, as $M[i,k]$ and
-$M[k,j]$; its three half weights become $(1,\tfrac12)$ on $(M,C)$ and the
-cap is $2(X/3)^{3/2}$, 45 at $X=24$. Charging the two reads as disjoint
-addresses would give 22, a cap too small because they overlap.
-
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
-\begin{center}{\Large Part B. The strongest integer budget without a scan}\end{center}
+\begin{center}{\Large Part B. Certifying the strongest integer budget}\end{center}
 
 With $k$ caps $C_jX^{\alpha_j}$, write $c(X)=\sum_j\lfloor C_jX^{\alpha_j}\rfloor$
-for the exact work a phase holds at budget $X$. By note 4, Part B, the
+for an upper bound on the work a phase holds at budget $X$. For $c(X)>0$ the
 phase term is
 \[
  V(X)\ =\ (X-S)\bigl(\lceil W/c(X)\rceil-1\bigr)-A ,
 \]
-with $A$ the artificial marks. Note 4 tried $X=S+1,S+2,\dots$ up to
-$X_1=\min\{X:c(X)\ge W\}$, where the work fits one phase: $X_1-S$ budgets.
+with $A$ the artificial marks, is maximized before applying the compulsory
+floor. Note 4 tried $X=S+1,\dots,X_1=\min\{X>S:c(X)\ge W\}$.
 
 \textbf{The envelope.} Let $\chi(X)=\sum_jC_jX^{\alpha_j}$, so that
-$\chi(X)-k\le c(X)\le\chi(X)$. Whenever $c(X)>0$,
+$\chi(X)-k<c(X)\le\chi(X)$. Whenever $\chi(X)>k$,
 \[
  V(X)\ \le\ U(X)-A,\qquad U(X)=\frac{W(X-S)}{\chi(X)-k}.
 \]
@@ -140,18 +148,15 @@ $\chi(X)-k\le c(X)\le\chi(X)$. Whenever $c(X)>0$,
 \textbf{Lemma 2.} Each summand of
 $N(X)=\sum_jC_jX^{\alpha_j-1}\bigl(\alpha_jS-(\alpha_j-1)X\bigr)$ is
 non-increasing for $X\ge S$, and $U$ is non-increasing from every $X$ with
-$N(X)\le k$.
+$N(X)\le k$ and $\chi(X)>k$.
 \emph{Proof.} $U'$ has the sign of $(\chi-k)-(X-S)\chi'=N(X)-k$, and
 $\frac{d}{dX}\bigl[CX^{\alpha-1}(\alpha S-(\alpha-1)X)\bigr]
-=-\alpha(\alpha-1)X^{\alpha-2}(X-S)\le0$ for $\alpha\ge1$. \hfill$\square$
+=-C\alpha(\alpha-1)X^{\alpha-2}(X-S)\le0$ for $\alpha\ge1$. \hfill$\square$
 
-So once $N(X_0)\le k$, every later budget counts at most $U(X_0)-A$; the
-scan stops when that has fallen to the best count. The package stops when
-the sum is at most zero, which implies it. Each $C_jX^{\alpha_j}$ is a sum
-of roots of rationals; the package encloses each between two dyadic
-rationals certified by integer powers and stops on the upper end, so no
-budget that could win is skipped. The first budget the rule reaches is
-returned.
+The package requires $\chi(X_0)>k$ and the stronger $N(X_0)\le0$.
+It encloses each $C_jX^{\alpha_j}$ between dyadic rationals certified by
+integer powers and stops when the upper end for $U(X_0)-A$ falls to the best
+term. Ties keep the first maximizer reached.
 
 \textbf{The integer skip.} Since $c$ is non-decreasing, every $Y\in[X,2X]$
 has $\lceil W/c(Y)\rceil-1\le p:=\lceil W/c(X)\rceil-1$ and counts at most
@@ -163,14 +168,14 @@ beside the others below.
 \textbf{Exponent one.} Let every $\alpha_j=1$. For the cap of an
 exponent-one cover $C_j=\prod_m(w_m/\alpha)^{w_m}\le\sum_mw_m^2\le1$, so
 $c(X+1)-c(X)\le k$, the count $p(X)$ is a non-increasing step function and
-$V$ rises on a step: the maximum sits at a right end $b_p=\max\{X:c(X)<W/p\}$.
+$V$ rises on a positive step: its right end is $b_p=\max\{X:c(X)<W/p\}$.
 
 \textbf{Theorem 2 (a closed form).} Let $C=\sum_jC_j$ with every $C_j\le1$,
 and $X_1=\min\{X:c(X)\ge W\}$. If $C(S-1)\ge2k$ and $X_1-1>S$, then
 $X_1-1$ is a strongest budget, of count one and value $X_1-1-S-A$.
 \emph{Proof.} Since $c(X_1)-c(X_1-1)\le k$, $c(X_1-1)\ge W-k$; since
 $c(X)>CX-k$ and $X_1-1\ge S+1$, $c(X_1-1)>C(S+1)-k>k$. Hence
-$c(X_1-1)>\max(W-k,k)\ge W/2$, and as $c(X_1-1)<W$ the count there is one.
+$c(X_1-1)\ge\max(W-k,k)\ge W/2$, and as $c(X_1-1)<W$ the count there is one.
 At a budget of count $p\ge2$, $CX-k<c(X)<W/p$ gives
 $X<(W+kp)/(Cp)$ and $V(X)<W/C-p(S-k/C)-A\le W/C-2(S-k/C)-A$. At $X_1-1$
 the value is at least $W/C-1-S-A$, because $W\le c(X_1)\le CX_1$. The
@@ -179,33 +184,33 @@ count is zero. \hfill$\square$
 
 $X_1$ is found by bisection between $W/C$ and $(W+k)/C$. Without the
 condition the right ends are taken from $p(X_1-1)$ upward; the affine bound
-$W/C-p(S-k/C)$ then decreases in $p$ whenever $S\ge k/C$ and ends the walk
-once it falls to the best count, which it did in 934 of 1{,}000 random
-instances; the rest reach the walk's limit and return a valid count that is
-not certified strongest.
+$W/C-p(S-k/C)-A$ is non-increasing in $p$ if $S\ge k/C$ and may end the
+walk once it falls to the best term. Otherwise visit every right end:
+each step moves left, so the walk terminates and certifies the maximum.
 
 \begin{center}\footnotesize
 \begin{tabular}{lrrrrrr}\toprule
-Control & Value & Budget & Rule & Package & Scan & Skip\\\midrule
+Control & Term & Budget & Rule & Package & Scan & Skip\\\midrule
 GEMM $8^3$, $S=8$ & 374 & 19 & envelope & 20 & 184 & 87\\
-GEMM $64^3$, $S=64$ & 65{,}532 & 191, 192 & envelope & 143 & 12{,}224 & 1{,}460\\
-GEMM $128^3$, $S=128$ & 370{,}851 & 385 & envelope & 268 & 49{,}024 & ---\\
+GEMM $8^3$, $S=32$ & 180 & 92 & envelope & 82 & 160 & 160\\
+GEMM $64^3$, $S=64$ & 65{,}532 & 191, 193 & envelope & 143 & 12{,}224 & 1{,}460\\
+GEMM $128^3$, $S=128$ & 370{,}851 & 385 & envelope & 268 & 49{,}024 & 3{,}120\\
 Square $2(X/3)^{3/2}$, $S=8$ & 182 & 22 & envelope & 21 & 113 & 70\\
 MTTKRP, each $x$ once, $S=8$ & 2498 & 22 & envelope & 18 & 760 & 161\\
 MTTKRP, mixed, $S=8$ & 1551 & 19 & envelope & 16 & 405 & 107\\
 Linear $X/2$, $S=8$ & 1015 & 1023 & closed form & 1 & 1016 & 1016\\\bottomrule
 \end{tabular}\end{center}
 
-The last three columns count budgets evaluated. Where the scan was run its
-value agrees, and its budget wherever the maximum is unique; at $64^3$ two
-budgets attain the maximum and the rule returns the first it reaches.
+The last three columns count budgets evaluated. All three maxima agree.
+At $8^3,S=32$ the floor of 192 wins even though $X=92$ maximizes the term.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
 \begin{center}{\Large Part C. A statement in bijection with one operand}\end{center}
 
-\textbf{Proposition.} Let a statement read an operand $T$, other inputs of
-$r$ words in all, and write an output; let its updates be in bijection with
+\textbf{Proposition.} Let a statement read a supplied operand $T$ and
+another input of $r$ words, and write a distinct output. Let the input
+tensors be distinct and the updates be in bijection with
 the addresses of $T$, so $W=|T|$ is its work; and let the equal half weights
 on its three accesses cover, with cap $(X/3)^{3/2}$. Let $A$ be the
 artificial charges of the count, the output's words when it is an
@@ -220,20 +225,31 @@ term is $V(X)=(X-S)\bigl(\lceil W/\lfloor(X/3)^{3/2}\rfloor\rceil-1\bigr)-A$.
 So $\lfloor(X/3)^{3/2}\rfloor\ge X-S$ once $S\ge4$, and
 $V(X)<(X-S)W/c(X)\le W$. (b) At $X=6$ the cap is 2 and $V(6)\ge3W/2-3-A$.
 For $7\le X\le23$ the ratio $(X-3)/\lfloor(X/3)^{3/2}\rfloor$ is at most
-$4/3$, so $V(X)<4W/3\le3W/2-3$; for $X\ge24$ it is below one and $V(X)<W$;
+$4/3$ by direct substitution, so $V(X)<4W/3-A\le3W/2-3-A$.
+For $X\ge24$, $(X/3)^{3/2}-(X-3)$ exceeds one and is increasing,
+so $V(X)<W-A$;
 at $X=4$ and $5$ the caps are 1 and 2 and the counts are the smaller
 $W-1-A$ and $2(\lceil W/2\rceil-1)-A$. \hfill$\square$
 
 \textbf{Corollary (RI-TJ, Eq.\ 9).} For $V[p]=\sum_{ij}E[p,i,j]D[i,j]$
-followed by $J[i,j]=\sum_pE[p,i,j]V[p]$ with $p$ auxiliaries and $n$ AOs,
-$W=pn^2$, $Q_0=pn^2+2n^2$ and $A=p$: the count of $V$ exceeds the floor at
-three words exactly when $(p-4)n^2>2p+6$, and at no other capacity. The
-least cover $(1,0,0)$ has exponent one and cap $X$, whose term is below $W$
-at every capacity.
+followed by $J[i,j]=\sum_pE[p,i,j]V[p]$ with transformed integrals $E$
+supplied, $p$ auxiliaries and $n$ AOs, let $W=pn^2\ge18$. Then
+$Q_0=pn^2+2n^2$ and $A=p$ when each $V$ is made once. The count of $V$
+exceeds the floor at three words exactly when
+\[
+  3(\lceil W/2\rceil-1)-p>Q_0
+  \quad\Longleftrightarrow\quad
+  (p-4)n^2>2p+6-3(W\bmod 2).
+\]
+It cannot do so at a larger capacity. Its least cover $(1,0,0)$ has cap
+$X$, whose term is below $W$ at every capacity. The same two caps apply to
+$J$. In the pair, if the smaller cap at $X$ is $c$, the sum of caps is
+at least $2c$ for $2W$ updates, with the same correction $p$. Thus the
+pair cannot improve the maximum.
 
 \begin{center}\small
 \begin{tabular}{lrrrr}\toprule
-$p$, $n$ & Floor & Count of $V$ at $S=3$ & $(p-4)n^2>2p+6$ & Claim at $S=4$\\\midrule
+$p$, $n$ & Floor & Strict bound at $S=3$ & Above floor? & Strict bound at $S=4$\\\midrule
 5, 4 & 112 & 112 & no & 112\\
 5, 5 & 175 & 181 & yes & 175\\
 8, 8 & 640 & 757 & yes & 640\\
@@ -242,11 +258,11 @@ $p$, $n$ & Floor & Count of $V$ at $S=3$ & $(p-4)n^2>2p+6$ & Claim at $S=4$\\\mi
 \end{tabular}\end{center}
 
 Fusion's $h[i,j]=\sum_kT[i,j,k]v[k]$ is such a statement as well: at all
-extents eight its count at three words is 701 against a floor of 536. A
-report therefore claims the floor for such a statement at every capacity
-but three. At three it claims the count under the strict rule; under the
-default rule it keeps the floor when the output is an intermediate, because
-the count assumes that the output is made once.
+extents eight its count at three words is 701 against a floor of 536.
+In both examples the default rule permits repeats of the reducing
+intermediate. The compute-once counts then need an extra premise and
+the report claims the floor. Neither conclusion determines the minimum
+traffic at three words.
 
 \newpage
 {\small SEQUENTIAL I/O FOR TENSOR CONTRACTIONS \hfill Research note 5}
@@ -254,8 +270,8 @@ the count assumes that the output is made once.
 
 \textbf{Boxes are orders.} A box order names a statement and a side length
 on each of its free axes. Boxes tile the free axes from zero in steps of the
-sides and are clipped at the edges; each box is one group of the emitter of
-note 4, streamed reduction step by reduction step in the declared order, so
+sides and are clipped at the edges. Each uncut box is one group of the emitter
+of note 4, streamed reduction step by reduction step in the declared order, so
 every output word receives its steps in order wherever the box lies. The
 other statements run in statement order around the boxes. For GEMM at
 $8^3$ and $S=8$ the $2\times2$ box is note 1's schedule: 576 transfers in
@@ -263,14 +279,14 @@ seven words.
 
 \textbf{Supply.} A box may name an intermediate that only its statement
 reads. The intermediate's statement then does not run before the boxes, and
-each box makes every word of it that its updates read once, right before
-the first update that reads it; no word is stored. Within a step the free
-axes that index the intermediate nest outermost, so one made word feeds the
-updates that read it in a run. Making it again needs a rule that permits it,
-unless no free axis the intermediate does not index is cut into several
-blocks: such a box makes every word once and belongs to the compute-once
-family. With four rows, the $4\times1$ box of MTTKRP at $4^4$ makes each
-$x$ once and moves 352 words in seven.
+each group makes a needed word just before its first read in either operand.
+Within a step the free axes indexing the first such operand nest outermost.
+To make each word once, every read must index each split axis in the same
+tensor dimension: then the word fixes its group. Otherwise the dense domain
+admits reads of a word in different groups, requiring permission to repeat
+this intermediate. A reduction cut splits the steps into consecutive blocks,
+one group each, also separating the values of any outer reduction axes.
+Partial sums are stored and reloaded between blocks.
 
 \textbf{Spans.} An input whose uses straddle steps may be held for one step
 or from first to last touch; the empty span narrows nothing. For MTTKRP's
@@ -278,31 +294,34 @@ consumer, $t[i,j,k]$ is read within one step and cannot be narrowed, while
 $v[j,\ell]$ and $w[k,\ell]$ straddle steps: four span variants for each box.
 Holding $w$ for one $(j,k)$ step trades reads for words, as note 4 remarks.
 
-\textbf{The family.} Two statement orders; then for each statement with a
-reduction and a free axis, every box of sides one to four on each free axis
-(near the reference tile, whose side and neighbours are added), each stored
-and then supplying its intermediate under each span variant. The comparison
-is by traffic, then peak, then executed updates, then the family's order;
-a winner is best in the supplied family. At $8^4$ the family holds 82
-orders and replays in about a minute. Every stored box needs 73 words there,
-because the intermediate's statement runs as one group; the stored column
-of note 4, Part C, splits that statement and is not reached.
+\textbf{The MTTKRP family.} At $8^4$ and the capacities below, try two
+statement orders and sixteen shapes (sides one to four, already including
+the rounded free sides and neighbours of both references). Each shape
+has four stored variants: produce $x$ whole or in lines along one of its
+three axes before boxing $u$. Add the four supplied variants per shape,
+giving $2+16(4+4)=130$ orders with permission to repeat $x$. From eight
+words the fused reference adds one cut order. Rank fitting orders by
+traffic, peak, executed updates and then supplied order, reuse first.
 
 \begin{center}\footnotesize
 \begin{tabular}{llrrr}\toprule
 $S$ & Best order at $8^4$ & Transfers & Peak & Updates\\\midrule
 5 & $2\times1$, $w$ held for one step & 6464 & 5 & 6144\\
 6 & $3\times1$, $w$ held for one step & 5888 & 6 & 5632\\
-7, 8, 9 & $4\times1$, $w$ held for one step & 5312 & 7 & 5120\\
-10, 11, 12 & $2\times2$, $w$ held for one step & 4416 & 10 & 6144\\\bottomrule
+7, 8 & $2\times2$, $x$ stored in lines of $j$ & 5248 & 7 & 4608\\
+9 & $3\times2$, $x$ stored in lines of $j$ & 4736 & 9 & 4608\\
+10 & $2\times2$, $w$ held for one step & 4416 & 10 & 6144\\
+11, 12 & $4\times2$, $x$ stored in lines of $j$ & 4224 & 11 & 4608\\\bottomrule
 \end{tabular}\end{center}
 
-This is the recomputing column of note 4, Part C, found rather than written
-by hand: the $4\times1$ order with $w$ held is the hand schedule's trace,
-trace for trace. At $8\times3\times3\times3$, where the family replays in
-two seconds, the same selection appears: the $4\times1$ box wins at seven
-and eight words with 312 transfers and 270 updates, the $1\times1$ box at
-four with 528 and 432.
+At eight words the $4\times1$ box with $w$ held reproduces the hand
+schedule trace for trace: 5,312 transfers, peak seven, 5,120 updates.
+The fused reference's $2\times2$ box with $k$ cut by two in each $j$
+is legal at 9,152 transfers, peak eight, 6,144 updates. Neither wins.
+At $8\times3\times3\times3$ the $4\times1$ box wins at seven and eight
+words with 312 transfers and 270 updates. At four words the $2\times1$
+box with $x$ stored in lines of $j$ wins with 411 transfers and 243 updates.
+These are family minima, not global optima.
 
 \textbf{Reproduce.} Run \texttt{PYTHONPATH=src python
 papers/notes/strongest\_budget.py} for the tables of Parts B, C and D with
