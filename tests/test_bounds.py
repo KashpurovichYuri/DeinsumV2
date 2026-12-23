@@ -308,6 +308,17 @@ class PhaseCountTests(unittest.TestCase):
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):
+    def test_a_mixed_tie_keeps_the_least_covers_even_when_compute_once_prefers_half_weights(self):
+        program = Program(dict(i=2, k=4), (
+            Statement(Access("a", "k"), Access("b", "k"), Access("x", "k"), ""),
+            Statement(Access("d", "ik"), Access("x", "k"), Access("u", "i"), "k"),
+        ), ("u",))
+        # Half weights cap the consumer at four rather than eight. In
+        # the mixed count the local cap alone holds all eight updates.
+        once, mixed, _ = phase_bounds(program, "u", 3, budget=8)
+        self.assertEqual((once.cap, once.term, mixed.term), (4, 1, 0))
+        self.assertEqual([part.cover.exponent for part in mixed.classes], [1, 1])
+
     def test_each_supply_class_takes_its_weights_from_the_covers_of_its_roles(self):
         # Roles the fixed thirds left uncovered take certified covers, the strongest term of the family kept. With an output of
         # one axis, l is covered by v and w alone: the optimal vertices of (t, v, w, u) are (1/2, 1/2, 1/2, 1/2), (1, 1, 0, 0)

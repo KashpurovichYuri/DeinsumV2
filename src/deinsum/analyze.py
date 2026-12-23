@@ -37,10 +37,10 @@ FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
 # The order every declaration supports, named in every explanation as the fallback it is.
 FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
-COMBINED = ("Each group's count bounds the whole program for any interleaving, since every legal trace runs that group's points; "
-            "counts are combined by maximum, never summed, because the groups overlap.")
-TIGHTER_CAP = ("A tighter cap would share that budget between the members, at the price of a share per member fixed in advance, "
-               "which no control needs.")
+COMBINED = ("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
+            "that group's points; counts are combined by maximum, never summed, because groups can share transfers.")
+TIGHTER_CAP = ("Each member gets the full budget. A tighter joint cap must allow every split of the budget and account "
+               "for addresses shared by members.")
 
 
 @dataclass(frozen=True)
@@ -54,11 +54,9 @@ class GroupCertificate:
     final-output consumer of a reduction-free product of two inputs also
     carries ``mixed``, its count for mixed supply, which needs no premise,
     and ``phase_local``, which holds only under the premise its scope
-    states; neither names a cover, so neither is among ``counts``.
+    states. Their covers and tensor charges are listed in ``classes``.
     ``claim`` names the strongest count that covers every trace under a
-    rule, and never the phase-local one. A tighter cap would share that
-    budget between the members, at the price of a share per member fixed in
-    advance, which no control needs.
+    rule, and never the phase-local one.
 
     >>> from deinsum import gemm, mttkrp
     >>> proof, = analyze_io(gemm(3, 3, 3), capacity=3).certificate.groups
@@ -180,10 +178,10 @@ class SoapReference:
 class Group:
     """Describe one candidate group of statements and the proof counted for it.
 
-    ``covers`` lists the certified covers its counts were taken under, each
-    once: the statement's own and its supply classes' for one member, and for several
-    every cover of every combination of theirs. ``bound`` is the strongest
-    count or ``None`` without a cover. ``tile`` is the integer box nearest
+    ``covers`` lists the certified covers of the group's counts and supply
+    classes, each once. ``bound`` is the strongest member-cover count in
+    its own scope or ``None`` without one. Use ``GroupCertificate.claim``
+    to include mixed supply and filter by rule. ``tile`` is the integer box nearest
     the reference tile: a statement's own box for a group of one, and for
     a pair joined by one product that only its consumer reads, the box of
     that consumer making the product again, the fused tile read on the
@@ -605,7 +603,7 @@ def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_An
             f"; the largest capacity term is {best[1][0].term} transfers at X={best[1][0].budget}, "
             f"counted for {_name(best[0].certificate.statements)}")
         explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
-                       f"{floor_text[0].upper()}{floor_text[1:]}. No phase count above it holds for every trace under this rule"
+                       f"{floor_text[0].upper()}{floor_text[1:]}. No evaluated phase count above it covers every trace under this rule"
                        f"{largest}. {COMBINED} {considered} {FALLBACK}")
         return Certificate(program.inputs, program.outputs, read, stored, compulsory, rule, compulsory, "compulsory floor", groups, explanation)
     count, claimed = best[1]
@@ -984,6 +982,8 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
         text = (f"Phase count of {_name(group)}: {certificate.work} points, {works}; at X={count.budget} a phase holds at most "
                 f"{count.cap} points, {_shares(group, count)}, summed; ")
     if count.value > floor:
+        if len(group) == 1:
+            text += f"At X={count.budget} a phase holds at most {count.cap} updates; "
         text += (f"{count.budget - count.capacity} marks in each of {count.full_phases} full phases"
                  + (f" less {count.artificial} artificial" if count.artificial else "")
                  + f" bound traffic below by {count.value} transfers for {count.scope}, whatever order or grouping a schedule "
@@ -992,11 +992,11 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
     else:
         text += (f"{'its' if len(group) > 1 else 'Its'} capacity term is at most {count.term} transfers, at X={count.budget}, "
                  + (f"after {count.artificial} artificial charges, " if count.artificial else "")
-                 + f"which does not exceed the compulsory floor {floor}; the floor is claimed for every legal trace under this rule.")
+                  + f"which does not exceed the compulsory floor {floor}; this count adds nothing to the floor.")
     if len(group) > 1:
         text += f" {TIGHTER_CAP}"
-        text += "".join(f" {tensor} is read by {'both ' if len(who) == 2 else ''}{_joined(who)}: the phase's marks charge each of "
-                        f"its words once, and the sum of caps charges it to each."
+        text += "".join(f" {tensor} is read by {'both ' if len(who) == 2 else ''}{_joined(who)}: one address can serve "
+                        "several members, and every load is a mark."
                         for tensor, who in _readers(program, group).items() if len(who) > 1)
     for other in certificate.counts[1:]:
         if len(group) == 1:

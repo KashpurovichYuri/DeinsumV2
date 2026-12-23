@@ -281,14 +281,13 @@ class BoxOrder:
     is stored and loaded back. The memory moves do not depend on the rule.
 
     ``supply`` names an intermediate that only the boxed statement reads.
-    Its statement then does not run before the boxes, and each box makes
-    every word of it that the box's updates read once, right before the
-    first update that reads it, so no word is stored. Within a step the
+    Its statement then does not run before the boxes. Each group makes
+    each required word once, just before its first read in either operand
+    slot. Within a step the
     free axes nest in ``within_step``, the declared order by default;
-    ``candidate_orders`` puts the axes that index the supply outermost, so
-    one made word feeds the updates that read it in a run. Making the supply
-    again needs a rule that permits it, unless no free axis that the supply
-    does not index is cut into several blocks.
+    ``candidate_orders`` puts the axes indexing the first supply read
+    outermost. Unless ``makes_once`` holds, the rule must permit this
+    supply to repeat.
 
     ``hold`` narrows residency in every group of the order with one span
     per tensor, as the emitter does; the empty span keeps a tensor's words
@@ -314,8 +313,8 @@ class BoxOrder:
     One axis at a time, because a block of two axes at once is no run of
     consecutive steps: a word's steps would come out of order, and replay
     would reject the order. Cutting the reduction trades traffic for
-    peak. The cut repeats no supply point, so it belongs to both
-    strategies exactly when the box does.
+    peak. Even a box that makes its supply once without the cut can
+    repeat it across blocks.
 
     >>> from deinsum import gemm, mttkrp, replay, store_x_then_tile_u
     >>> p = gemm(2, 3, 2)
@@ -700,7 +699,7 @@ def candidate_orders(
     """List the candidate orders a strategy tries, in the order that breaks ties.
 
     Both strategies start from statement order: released between statements,
-    the fallback that needs the least fast memory, then retained. Then each
+    the fallback, then retained. Then each
     statement with a reduction is visited box by box over its free axes with
     every combination of the side lengths ``box_sides`` lists: one to
     ``BOX_SIDE`` and, near each reference tile ``tiles`` gives for the box,

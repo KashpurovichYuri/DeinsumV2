@@ -159,12 +159,11 @@ class PhaseBound:
     the count used, and ``stop`` justifies the budget. When several
     statements are counted together, ``covers`` holds one certified cover per
     statement, ``cover`` is ``None`` and ``cap`` is the sum of their caps at
-    the one budget; a tighter cap would share that budget between them, at
-    the price of a share per member fixed in advance. ``classes`` lists, per
+    the one budget. ``classes`` lists, per
     cap, the accesses it charges under its cover with that cover's floor at
     the budget. ``charged`` concatenates their tensor shares in class order;
-    ``last_phase`` is the work the last counting phase
-    holds, the work less ``cap`` times ``full_phases``.
+    ``last_phase`` is the work left after filling ``full_phases`` to the
+    cap, not an observed phase size in a particular trace.
 
     >>> bound = PhaseBound(2498, 8, 22, 19, 215, 704, 512, Scope(made_once=("x",)), 11)
     >>> bound.term, bound.last_phase, PhaseBound(704, 8, 12, 64, 7, 704, 0, EVERY_TRACE, 64).term
@@ -213,7 +212,7 @@ def phase_bound(
     none past it is stronger.
     Caps all linear in the budget are settled by ``_linear``. Otherwise the
     envelope ``U(X) = W (X - S) / (chi(X) - k)`` bounds every count, since
-    ``c >= chi - k``, and is non-increasing once
+    ``c >= chi - k`` where the denominator is positive, and is non-increasing once
     ``sum_j C_j X**(alpha_j - 1) (alpha_j S - (alpha_j - 1) X) <= 0``; the
     scan ends when ``U(X) - A`` has fallen to the best count. Its quantities
     are sums of roots of rationals, so each is enclosed between rationals
@@ -388,8 +387,8 @@ def group_counts(
     cap at a budget is the sum of the members' caps there, each under one of
     its own certified covers (``cover_counts``): an input that two members
     read is charged to each of their caps, while the phase's marks charge it
-    once. A tighter cap would share the budget between the members, at the
-    price of a share per member fixed in advance; no control needs it. The
+    once per load. A joint bound would have to cover every allocation of
+    the budget, including overlaps between members' address sets. The
     work is the members' total, and every intermediate any member accesses
     is charged artificially, which holds exactly when each is made once. The
     family is every combination of the members' covers; a tie keeps the
@@ -397,8 +396,9 @@ def group_counts(
     the group nothing to count it with.
 
     >>> from deinsum import fusion, mttkrp
-    >>> [(count.value, count.cap) for count in group_counts(fusion(2, 2, 2), ("h", "y"), 6)[:2]]  # h alone: X; half weights: (X/3)^(3/2).
-    [(14, 14), (14, 10)]
+    >>> counts = group_counts(fusion(2, 2, 2), ("h", "y"), 6)
+    >>> [(count.value, count.term, count.budget) for count in counts]  # The floor masks four different cover choices.
+    [(14, -1, 9), (14, -3, 7), (14, -3, 7), (14, -4, 7)]
     >>> group_counts(mttkrp(8, 8, 8, 8), ("x", "u"), 8)[0].value < 2498  # The consumer alone counts more.
     True
     """
@@ -435,7 +435,7 @@ def phase_bounds(
     - For a final output reading a reduction-free product of two inputs and one
       direct input, map the factors through the product's ordered dimensions
       into the consumer's coordinates. Each supply class evaluates the
-      documented family of certified covers of its own roles and the caps are
+      documented family of certified covers of its own roles and the weights are
       summed by tensor, so only the union of a tensor's addresses is charged:
       the direct input, the mapped factors and the output bound the updates
       using products made in this phase, and the consumer's own three
@@ -495,8 +495,10 @@ def supply_counts(
     product, roles, correspondence = classes
     # Per class and per cover of its family: the cap over the roles, and what the count lists for it.
     local = [(cover.cap(roles), (roles, cover, correspondence)) for cover in _role_covers(program, statement, roles, solver)]
-    incoming = [(count.cover.cap(consumer.accesses), (consumer.accesses, count.cover, ()))
-                for count in counts if count.cover is not None]
+    # The compute-once terms rank the consumer's covers for a different
+    # sum of caps. Restore proposer-first order for ties in the mixed count.
+    covers = sorted((count.cover for count in counts if count.cover is not None), key=lambda cover: not cover.optimal)
+    incoming = [(cover.cap(consumer.accesses), (consumer.accesses, cover, ())) for cover in covers]
     if not local or not incoming:
         return ()
     work = program.work_of(statement)

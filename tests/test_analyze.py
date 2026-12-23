@@ -92,9 +92,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])  # The optimal cover first on a tie.
         self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value, counts[0].term), (17, "compulsory floor", 17, 12))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
-        self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17; the floor is "
-                      "claimed for every legal trace under this rule. Also evaluated: weights 1/2, 1/2, 1/2, exponent 3/2, a term "
-                      "of at most 9 at X=6", report.groups[0].explanation)
+        self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17", report.groups[0].explanation)
+        self.assertIn("Also evaluated: weights 1/2, 1/2, 1/2, exponent 3/2, a term of at most 9 at X=6", report.groups[0].explanation)
         # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
         self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
                          [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
@@ -222,7 +221,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget, report.groups[0].tile),
                          ("constant_intensity", None, None))  # Exponent one: no continuous budget, so no proposed tile.
         self.assertIn("exponent 1, the least, certified by a primal/dual pair", report.groups[0].explanation)
-        self.assertIn("the floor is claimed for every legal trace under this rule", report.groups[0].explanation)
+        self.assertIn("this count adds nothing to the floor", report.groups[0].explanation)
         chosen = report.candidate()
         self.assertIsInstance(chosen, Candidate)
         self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak), ("V in boxes of p by 1", 18, 3))
@@ -279,8 +278,8 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertIn("Fallback: statement order", report.certificate.explanation)
                 # Each group's count bounds the whole program for any interleaving, schedules outside the grouping included; the
                 # groups overlap, so their counts are combined by maximum and never summed.
-                self.assertIn("Each group's count bounds the whole program for any interleaving, since every legal trace runs that "
-                              "group's points; counts are combined by maximum, never summed, because the groups overlap.",
+                self.assertIn("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
+                              "that group's points; counts are combined by maximum, never summed, because groups can share transfers.",
                               report.certificate.explanation)
                 self.assertEqual([(reference.group, reference.branch, reference.required_data, reference.work, reference.count)
                                   for reference in report.soap_reference],
@@ -299,7 +298,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Continuous reference: exponent one, so the intensity tends to 1.000 and no continuous budget exists; this is the "
                       "reference of the fused statement: its data omits V, produced inside the group and read by no statement outside "
                       "it, its work is the product of all the axes, and no box of a member is derived from its tile.", merged.explanation)
-        self.assertIn("E is read by both V and J: the phase's marks charge each of its words once, and the sum of caps charges it to each.",
+        self.assertIn("E is read by both V and J: one address can serve several members, and every load is a mark.",
                       merged.explanation)
         self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
                       "artificially in the compute-once count; J is a final output, stored at least once.", merged.explanation)
@@ -321,8 +320,8 @@ class AnalyzeIoTests(unittest.TestCase):
                       "the same terms.", merged.explanation)
         self.assertEqual([reference.recorded_data for reference in report.soap_reference],
                          ["p*i*j + i*j", "p*i*j + i*j", "p*i*j + 2*i*j"])
-        self.assertIn("A tighter cap would share that budget between the members, at the price of a share per member fixed in "
-                      "advance, which no control needs.", merged.explanation)
+        self.assertIn("Each member gets the full budget. A tighter joint cap must allow every split of the budget and account "
+                      "for addresses shared by members.", merged.explanation)
         self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and retained or loaded here, "
                       "charged artificially in the compute-once count; J is a final output, stored at least once.", report.groups[1].explanation)
         # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
