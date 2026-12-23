@@ -100,7 +100,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
         self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17; the floor is "
                       "claimed for every legal trace under this rule. Also evaluated: weights 1/2, 1/2, 1/2, exponent 3/2, a term "
-                      "of at most 7 at X=4", report.groups[0].explanation)
+                      "of at most 9 at X=6", report.groups[0].explanation)
         # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
         self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
                          [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
@@ -204,8 +204,11 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(first, capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (14, "compulsory floor", 14))
         (proof,) = report.certificate.groups
-        self.assertEqual([(count.cover.exponent, count.value, count.cover.proposer) for count in proof.counts],
-                         [(1, 14, "vertex enumeration"), (Fraction(3, 2), 14, "equal half weights")])  # The least cover needs only E.
+        # Half weights: X=6 holds two updates, so three full phases give 9.
+        # The least cover needs only E; its best term is 7-3=4. Both lose to 14.
+        self.assertEqual([(count.cover.exponent, count.term, count.value) for count in proof.counts],
+                         [(Fraction(3, 2), 9, 14), (1, 4, 14)])
+        self.assertIn("the largest capacity term is 9 transfers at X=6", report.certificate.explanation)
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget, report.groups[0].tile),
                          ("constant_intensity", None, None))  # Exponent one: no continuous budget, so no proposed tile.
         self.assertIn("exponent 1, the least, certified by a primal/dual pair", report.groups[0].explanation)

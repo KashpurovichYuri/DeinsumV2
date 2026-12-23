@@ -83,7 +83,7 @@ class GroupCertificate:
         candidates = [(count, f"phase count of {_name(self.statements)}") for count in self.counts if count.scope.covers(permitted)]
         if self.mixed is not None and self.mixed.scope.covers(permitted):
             candidates.append((self.mixed, f"mixed count of {_name(self.statements)}"))
-        return max(candidates, key=lambda candidate: candidate[0].value, default=None)
+        return max(candidates, key=lambda candidate: candidate[0].term, default=None)
 
 
 @dataclass(frozen=True)
@@ -599,13 +599,12 @@ def _certificate(program: Program, rule: Mapping[str, bool], analyzed: tuple[_An
         claim = entry.certificate.claim(permitted)
         if claim is not None:
             claims.append((entry, claim))
-    best = max(claims, key=lambda pair: pair[1][0].value, default=None)
+    best = max(claims, key=lambda pair: pair[1][0].term, default=None)
     groups = tuple(entry.certificate for entry in analyzed)
     if best is None or best[1][0].value <= compulsory:
-        top = max(claims, key=lambda pair: pair[1][0].term, default=None)
-        largest = "" if top is None or top[1][0].term <= 0 else (
-            f"; the largest capacity term is {top[1][0].term} transfers at X={top[1][0].budget}, "
-            f"counted for {_name(top[0].certificate.statements)}")
+        largest = "" if best is None or best[1][0].term <= 0 else (
+            f"; the largest capacity term is {best[1][0].term} transfers at X={best[1][0].budget}, "
+            f"counted for {_name(best[0].certificate.statements)}")
         explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
                        f"{floor_text[0].upper()}{floor_text[1:]}. No phase count above it holds for every trace under this rule"
                        f"{largest}. {COMBINED} {considered} {FALLBACK}")
@@ -991,8 +990,9 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
                         for tensor, who in _readers(program, group).items() if len(who) > 1)
     for other in certificate.counts[1:]:
         if len(group) == 1:
-            text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}, a term of at most "
-                     f"{other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
+            text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}"
+                     + (", the least, certified by a primal/dual pair" if other.cover.optimal else "")
+                     + f", a term of at most {other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
         else:
             proposers = _joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))
             text += (f" Also evaluated: {_shares(program, group, other)}, a term of at most {other.term} at X={other.budget}, "

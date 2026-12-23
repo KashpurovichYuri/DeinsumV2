@@ -201,9 +201,10 @@ def phase_bound(
     names the traces the count covers, and a count with ``artificial``
     charges must name the tensors a trace makes once, since the subtraction
     is exact only there. ``classes`` lists, per cap, the accesses it charges
-    under its cover. Without a
-    ``budget`` a strongest integer budget above the capacity is taken, the
-    first the rule reaches, and ``stop`` says why none past it is stronger.
+    under its cover. Without a ``budget`` maximize ``term`` before the
+    compulsory floor raises it, even when every term is below that floor.
+    Keep the first maximizing budget the rule reaches; ``stop`` says why
+    none past it is stronger.
     Caps all linear in the budget are settled by ``_linear``. Otherwise the
     envelope ``U(X) = W (X - S) / (chi(X) - k)`` bounds every count, since
     ``c >= chi - k``, and is non-increasing once
@@ -251,9 +252,9 @@ def phase_bound(
     while cap(x) < work:
         x += 1
         candidate = at(x, None)
-        if candidate.value > best.value:
+        if candidate.term > best.term:
             best = candidate
-        fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.value)
+        fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.term)
         if fallen is not None:
             return replace(best, stop=Stop(ENVELOPE, x - capacity, x, fallen))
     return replace(best, stop=Stop(FITS, x - capacity, x))
@@ -329,10 +330,10 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
         x = y - 1
         following = ceil(Fraction(work, cap(x))) - 1
         visited += 1
-        if decreasing and Fraction(work + k * following) / low - capacity * following - artificial <= best.value:
+        if decreasing and Fraction(work + k * following) / low - capacity * following - artificial <= best.term:
             return replace(best, stop=Stop(RIGHT_ENDS, visited, x))
         candidate = at(x, None)
-        if candidate.value > best.value:
+        if candidate.term > best.term:
             best = candidate
 
 
@@ -403,7 +404,7 @@ def group_counts(
         counts.append(phase_bound(capacity, work, caps, artificial=artificial, floor=program.compulsory, budget=budget, scope=scope,
                                   charged=charged, cover=chosen[0] if len(chosen) == 1 else None, covers=chosen if len(chosen) > 1 else (),
                                   classes=tuple((statement.accesses, cover, ()) for cover, statement in zip(chosen, members, strict=True))))
-    return tuple(sorted(counts, key=lambda count: -count.value))
+    return tuple(sorted(counts, key=lambda count: -count.term))
 
 
 def phase_bounds(
@@ -492,9 +493,9 @@ def supply_counts(
     mixed = [phase_bound(capacity, work, (near[0], far[0]), budget=budget, floor=program.compulsory, scope=EVERY_TRACE,
                          classes=(near[1], far[1])) for near in local for far in incoming]
     conditional = max((phase_bound(capacity, work, (near[0],), budget=budget, floor=program.compulsory, classes=(near[1],))
-                       for near in local), key=lambda count: count.value)
+                       for near in local), key=lambda count: count.term)
     # A tie keeps the family's least covers, which come first.
-    return max(mixed, key=lambda count: count.value), replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget)))
+    return max(mixed, key=lambda count: count.term), replace(conditional, scope=Scope(phase_local=PhaseLocal(product, conditional.budget)))
 
 
 def _supply_classes(
