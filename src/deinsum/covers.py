@@ -333,7 +333,7 @@ class Cover:
 
 
 def tile_constants(cover: Cover) -> tuple[dict[int, Fraction], ...] | None:
-    """Solve the constants of the cover's tile: ``v_a = gamma_a * X**e_a`` making every positive share ``w_m X / alpha``.
+    """Solve the constants of the cover's tile: ``v_a = gamma_a * X**e_a`` making every share ``w_m X / alpha``.
 
     With ``y_m = w_m X / alpha`` the tile solves ``E log v = log y``; its
     ``X``-exponents are the dual ``e``, so every access of positive weight
@@ -342,8 +342,10 @@ def tile_constants(cover: Cover) -> tuple[dict[int, Fraction], ...] | None:
     cover over-satisfies, with ``e_a = 0``, is pinned to one. The system is
     solved exactly and, where it is underdetermined, with the solution of
     least norm, the one closest to the all-ones tile in log space, as the
-    open solver chooses. ``None`` means no tile attains the shares: a
-    feasible cover still bounds the work.
+    open solver chooses. Each row represents a separately charged projection.
+    A zero weight leaves no room for that row in a nonempty tile, since
+    the positive shares already sum to X. ``None`` means no equality tile
+    was certified; a feasible cover still bounds the work.
 
     >>> four = ((1, 1, 0, 0), (0, 0, 1, 1), (1, 0, 1, 0), (0, 1, 0, 1))
     >>> cover = optimal_cover(four)
@@ -353,16 +355,15 @@ def tile_constants(cover: Cover) -> tuple[dict[int, Fraction], ...] | None:
     >>> tile_constants(square)  # (X/3)**(1/2) each.
     ({3: Fraction(-1, 2)}, {3: Fraction(-1, 2)}, {3: Fraction(-1, 2)})
     """
-    if not cover.optimal:
+    if not cover.optimal or not all(cover.weights):
         return None
     alpha, e = cover.exponent, cover.lengths
-    rows = [m for m, weight in enumerate(cover.weights) if weight > 0]
-    if any(sum(entry * length for entry, length in zip(cover.incidence[m], e, strict=True)) != 1 for m in rows):
+    if any(sum(entry * length for entry, length in zip(row, e, strict=True)) != 1 for row in cover.incidence):
         return None
     kept = [a for a, length in enumerate(e) if length]
-    shares = [_prime_powers(Fraction(cover.weights[m]) / alpha) for m in rows]
+    shares = [_prime_powers(weight / alpha) for weight in cover.weights]
     primes = sorted({prime for share in shares for prime in share})
-    solved = _least_norm([[Fraction(cover.incidence[m][a]) for a in kept] for m in rows],
+    solved = _least_norm([[Fraction(row[a]) for a in kept] for row in cover.incidence],
                          [[share.get(prime, Fraction(0)) for prime in primes] for share in shares])
     if solved is None:
         return None

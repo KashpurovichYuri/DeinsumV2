@@ -107,6 +107,22 @@ class AnalyzeIoTests(unittest.TestCase):
                           ("y", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
                           ("h;y", "constant_intensity", (Fraction(1), Fraction(1)), None, None)])  # The fused group keeps the exponent.
 
+    def test_a_work_cap_need_not_have_an_attaining_tile(self):
+        # At X=8, jk=i=4 uses the entire budget. Even one word of b
+        # disqualifies this as an equality tile. The count still holds.
+        statement = Statement(Access("A", "jk"), Access("b", "k"), Access("c", "i"), "jk")
+        broadcast = Program(dict(i=8, j=8, k=8), [statement], ("c",))
+        report = analyze_io(broadcast, 4)
+        reference, = report.soap_reference
+        self.assertEqual((reference.budget, reference.count.cap, reference.count.cover.weights), (8, 16, (1, 0, 1)))
+        self.assertIsNone(reference.inner_tile)
+        self.assertIsNone(report.groups[0].tile)
+        # The two reads of M must fill the same charged set, not just
+        # projections of equal volume. This would require i=k=j and leave
+        # no way to give M twice the share of C.
+        square = Statement(Access("M", "ik"), Access("M", "kj"), Access("C", "ij"), "k")
+        self.assertIsNone(analyze_io(Program(broadcast.extents, [square], ("C",)), 8).soap_reference[0].inner_tile)
+
     def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
         p = gemm(8, 8, 8)
         report = analyze_io(p, capacity=8)
@@ -408,16 +424,23 @@ class AnalyzeIoTests(unittest.TestCase):
                                                Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
                                                Statement(Access("h", "ij"), Access("v", "i"), Access("z", "j"), "i")], ("y", "z"))
         self.assertIsNone(next(group for group in analyze_io(fan, capacity=64).groups if group.statements == ("h", "y")).tile)  # z reads h.
-        # A larger group proposes none even with one internal product and a tile of its own: no one box runs exactly its
-        # points. C, a GEMM and a final output, joins P to the group; only P is read inside it, by y.
+        # C is also a final output, so its zero-weight projection prevents equality for the triple.
         chain = Program({"i": 8, "j": 8, "k": 8, "m": 8}, [Statement(Access("A", "im"), Access("B", "mk"), Access("C", "ik"), "m"),
                                                          Statement(Access("C", "ik"), Access("D", "kj"), Access("P", "ij"), "k"),
                                                          Statement(Access("P", "ij"), Access("w", "j"), Access("y", "i"), "j")], ("C", "y"))
         report = analyze_io(chain, capacity=64)
-        self.assertEqual([round(float(high), 3) for _, high in report.soap_reference[5].inner_tile], [8.0, 40.317, 1.587, 8.0])  # The triple has a tile.
+        self.assertIsNone(report.soap_reference[5].inner_tile)
         self.assertEqual([(group.statements, group.tile) for group in report.groups],
                          [(("C",), BoxOrder("C", {"i": 8, "k": 8})), (("P",), BoxOrder("P", {"i": 8, "j": 8})), (("y",), None),
-                          (("C", "P"), None), (("P", "y"), None), (("C", "P", "y"), None)])
+                           (("C", "P"), None), (("P", "y"), None), (("C", "P", "y"), None)])
+        # Even with an attaining tile (a five-cycle, five shares of 16 at
+        # X=80), no single box of a member runs all three statements.
+        cycle = Program(dict(i=2, j=2, k=2, m=2, n=2), (
+            chain.statement("C"), chain.statement("P"),
+            Statement(Access("P", "ij"), Access("w", "jn"), Access("y", "in"), "j")), ("y",))
+        report = analyze_io(cycle, 48)
+        self.assertEqual([float(high) for _, high in report.soap_reference[-1].inner_tile], [4] * 5)
+        self.assertIsNone(report.groups[-1].tile)
 
     def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
         # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
@@ -596,8 +619,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("the pinned pass states no data for a statement with a scalar output", report.groups[2].explanation)
 
     def test_a_reducing_statement_without_a_free_axis_gets_its_reference_and_no_box(self):
-        # s = sum_{k,l} A[k] B[l]: no access touches both axes, so the cover has exponent two and the reference a continuous
-        # tile; nothing is cut, both lengths streaming in the reduction's order, so no box is derived or offered and the report
+        # s = sum_{k,l} A[k] B[l]: the exponent is two, but the scalar needs a word even with weight zero.
+        # Nothing is cut, both lengths streaming in the reduction's order, so no box is derived or offered and the report
         # answers with a no-fit below six words, where the statement orders hold A and B from first to last touch, and with the
         # statement order at six.
         outer = Program({"k": 4, "l": 4}, [Statement(Access("A", "k"), Access("B", "l"), Access("s", ""), "kl")], ("s",))
@@ -608,7 +631,7 @@ class AnalyzeIoTests(unittest.TestCase):
                                                 r"release peaks at 6 words with A\[0\], B\[0\], B\[1\], B\[2\], B\[3\], s\[\] resident; "):
             analyze_io(outer, capacity=5).candidate_trace()
         self.assertEqual((report.soap_reference[0].branch, report.groups[0].tile), ("solver", None))
-        self.assertIn("of which kl is streamed in its stated order and not cut", report.groups[0].explanation)
+        self.assertIn("no certified attaining tile", report.groups[0].explanation)
         self.assertIn("no box is derived, the statement having no free axis to cut", report.groups[0].explanation)
         self.assertFalse(any(isinstance(order, BoxOrder) for order in candidate_orders(outer, "reuse")))
         self.assertEqual((report.candidate().order.label, report.candidate().counted.traffic), ("statement order, store and release", outer.compulsory))

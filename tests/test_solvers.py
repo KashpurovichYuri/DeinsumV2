@@ -80,8 +80,9 @@ class CoverOperationTests(unittest.TestCase):
                 self.assertEqual((highs.exponent, highs.optimal, highs.proposer), (default[name].exponent, True, "SciPy HiGHS"))
         # A unique optimum comes back as is; where the default keeps a midpoint of vertices, HiGHS answers one vertex.
         self.assertEqual(optimal_cover(GEMM, solver="highs").weights, (Fraction(1, 2),) * 3)
-        self.assertIn(optimal_cover(FOUR_TERMS, solver="highs").weights, [(Fraction(1), Fraction(1), Fraction(0), Fraction(0)),
-                                                                         (Fraction(0), Fraction(0), Fraction(1), Fraction(1))])
+        vertex = optimal_cover(FOUR_TERMS, solver="highs")
+        self.assertIn(vertex.weights, [(1, 1, 0, 0), (0, 0, 1, 1)])
+        self.assertIsNone(tile_constants(vertex))  # The two unweighted projections still need words.
 
 
 if __name__ == "__main__":

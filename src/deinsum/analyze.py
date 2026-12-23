@@ -696,7 +696,7 @@ def _reference(
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                                 scope=strongest.scope, charged=strongest.charged, cover=optimal)
     return replace(reference, branch=SOLVER, responder=optimal.proposer, intensity=(low, high), budget=budget,
-                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, len(variables)), leading_term=leading, count=at_budget), kept
+                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, accesses), leading_term=leading, count=at_budget), kept
 
 
 def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: Sequence[str]) -> tuple[_Input, ...]:
@@ -812,13 +812,17 @@ def _kept_data(
     return _Data(recorded, kept, tuple(tensor for tensor in internal if _product(program.statement(tensor).output.axes) in kept)), beyond
 
 
-def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fraction], ...] | None:
-    """Enclose each tile length at a budget: ``gamma_a * X**e_a`` from the cover's constants and its dual exponents."""
+def _tile(cover: Cover, budget: Fraction, accesses: Sequence[Access]) -> tuple[tuple[Fraction, Fraction], ...] | None:
+    """Enclose the equality tile only when each projection has its own tensor share."""
+    # The cap charges a union per tensor. The access equations alone do not
+    # certify that different reads project to the same set of addresses.
+    if len({access.name for access in accesses}) != len(accesses):
+        return None
     constants = tile_constants(cover)
     if constants is None:
         return None
     tile = []
-    for a in range(axes):
+    for a in range(len(constants)):
         factors = [rational_power(Fraction(prime), exponent) for prime, exponent in constants[a].items()]
         factors.append(rational_power(budget, cover.lengths[a]))
         tile.append((prod((low for low, _ in factors), start=Fraction(1)), prod((high for _, high in factors), start=Fraction(1))))
@@ -1053,9 +1057,9 @@ def _reference_text(
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  f"the axes, and {boxed}")
     if reference.branch == SOLVER:
-        tile = "no attaining tile" if reference.inner_tile is None else (
+        tile = "no certified attaining tile" if reference.inner_tile is None else (
             "tile " + " by ".join(_approximate(length) for length in reference.inner_tile) + f" on ({', '.join(reference.variables)})")
-        streamed = program.statements[group[0]].reduction if len(group) == 1 else ""
+        streamed = program.statements[group[0]].reduction if len(group) == 1 and reference.inner_tile else ""
         uncut = "; no box is derived, the statement having no free axis to cut" if len(group) == 1 and not program.free_axes(group[0]) else ""
         text = (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
                 f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
