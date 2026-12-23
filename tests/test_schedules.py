@@ -7,6 +7,7 @@ from deinsum import (
     Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
+from tests.declarations import ritj
 
 
 def points(trace):
@@ -147,14 +148,12 @@ class ScheduleTests(unittest.TestCase):
         # RI-TJ's p, i and j by one to four give 64, of which exactly one fits three words; fusion's h and y give 8 at 2^3 and 64
         # at 8^3. A group with a member that has no reduction, as MTTKRP's x, or no free axis to tile, gets none: that member
         # runs whole, which a box of the other already does.
-        ritj = Program({"p": 8, "i": 8, "j": 8}, [
-            Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-            Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
-        orders = candidate_orders(ritj, "reuse")
+        program = ritj(8, 8)
+        orders = candidate_orders(program, "reuse")
         self.assertEqual([isinstance(order, BoxSequence) for order in orders], [False] * 22 + [True] * 64)
-        fitting = [order.label for order in orders[22:] if replay(ritj, None, ritj.total_words, order.trace(ritj)).peak <= 3]
+        fitting = [order.label for order in orders[22:] if replay(program, None, program.total_words, order.trace(program)).peak <= 3]
         self.assertEqual(fitting, ["V in boxes of p by 1, then J in boxes of i by 1, j by 1"])
-        self.assertEqual(candidate_orders(ritj, "recompute")[-1].label, "V in boxes of p by 4, then J in boxes of i by 4, j by 4")
+        self.assertEqual(candidate_orders(program, "recompute")[-1].label, "V in boxes of p by 4, then J in boxes of i by 4, j by 4")
         first = next(order for order in candidate_orders(fusion(2, 2, 2), "reuse") if isinstance(order, BoxSequence))
         self.assertEqual(first.label, "h in boxes of i by 1, j by 1, then y in boxes of i by 1")
         self.assertEqual([len([order for order in candidate_orders(p, "reuse") if isinstance(order, BoxSequence)])
@@ -268,16 +267,14 @@ class BoxUpdatesTest(unittest.TestCase):
         # Dense RI-TJ: V in single-p boxes, then J in single-point boxes. Each box is one group, so V is stored once at the end
         # of its boxes and read back by J's. The order needs three words where either statement as one group needs 64, repeats
         # nothing, and so belongs to both strategies.
-        ritj = Program({"p": 8, "i": 8, "j": 8}, [
-            Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-            Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")], ("J",))
+        program = ritj(8, 8)
         order = BoxSequence((BoxOrder("V", {"p": 1}), BoxOrder("J", {"i": 1, "j": 1})))
         self.assertEqual(order.label, "V in boxes of p by 1, then J in boxes of i by 1, j by 1")
         ones = [[1] * 8 for _ in range(8)]
-        run = replay(ritj, {"E": [ones for _ in range(8)], "D": ones}, 3, order.trace(ritj))
+        run = replay(program, {"E": [ones for _ in range(8)], "D": ones}, 3, order.trace(program))
         self.assertEqual((run.outputs, run.traffic, run.peak, run.updates),
                          ({"J": [[8 * 64] * 8 for _ in range(8)]}, 2120, 3, 1024))  # V[p] sums 64 ones; J sums eight of them.
-        self.assertEqual(stores_of("V", order.trace(ritj)), 8)  # Each V word once, not once per box that reads it.
+        self.assertEqual(stores_of("V", order.trace(program)), 8)  # Each V word once, not once per box that reads it.
         # A member is a plain box: one that makes a supply again, runs lines or holds a span recomposes the statements around
         # its boxes, and a sequence boxes at least two distinct statements.
         with self.assertRaisesRegex(ValueError, "at least two statements"):

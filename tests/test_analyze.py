@@ -8,14 +8,7 @@ from deinsum import (
     candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
-
-
-def ritj(p, n):
-    """Declare dense RI-TJ with the transformed integrals supplied: V[p] = sum_ij E[p,i,j] D[i,j], then J[i,j] = sum_p E[p,i,j] V[p]."""
-    return Program({"p": p, "i": n, "j": n}, (
-        Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-        Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p"),
-    ), ("J",))
+from tests.declarations import ritj
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),

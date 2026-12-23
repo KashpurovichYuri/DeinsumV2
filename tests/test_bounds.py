@@ -11,14 +11,7 @@ from deinsum import (
     group_counts, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds,
     recompute_x_in_box, replay, schedule_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
-
-
-def ritj(p, n):
-    """Declare dense RI-TJ with the transformed integrals supplied: V[p] = sum_ij E[p,i,j] D[i,j], then J[i,j] = sum_p E[p,i,j] V[p]."""
-    return Program({"p": p, "i": n, "j": n}, (
-        Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-        Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p"),
-    ), ("J",))
+from tests.declarations import ritj
 
 
 class ProjectionBudgetTests(unittest.TestCase):
