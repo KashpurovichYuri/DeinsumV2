@@ -19,7 +19,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from math import floor, prod
+from math import floor, lcm, prod
 
 from .bounds import EVERY_TRACE, ChargedClass, PhaseBound, Scope, group_counts, phase_bound, supply_counts
 from .covers import Cover, optimal_cover, rational_power, tile_constants
@@ -819,10 +819,16 @@ def _tile(cover: Cover, budget: Fraction, accesses: Sequence[Access]) -> tuple[t
     if constants is None:
         return None
     tile = []
-    for a in range(len(constants)):
-        factors = [rational_power(Fraction(prime), exponent) for prime, exponent in constants[a].items()]
-        factors.append(rational_power(budget, cover.lengths[a]))
-        tile.append((prod((low for low, _ in factors), start=Fraction(1)), prod((high for _, high in factors), start=Fraction(1))))
+    for factors, length in zip(constants, cover.lengths, strict=True):
+        # Compare the entire side to one before rounding. Enclosing its
+        # factors separately can straddle one even when the side is exact.
+        degree = lcm(length.denominator, *(power.denominator for power in factors.values()))
+        raised = budget ** int(length * degree)
+        for prime, power in factors.items():
+            raised *= Fraction(prime) ** int(power * degree)
+        if raised < 1:
+            return None
+        tile.append(rational_power(raised, Fraction(1, degree)))
     return tuple(tile)
 
 

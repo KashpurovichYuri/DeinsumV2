@@ -38,6 +38,9 @@ class WorkCapTests(unittest.TestCase):
         # The fused cap has chi(X) = (2X/5)^(2/3)(X/5) and the pair cap chi(X) = (X/3)^(3/2).
         budgets = [cap.continuous_budget(8) for cap in (self.fused, self.pair, WorkCap.from_weights((1, 1)), WorkCap.from_weights((1, 0)))]
         self.assertEqual(budgets, [Fraction(20), Fraction(24), Fraction(16), None])
+        # With S=0 the infimum of chi(X)/X is approached as X tends to zero.
+        self.assertIsNone(self.pair.continuous_budget(0))
+        self.assertEqual(self.pair.intensity(0), (0, 0))
         self.assertEqual([cap.exponent for cap in (self.fused, self.pair, WorkCap.from_weights((1, 0)))],
                          [Fraction(5, 3), Fraction(3, 2), Fraction(1)])
 

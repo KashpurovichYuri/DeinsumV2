@@ -115,6 +115,12 @@ class AnalyzeIoTests(unittest.TestCase):
         # no way to give M twice the share of C.
         square = Statement(Access("M", "ik"), Access("M", "kj"), Access("C", "ij"), "k")
         self.assertIsNone(analyze_io(Program(broadcast.extents, [square], ("C",)), 8).soap_reference[0].inner_tile)
+        # With three independent axes the shares are X/3 = S/2. Even a
+        # continuous equality tile requires every side to be at least one.
+        independent = Statement(Access("a", "j"), Access("b", "k"), Access("c", "i"), "jk")
+        program = Program(broadcast.extents, [independent], ("c",))
+        self.assertIsNone(analyze_io(program, 1).soap_reference[0].inner_tile)
+        self.assertEqual(analyze_io(program, 2).soap_reference[0].inner_tile, ((1, 1),) * 3)
 
     def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
         p = gemm(8, 8, 8)

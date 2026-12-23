@@ -85,12 +85,14 @@ class WorkCap:
         """Return the budget at which ``chi(X) / (X - capacity)`` is least.
 
         The intensity of a cap with exponent one decreases towards its constant
-        as the budget grows, so there is no such budget and ``None`` is returned.
+        as the budget grows, so ``None`` is returned. At zero capacity a
+        superlinear cap approaches its infimum as the budget tends to zero
+        from above, also without a positive minimizing budget.
         """
         if type(capacity) is not int or capacity < 0:
             raise ValueError("capacity must be a nonnegative number of scalar words")
         alpha = self.exponent
-        return None if alpha <= 1 else alpha * capacity / (alpha - 1)
+        return None if not capacity or alpha <= 1 else alpha * capacity / (alpha - 1)
 
     def _powers(self) -> tuple[int, list[int], int]:
         """Return the common denominator of the weights, their integer numerators and the numerators' total."""
@@ -124,7 +126,7 @@ class WorkCap:
         return rational_power(rational, Fraction(1, common))
 
     def intensity(self, capacity: int) -> tuple[Fraction, Fraction]:
-        """Enclose the intensity the cap tends to: its least over budgets above ``capacity``, or its constant at exponent one.
+        """Enclose the infimum of ``chi(X) / (X - capacity)`` over real budgets above ``capacity``.
 
         >>> low, high = WorkCap.from_weights((Fraction(1, 2),) * 3).intensity(8)
         >>> abs(float(low) - 1.41421356) < 1e-8, high - low < Fraction(1, 10**12)
@@ -134,7 +136,7 @@ class WorkCap:
         """
         budget = self.continuous_budget(capacity)
         if budget is None:
-            return self.enclosure(Fraction(1))
+            return self.enclosure(Fraction(1)) if self.exponent == 1 else (Fraction(0), Fraction(0))
         low, high = self.enclosure(budget)
         return low / (budget - capacity), high / (budget - capacity)
 
