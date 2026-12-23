@@ -26,12 +26,10 @@ from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
 from .replay import Replay, Rule, describe_rule, replay, resolve_rule
-from .schedules import STRATEGIES, BoxOrder, StatementOrder, box_supplies, candidate_orders, least_cost
-from .schedules import Order
+from .schedules import STRATEGIES, BoxOrder, Order, StatementOrder, box_supplies, candidate_orders, least_cost, makes_once
 
 # The branches upstream's ``SoapStatement.solve`` returns through, named as its recorder names them.
 NO_FREE_SYMBOLS = "no_free_symbols"
-ZERO_CAPACITY = "zero_capacity"
 CONSTANT_INTENSITY = "constant_intensity"
 FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
@@ -121,7 +119,8 @@ class SoapReference:
     required-data and work expressions, the intensity, the tile and the
     leading traffic term ``Q``. All are derived from the declaration; no
     reproduction record is read. ``branch`` names the return upstream takes
-    by the same test on exact expressions, ``responder`` the proposer that
+    by the same test on exact expressions (``None`` at zero capacity,
+    where the package forms no reference), ``responder`` the proposer that
     answered a solver exchange, and the irrational quantities are enclosed
     between rationals certified by integer powers. ``count`` is the finite
     certificate at the reference budget, when that budget is an integer.
@@ -163,7 +162,7 @@ class SoapReference:
     required_data: str
     recorded_data: str
     work: str
-    branch: str
+    branch: str | None
     beyond: str | None = None  # What the pinned pass may state beyond recorded_data where the declaration does not settle it.
     responder: str | None = None
     intensity: tuple[Fraction, Fraction] | None = None
@@ -669,7 +668,7 @@ def _reference(
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
                               recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
     if not capacity:
-        return replace(reference, branch=ZERO_CAPACITY), kept
+        return replace(reference, branch=None), kept
     if not variables:
         return reference, kept
     if len(group) == 1:
@@ -946,7 +945,7 @@ def _explain(
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
-    if reference.branch == ZERO_CAPACITY:
+    if reference.branch is None:
         return f"No update fits zero words; no phase count or continuous reference is needed. {end}"
     head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
     return f"{head}{_reference_text(program, certificate, reference, data, graph, box)} {end}"
@@ -1006,9 +1005,7 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
                         for tensor, who in _readers(program, group).items() if len(who) > 1)
     for other in certificate.counts[1:]:
         if len(group) == 1:
-            text += (f" Also evaluated: weights {_weights(other.cover.weights)}, exponent {other.cover.exponent}"
-                     + (", the least, certified by a primal/dual pair" if other.cover.optimal else "")
-                     + f", a term of at most {other.term} at X={other.budget}, proposed by {other.cover.proposer}.")
+            text += f" Also evaluated: {_cover_text(other.classes[0])}, a term of at most {other.term} at X={other.budget}."
         else:
             proposers = _joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))
             text += (f" Also evaluated: {_shares(group, other)}, a term of at most {other.term} at X={other.budget}, "
@@ -1069,9 +1066,11 @@ def _reference_text(
             boxed = f"the box of {box.statement} that makes {box.supply} again takes its sides near its tile and near {box.statement}'s own"
             if box.reduction_sides:
                 ((axis, by),) = box.reduction_sides.items()
+                once = makes_once(program, box.statement, box.sides, box.supply, reduction_sides=box.reduction_sides)
+                premise = f"makes each {box.supply} once" if once else f"requires permission to repeat {box.supply}"
                 boxed += (f"; the tile also cuts {axis} by {by}, {_ranked_reduction(program, box.statement, reference)[0]} streaming as "
-                          f"the reduction axis with the largest side, and the family offers that box once, {box.supply} made in the "
-                          "block, where a single statement's tile streams its whole reduction")
+                          f"the reduction axis with the largest side; the cut box {premise}, making its supply in each block, "
+                          "where a single statement's tile streams its whole reduction")
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  f"the axes, and {boxed}")
     if reference.branch == SOLVER:

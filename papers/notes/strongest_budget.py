@@ -169,12 +169,12 @@ def box_table(all_sizes):
         assert rows[8] == (5248, 7, 4608)
         cut = analyze_io(large, 8).groups[-1].tile
         assert replay(large, None, 8, cut.trace(large)).cost == (9152, 8, 6144)
-    winner = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
-    same = list(winner.trace(large)) == list(recompute_x_in_box(large, 4, 1, hold={"w": "jk"}))
-    run = replay(large, None, 8, winner.trace(large))
+    hand_order = BoxOrder("u", {"i": 4, "l": 1}, supply="x", hold={"w": "jk"}, within_step="li")
+    same = list(hand_order.trace(large)) == list(recompute_x_in_box(large, 4, 1, hold={"w": "jk"}))
+    run = replay(large, None, 8, hand_order.trace(large))
     stored = replay(large, None, large.total_words, BoxOrder("u", {"i": 1, "l": 4}).trace(large))
     bare = replay(large, None, large.total_words, BoxOrder("u", {"i": 4, "l": 1}, supply="x", within_step="li").trace(large))
-    print(f"  8^4: {winner.label}: {run.traffic} transfers, peak {run.peak}, {run.updates} updates; the same trace as the hand "
+    print(f"  8^4: {hand_order.label}: {run.traffic} transfers, peak {run.peak}, {run.updates} updates; the same trace as the hand "
           f"schedule: {same}; without the span the box peaks at {bare.peak}; a stored box at {stored.peak} for x's own statement group")
     assert same and (run.traffic, run.peak, run.updates) == (5312, 7, 5120)
     print(f"  sides tried per free axis: 1 to {BOX_SIDE}, with the reference tile's side and its two neighbours")

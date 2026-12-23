@@ -4,7 +4,7 @@ from fractions import Fraction
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
+    Access, BoxOrder, BoxSequence, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
     candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
@@ -93,7 +93,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value, counts[0].term), (17, "compulsory floor", 17, 12))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
         self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17", report.groups[0].explanation)
-        self.assertIn("Also evaluated: weights 1/2, 1/2, 1/2, exponent 3/2, a term of at most 9 at X=6", report.groups[0].explanation)
+        self.assertIn("Also evaluated: weights 1/2, 1/2, 1/2 on (a, b, s)", report.groups[0].explanation)
+        self.assertIn("a term of at most 9 at X=6", report.groups[0].explanation)
         # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
         self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
                          [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
@@ -355,8 +356,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
                       "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
                       "the box of u that makes x again takes its sides near its tile and near u's own; the tile also cuts k by 2, j "
-                      "streaming as the reduction axis with the largest side, and the family offers that box once, x made in the "
-                      "block, where a single statement's tile streams its whole reduction.", report.groups[2].explanation)
+                      "streaming as the reduction axis with the largest side", report.groups[2].explanation)
 
     def test_a_pair_whose_tile_cuts_the_reduction_gets_that_box_once(self):
         # MTTKRP at 8^4 and eight words. The pair's tile is 2 on every axis; the pinned code streams the reduction axis with the
@@ -462,6 +462,10 @@ class AnalyzeIoTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 other = analyze_io(beside, capacity=8, recomputation=rule)
                 self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
+                pair = next(group for group in other.groups if group.statements == ("x", "u"))
+                self.assertIn("the cut box requires permission to repeat x", pair.explanation)
+                cuts = [o for s in other.strategies for o in s.orders if isinstance(o, BoxOrder) and o.reduction_sides]
+                self.assertEqual(len(cuts), int(rule.get("x", False)))
         # A permission about y must not admit a narrow i box remaking x, even
         # in the recompute family. Exercise selection as well as the bound.
         tiny = Program(dict(i=2, j=2, k=2, l=2, n=2), beside.statements.values(), beside.outputs)
@@ -597,8 +601,14 @@ class AnalyzeIoTests(unittest.TestCase):
         # An order boxing (h,y) still owes z; one boxing (h,z) must run y between them.
         inputs = {"A": [[1, 2], [-1, 0]], "B": [[2, 1], [3, -1]], "w": [1, 2], "v": [2, -1]}
         self.assertIsInstance(report.fallback, Miss)
-        run = replay(fan, inputs, 4, report.candidate_trace(), False)
-        self.assertEqual((run.outputs, run.updates), ({"y": [6, -4], "z": [18, -1]}, fan.work))
+        pairs = [order for order in report.strategies[0].orders if isinstance(order, BoxSequence) and len(order.members) == 2
+                 and all(set(member.sides.values()) == {1} for member in order.members)]
+        self.assertEqual([tuple(member.statement for member in order.members) for order in pairs], [("h", "y"), ("h", "z")])
+        for order in pairs:
+            trace = list(order.trace(fan))
+            self.assertEqual([op.statement for op in trace if isinstance(op, Point)], ["h"] * 8 + ["y"] * 4 + ["z"] * 4)
+            run = replay(fan, inputs, 4, trace, False)
+            self.assertEqual((run.outputs, run.updates), ({"y": [6, -4], "z": [18, -1]}, fan.work))
 
     def test_where_the_declaration_does_not_settle_the_pinned_data_the_report_names_what_the_pass_may_state(self):
         # The pinned pass attaches dimensions to a read from its SDFG's loops, which the declaration does not settle. Where it
@@ -674,6 +684,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(empty.candidate(), Infeasible(
             Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))))
         self.assertIsNone(empty.soap_reference[0].intensity)
+        self.assertIsNone(empty.soap_reference[0].branch)
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         report = analyze_io(Program(dict(i=2, j=2, k=2), [square], ("C",)), capacity=2)
         self.assertEqual(report.candidate(), Infeasible(

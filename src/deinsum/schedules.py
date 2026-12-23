@@ -759,6 +759,11 @@ def candidate_orders(
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {strategy!r}; the candidates are {STRATEGIES}")
     permitted = resolve_rule(program, recomputation) if strategy == "recompute" else frozenset()
+
+    def allowed(name: str, sides: Mapping[str, int], supply: str, cut: Mapping[str, int] | None = None) -> bool:
+        """Check the permission needed by this supply across boxes and blocks."""
+        return supply in permitted or makes_once(program, name, sides, supply, reduction_sides=cut)
+
     tiles = tuple(tiles or ())
     own = {tile.statement: tile.sides for tile in tiles if tile.supply is None}
     fused = {(tile.statement, tile.supply): tile.sides for tile in tiles if tile.supply is not None}
@@ -781,13 +786,12 @@ def candidate_orders(
                         orders.append(BoxOrder(name, box, hold=spans))
                         orders.extend(BoxOrder(name, box, hold=spans, lines={supply: axis}) for supply, axis in lined)
                 for supply, nesting in nestings:
-                    if all(box[axis] in near[supply][axis] for axis in sides) and (
-                            supply in permitted or makes_once(program, name, box, supply)):
+                    if all(box[axis] in near[supply][axis] for axis in sides) and allowed(name, box, supply):
                         for spans in box_spans(program, name, supply):
                             orders.append(BoxOrder(name, box, supply=supply, hold=spans, within_step=nesting))
             for tile in tiles:  # The one cut order: a reference box that cuts the reduction, in its own shape and with no span variant.
-                if tile.statement == name and tile.reduction_sides and tile.supply in dict(nestings) and (
-                        tile.supply in permitted or makes_once(program, name, tile.sides, tile.supply, reduction_sides=tile.reduction_sides)):
+                if (tile.statement == name and tile.reduction_sides and tile.supply in supplies
+                        and allowed(name, tile.sides, tile.supply, tile.reduction_sides)):
                     orders.append(BoxOrder(name, tile.sides, supply=tile.supply, reduction_sides=tile.reduction_sides,
                                            within_step=dict(nestings)[tile.supply]))
     orders.extend(_sequences(program, own))
