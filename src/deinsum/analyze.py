@@ -25,12 +25,13 @@ from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, phase_bound, s
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
 from .model import Access, Move, Point, Program, Statement, Word
-from .replay import Replay, Rule, describe_rule, resolve_rule
-from .schedules import STRATEGIES, BoxOrder, StatementOrder, box_supplies, candidate_orders, least_cost, replay_candidates
+from .replay import Replay, Rule, describe_rule, replay, resolve_rule
+from .schedules import STRATEGIES, BoxOrder, StatementOrder, box_supplies, candidate_orders, least_cost
 from .schedules import Order
 
 # The branches upstream's ``SoapStatement.solve`` returns through, named as its recorder names them.
 NO_FREE_SYMBOLS = "no_free_symbols"
+ZERO_CAPACITY = "zero_capacity"
 CONSTANT_INTENSITY = "constant_intensity"
 FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
@@ -259,18 +260,23 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class _Peak:
+    """Keep the evidence of a capacity miss without a larger memory's traffic."""
+
+    peak: int
+    resident_at_peak: tuple[Word, ...]
+    peak_at: Point | Move | None
+
+
+@dataclass(frozen=True, init=False)
 class Miss:
     """Report one generated order that exceeded the capacity, with the words resident at its peak.
 
     A report returns a ``NoFit`` of these when none of its orders fits,
     which does not prove the program infeasible: only an update whose own
-    distinct words exceed the capacity does. A box of side one fits
-    whenever one of its statement's updates fits, and a statement with
-    several free axes runs in lines before the boxes (``BoxOrder.lines``),
-    but every other statement of the order runs as one group, so a report
-    reaches this outcome when such a group needs more words than the
-    capacity: in RI-TJ, V has one free axis and as one group holds every
-    D word until its last use.
+    distinct words exceed the capacity does. ``counted`` retains only the
+    peak and its witnesses, since this order has no cost at the requested
+    capacity.
 
     >>> from deinsum import gemm, replay, schedule_in_statement_order
     >>> p = gemm(2, 2, 2)
@@ -283,7 +289,12 @@ class Miss:
     """
 
     order: Order
-    counted: Replay
+    counted: _Peak
+
+    def __init__(self, order: Order, counted: Replay):
+        """Extract the peak reached by a full legality check of the order."""
+        object.__setattr__(self, "order", order)
+        object.__setattr__(self, "counted", _Peak(counted.peak, counted.resident_at_peak, counted.peak_at))
 
 
 @dataclass(frozen=True)
@@ -364,13 +375,13 @@ class Report:
     soap_reference: tuple[SoapReference, ...]
     certificate: Certificate
     _impossible: Infeasible | None = field(repr=False, compare=False)
-    _counts: dict[str, list[tuple[Order, Replay]]] = field(default_factory=dict, repr=False, compare=False)
+    _counts: dict[tuple[str, int], Candidate | Miss] = field(default_factory=dict, repr=False, compare=False)
     _selections: dict[str | None, Outcome] = field(default_factory=dict, repr=False, compare=False)
 
     def candidate(self, strategy: str | None = None) -> Outcome:
         """Select the least-cost fitting candidate of one strategy or of all, counting each strategy's orders once."""
         if strategy not in self._selections:
-            self._selections[strategy] = self._select(*_offered(self.strategies, strategy))
+            self._selections[strategy] = self._select(strategy)
         return self._selections[strategy]
 
     @property
@@ -388,8 +399,7 @@ class Report:
         >>> analyze_io(gemm(8, 8, 8), capacity=8).fallback.counted.peak  # A Miss: a row of C stays resident with its operands.
         73
         """
-        order, run = self._counts_of("reuse")[0]
-        return Candidate("reuse", order, run) if run.peak <= self.capacity else Miss(order, run)
+        return self._count(self.strategies[0], 0)
 
     def candidate_trace(self, strategy: str | None = None) -> Iterator[Move | Point]:
         """Make a fresh trace of the selected candidate, or raise ValueError naming the words that prevent one."""
@@ -398,25 +408,25 @@ class Report:
             raise ValueError(f"no candidate trace at {self.capacity} words: {_describe(chosen)}")
         return chosen.order.trace(self.program)
 
-    def _select(self, strategy: str | None, names: tuple[str, ...]) -> Outcome:
+    def _select(self, strategy: str | None) -> Outcome:
         """Return the proved-infeasible update, else the least-cost fitting order or the misses, from counts kept per strategy."""
+        families = [s for s in self.strategies if strategy is None or s.name == strategy]
+        if not families:
+            raise ValueError(f"unknown strategy {strategy!r}; this report offers {tuple(s.name for s in self.strategies)}")
         if self._impossible is not None:
             return self._impossible
-        measured = [((name, order), run) for name in names for order, run in self._counts_of(name)]
-        best = least_cost(((key, run) for key, run in measured if run.peak <= self.capacity))
-        if best is None:
-            return NoFit(tuple(Miss(order, run) for (_, order), run in measured))
-        (name, order), run = best
-        return Candidate(name, order, run)
+        measured = [self._count(family, i) for family in families for i in range(len(family.orders))]
+        best = least_cost((entry, entry.counted) for entry in measured if isinstance(entry, Candidate))
+        return best[0] if best else NoFit(tuple(entry for entry in measured if isinstance(entry, Miss)))
 
-    def _counts_of(self, strategy: str) -> list[tuple[Order, Replay]]:
-        """Count a strategy's orders without values under its rule, once, each replayed to the end so its peak is known."""
-        if strategy not in self._counts:
-            family = next(s for s in self.strategies if s.name == strategy)
-            traces = ((order, order.trace(self.program)) for order in family.orders)
-            self._counts[strategy] = replay_candidates(self.program, None, self.program.total_words, traces,
-                                                       recomputation=family.certificate.rule)
-        return self._counts[strategy]
+    def _count(self, family: Strategy, index: int) -> Candidate | Miss:
+        """Check one offered order to the end, even on a miss, caching only its result at this capacity."""
+        key = family.name, index
+        if key not in self._counts:
+            order = family.orders[index]
+            run = replay(self.program, None, self.program.total_words, order.trace(self.program), family.certificate.rule)
+            self._counts[key] = Candidate(family.name, order, run) if run.peak <= self.capacity else Miss(order, run)
+        return self._counts[key]
 
 
 def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, solver=None) -> Report:
@@ -477,7 +487,7 @@ def _analyze_group(
 ) -> _Analyzed:
     """Count one candidate group's phases under its certified covers and derive its continuous reference."""
     statements = tuple(program.statement(name) for name in group)
-    counts = group_counts(program, group, capacity, solver=solver)
+    counts = group_counts(program, group, capacity, solver=solver) if capacity else ()
     mixed = local = None
     if len(group) == 1 and counts:
         supplied = supply_counts(program, group[0], counts, capacity, solver=solver)
@@ -662,6 +672,8 @@ def _reference(
     kept, beyond = _kept_data(program, statements, inside, graph)
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
                               recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
+    if not capacity:
+        return replace(reference, branch=ZERO_CAPACITY), kept
     if not variables:
         return reference, kept
     if len(group) == 1:
@@ -814,14 +826,6 @@ def _tile(cover: Cover, budget: Fraction, axes: int) -> tuple[tuple[Fraction, Fr
     return tuple(tile)
 
 
-def _offered(strategies: tuple[Strategy, ...], strategy: str | None) -> tuple[str | None, tuple[str, ...]]:
-    """Name the strategies a request covers, refusing one the report does not offer."""
-    names = tuple(s.name for s in strategies)
-    if strategy is not None and strategy not in names:
-        raise ValueError(f"unknown strategy {strategy!r}; this report offers {names}")
-    return strategy, names if strategy is None else (strategy,)
-
-
 def _infeasible(program: Program, capacity: int) -> Infeasible | None:
     """Find a prescribed update whose distinct words exceed the capacity, from the declaration alone."""
     for name in program.statements:
@@ -935,6 +939,8 @@ def _explain(
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
     end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
+    if reference.branch == ZERO_CAPACITY:
+        return f"No update fits zero words; no phase count or continuous reference is needed. {end}"
     head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
     return f"{head}{_reference_text(program, certificate, reference, data, graph, box)} {end}"
 

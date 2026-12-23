@@ -623,6 +623,7 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(gemm(8, 8, 8), capacity=8)
         self.assertIsInstance(report.fallback, Miss)
         self.assertEqual((report.fallback.order.label, report.fallback.counted.peak), ("statement order, store and release", 73))
+        self.assertFalse(hasattr(report.fallback.counted, "traffic"))  # No cost from a larger memory.
         self.assertEqual(report.candidate().order.label, "C in boxes of i by 2, j by 2")
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
@@ -639,6 +640,10 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIs(report.candidate(), report.candidate())  # Selected once, then kept.
 
     def test_an_update_that_cannot_fit_is_proved_infeasible_and_named(self):
+        empty = analyze_io(gemm(2, 2, 2), capacity=0)
+        self.assertEqual(empty.candidate(), Infeasible(
+            Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))))
+        self.assertIsNone(empty.soap_reference[0].intensity)
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         report = analyze_io(Program(dict(i=2, j=2, k=2), [square], ("C",)), capacity=2)
         self.assertEqual(report.candidate(), Infeasible(
