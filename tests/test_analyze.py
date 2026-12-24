@@ -445,6 +445,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # each i-block. An axis of one value streams just the same.
         p = mttkrp(8, 2, 8, 8)
         report = analyze_io(p, capacity=64)
+        self.assertEqual(report.lower_bound, 272)  # The compulsory floor: no count rises above it.
         self.assertEqual(report.groups[2].tile, BoxOrder("u", {"i": 4, "l": 8}, supply="x", reduction_sides={"k": 4}))
         self.assertIn("the tile also cuts k by 4, j streaming as the reduction axis with the largest side", report.groups[2].explanation)
         self.assertEqual(analyze_io(mttkrp(8, 1, 8, 8), capacity=64).groups[2].tile.reduction_sides, {"k": 4})
@@ -519,6 +520,7 @@ class AnalyzeIoTests(unittest.TestCase):
         for rule in (False, True):
             with self.subTest(recomputation=rule):
                 report = analyze_io(p, 64, recomputation=rule)
+                self.assertEqual(report.lower_bound, 216)  # The compulsory floor, under either rule.
                 chosen = report.candidate()
                 self.assertEqual(chosen.counted.cost, (296, 48, 768))
                 self.assertEqual(chosen.order.reduction_sides, {"j": 1})
@@ -596,12 +598,24 @@ class AnalyzeIoTests(unittest.TestCase):
 
     def test_a_term_equal_to_the_floor_leaves_the_floor_claimed(self):
         # GEMM 4^3 at seven words: the strongest count, 48 at X=19, equals the compulsory floor, so it adds nothing and the
-        # floor keeps its name. tests/test_bounds.py holds the count itself.
+        # floor keeps its name.
         report = analyze_io(gemm(4, 4, 4), capacity=7)
         count, _ = report.certificate.groups[0].claim(frozenset())
         self.assertEqual((count.term, count.budget, report.lower_bound), (48, 19, 48))
         self.assertEqual(report.certificate.claimed, "compulsory floor")
         self.assertIn("Selected lower bound: 48 transfers (compulsory floor); regime: compulsory traffic", report.certificate.explanation)
+
+    def test_the_family_reads_an_input_again_below_the_threshold_and_attains_the_floor_at_it(self):
+        # GEMM 2^3: twelve transfers are compulsory and six words are the exhaustive threshold (tests/test_exact.py). At six words
+        # the selection attains them. At five no legal order can, and the family's best moves sixteen without computing twice.
+        program = gemm(2, 2, 2)
+        inputs = {"A": [[1, -2], [3, 4]], "B": [[5, -6], [7, 8]]}
+        for capacity, cost in ((5, (16, 4, 8)), (6, (12, 6, 8))):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(program, capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (12, "compulsory floor"))
+                run = replay(program, inputs, capacity, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.outputs, run.cost), ({"C": [[-9, -22], [43, 14]]}, cost))
 
     def test_a_cut_and_its_compute_once_proof_depend_on_the_permission_for_that_product(self):
         # A permission about another tensor leaves the count about x covering every trace under the rule.
@@ -768,7 +782,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("Data i*k + k*j + i*j + j + i counts every projection outside the group; the pinned code's simplification "
                       "keeps the same terms.", producer.explanation)  # Every loop of y indexes h[i,j], so no dimension can be carried.
 
-    def test_repeated_projections_are_not_separate_address_charges(self):
+    def test_repeated_projections_are_recorded_by_occurrence_and_charged_by_address(self):
         # Three occurrences of i*j: a twice, then the reduction-free output x. The pinned data keeps just one a.
         p = Program(dict(i=2, j=3), [Statement(Access("a", "ij"), Access("a", "ij"), Access("x", "ij"), "")], ("x",))
         report = analyze_io(p, 3)

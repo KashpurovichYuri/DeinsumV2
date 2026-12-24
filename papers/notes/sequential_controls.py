@@ -2,17 +2,20 @@
 
 Run ``PYTHONPATH=src python papers/notes/sequential_controls.py``; it takes
 about three minutes, or name controls as arguments to derive those alone. Each
-control is a declaration at a capacity under a recomputation rule. Every
-quantity is derived again through the public interface: the report's
-applicable lower bound with the claim that carries it, the order the family
-selects with its replay at the same capacity, and an independent comparison,
-an exhaustive tiny search, a retained hand schedule or the continuous
-reference. ``FROZEN`` holds the values of the sequential baseline. A quantity
-that differs, or that is not frozen, is listed at the end and the exit status
-is nonzero: explain such a move in the ticket that caused it, then freeze the
-new value here. The budget and stopping tables are ``strongest_budget.py``;
-each quantity here also has a named test, which checks the signed outputs that
-this value-free run leaves aside.
+control is one declaration at one capacity. Where the declaration has an
+intermediate, the control is measured under the default rule and under the
+strict rule; where it has none, the two rules are the same empty mapping and it
+is measured once. Every quantity is derived again through the public
+interface: the report's applicable lower bound with the strongest applicable
+term beside it, the order the family selects with its replay at the same
+capacity and under the report's rule, and an independent comparison, an
+exhaustive tiny search, a retained hand schedule or the continuous reference.
+``FROZEN`` holds the values of the sequential baseline. A quantity that
+differs, has no frozen value, or is frozen and no longer derived is listed at
+the end and the exit status is nonzero: explain such a move in the ticket that
+caused it, then freeze the new value here. The budget and stopping tables are
+``strongest_budget.py``. The tests check the signed outputs behind these
+controls; the ticket names the quantities that this program alone retains.
 """
 
 import sys
@@ -24,6 +27,14 @@ from deinsum import (
     tile_gemm_output,
 )
 
+RULES = (("default", True), ("strict", False))
+
+
+def under_both_rules(program, capacity):
+    """Yield each rule's name with its report at ``capacity``, the default rule first."""
+    for name, rule in RULES:
+        yield name, analyze_io(program, capacity, recomputation=rule)
+
 
 def permitted(report):
     """Return the names a report's rule permits to repeat, as ``Scope.covers`` takes them."""
@@ -31,13 +42,16 @@ def permitted(report):
 
 
 def claimed(report):
-    """Return the count the certificate selects: each group's strongest count covering every trace under the rule, by maximum term."""
+    """Return the strongest applicable count as the certificate selects it, checking its name against the certificate's."""
     counts = [group.claim(permitted(report)) for group in report.certificate.groups]
-    return max((count for count in counts if count is not None), key=lambda pair: pair[0].term, default=None)
+    count, name = max((entry for entry in counts if entry is not None), key=lambda entry: entry[0].term, default=(None, None))
+    if count is not None and count.term > report.certificate.compulsory:
+        assert name == report.certificate.claimed, (name, report.certificate.claimed)
+    return count, name
 
 
 def selected(report):
-    """Replay the family's selection at the report's capacity without values, and return it with the candidate."""
+    """Replay the family's selection at the report's capacity and under its rule, without values; return it with the candidate."""
     chosen = report.candidate()
     if not isinstance(chosen, Candidate):
         raise ValueError(f"the family offers no fitting order at S={report.capacity}: {type(chosen).__name__}")
@@ -51,7 +65,7 @@ def exact(enclosure):
 
 
 def gemm_two():
-    """Measure GEMM 2^3: the floor, the family on each side of the exhaustive threshold and the hand order that attains it."""
+    """Measure GEMM 2^3: the floor, the family below and at the exhaustive threshold, and the hand order that attains it."""
     program = gemm(2, 2, 2)
     searched = min_capacity_at_compulsory_traffic(program)
     hand = replay(program, None, searched.capacity, emit_moves_for_grouped_updates(program, [tuple(program.points("C"))]))
@@ -61,7 +75,7 @@ def gemm_two():
         "peak histogram": peak_histogram(program),
         "hand order (traffic, peak, updates)": hand.cost,
     }
-    for capacity in (5, 6):  # One word below the threshold, where the family pays a second pass, and at it.
+    for capacity in (5, 6):  # One word below the threshold, where the family reads an input again, and at it.
         report = analyze_io(program, capacity)
         measured[f"lower bound at S={capacity}"] = report.lower_bound
         measured[f"selected order at S={capacity} (traffic, peak, updates)"] = selected(report)[1].cost
@@ -79,7 +93,7 @@ def gemm_eight():
         "compulsory floor": report.certificate.compulsory,
         "lower bound": report.lower_bound,
         "claim": report.certificate.claimed,
-        "budget of the claim": count.budget,
+        "budget of the strongest applicable term": count.budget,
         "count at the continuous reference budget (term, budget)": (reference.term, reference.budget),
         "selected order (traffic, peak, updates)": run.cost,
         "kernel tiler 2x2 (traffic, peak, updates)": replay(program, None, 8, tile_gemm_output(program, 2)).cost,
@@ -87,20 +101,20 @@ def gemm_eight():
 
 
 def fusion_two():
-    """Measure fusion 2^3 at six words: the floor against the selected order, the exhaustive threshold and the orders attaining it."""
+    """Measure fusion 2^3 at six words under both rules: the floor against the selected order, the exhaustive threshold and its orders."""
     program = fusion(2, 2, 2)
-    report = analyze_io(program, capacity=6)
-    _, run = selected(report)
     searched = min_capacity_at_compulsory_traffic(program)
-    return {
-        "lower bound": report.lower_bound,
-        "claim": report.certificate.claimed,
-        "selected order (traffic, peak, updates)": run.cost,
+    measured = {
         "exhaustive threshold": searched.capacity,
         "legal orders": searched.legal_orders,
         "peak histogram": peak_histogram(program),
-        "hand schedule (traffic, peak, updates)": replay(program, None, 7, consume_each_h(program)).cost,
+        "hand schedule at S=7 (traffic, peak, updates)": replay(program, None, 7, consume_each_h(program)).cost,
     }
+    for name, report in under_both_rules(program, 6):
+        measured[f"lower bound, {name} rule"] = report.lower_bound
+        measured[f"claim, {name} rule"] = report.certificate.claimed
+        measured[f"selected order, {name} rule (traffic, peak, updates)"] = selected(report)[1].cost
+    return measured
 
 
 def mttkrp_two(capacity):
@@ -114,11 +128,9 @@ def mttkrp_two(capacity):
         optimum = replay(program, None, capacity, one_extra_read_witness(program))
         label = "hand witness (traffic, peak, updates)"
     measured = {"exhaustive threshold": searched.capacity, "legal orders": searched.legal_orders, label: optimum.cost}
-    for name, rule in (("default", True), ("strict", False)):
-        report = analyze_io(program, capacity, recomputation=rule)
-        _, run = selected(report)
+    for name, report in under_both_rules(program, capacity):
         measured[f"lower bound, {name} rule"] = report.lower_bound
-        measured[f"selected order, {name} rule (traffic, peak, updates)"] = run.cost
+        measured[f"selected order, {name} rule (traffic, peak, updates)"] = selected(report)[1].cost
     return measured
 
 
@@ -126,26 +138,24 @@ def mttkrp_eight():
     """Measure MTTKRP 8^4 at eight words: three counts, the continuous term, the family's selection under each rule and two hand orders."""
     program = mttkrp(8, 8, 8, 8)
     default = analyze_io(program, capacity=8)
-    strict = analyze_io(program, capacity=8, recomputation=False)
     consumer = next(group for group in default.certificate.groups if group.statements == ("u",))
-    _, run = selected(default)
-    _, strict_run = selected(strict)
-    return {
+    again = replay(program, None, 8, recompute_x_in_box(program, 4, 1, hold={"w": "jk"}))
+    stored = replay(program, None, 8, store_x_then_tile_u(program, 2, 2))
+    measured = {
         "compulsory floor": default.certificate.compulsory,
-        "lower bound, default rule": default.lower_bound,
-        "claim, default rule": default.certificate.claimed,
-        "budget of the claim, default rule": claimed(default)[0].budget,
-        "lower bound, x made once": strict.lower_bound,
-        "claim, x made once": strict.certificate.claimed,
-        "budget of the claim, x made once": claimed(strict)[0].budget,
-        "conditional term, carried and not claimed": consumer.phase_local.term,
+        "conditional term, carried and claimed under no rule": consumer.phase_local.term,
         "conditional budget": consumer.phase_local.budget,
         "continuous fused term": exact(default.soap_reference[2].leading_term),
-        "selected order, default rule (traffic, peak, updates)": run.cost,
-        "selected order, x made once (traffic, peak, updates)": strict_run.cost,
-        "hand order 4x1 (traffic, peak, updates)": replay(program, None, 8, recompute_x_in_box(program, 4, 1, hold={"w": "jk"})).cost,
-        "hand order 2x2 (traffic, peak, updates)": replay(program, None, 8, store_x_then_tile_u(program, 2, 2)).cost,
+        "hand order 4x1 (traffic, peak, updates)": again.cost,
+        "hand order 2x2 (traffic, peak, updates)": stored.cost,
     }
+    for name, report in (("default rule", default), ("x made once", analyze_io(program, capacity=8, recomputation=False))):
+        count, _ = claimed(report)
+        measured[f"lower bound, {name}"] = report.lower_bound
+        measured[f"claim, {name}"] = report.certificate.claimed
+        measured[f"budget of the strongest applicable term, {name}"] = count.budget
+        measured[f"selected order, {name} (traffic, peak, updates)"] = selected(report)[1].cost
+    return measured
 
 
 def ritj(p, n):
@@ -158,14 +168,12 @@ def ritj(p, n):
 def ritj_eight(capacity):
     """Measure dense RI-TJ at eight AOs and eight auxiliaries at ``capacity`` words under both rules."""
     measured = {}
-    for name, rule in (("default", True), ("strict", False)):
-        report = analyze_io(ritj(8, 8), capacity, recomputation=rule)
-        count = claimed(report)  # None under the default rule: every count needs V made once, so the report claims the floor.
-        _, run = selected(report)
+    for name, report in under_both_rules(ritj(8, 8), capacity):
+        count, _ = claimed(report)  # None under the default rule: every count needs V made once, so the report claims the floor.
         measured[f"lower bound, {name} rule"] = report.lower_bound
         measured[f"claim, {name} rule"] = report.certificate.claimed
-        measured[f"budget of the claim, {name} rule"] = count[0].budget if count else None
-        measured[f"selected order, {name} rule (traffic, peak, updates)"] = run.cost
+        measured[f"budget of the strongest applicable term, {name} rule"] = count.budget if count else None
+        measured[f"selected order, {name} rule (traffic, peak, updates)"] = selected(report)[1].cost
     return measured
 
 
@@ -176,28 +184,34 @@ def four_axis():
         Statement(Access("t", "ijkhm"), Access("x", "jkhml"), Access("u", "il"), "jkhm")), ("u",))
 
 
-def streaming():
-    """Measure the streaming correction: a short extent that hid a tie, and a full inner side that still gives two blocks."""
+def short_extent():
+    """Measure the short extent that hid a tie in the reduction sides: MTTKRP 8x2x8x8 at 64 words."""
     program = mttkrp(8, 2, 8, 8)
-    report = analyze_io(program, capacity=64)
-    _, run = selected(report)
     cut = BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li", reduction_sides={"k": 4})
     uncut = BoxOrder("u", {"i": 8, "l": 4}, supply="x", hold={"w": "jk"}, within_step="li")
-    whole = program.total_words
-    four = four_axis()
+    closure = BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li", reduction_sides={"j": 2})
     measured = {
-        "lower bound": report.lower_bound,
-        "pair tile's reduction cut": report.groups[2].tile.reduction_sides,
-        "cut order, x permitted (traffic, peak, updates)": replay(program, None, whole, cut.trace(program), {"x": True}).cost,
-        "uncut supplied box, x made once (traffic, peak, updates)": replay(program, None, whole, uncut.trace(program), False).cost,
-        "selected order (traffic, peak, updates)": run.cost,
+        "cut order, x permitted (traffic, peak, updates)": replay(program, None, 64, cut.trace(program), {"x": True}).cost,
+        "uncut supplied box, x made once (traffic, peak, updates)": replay(program, None, 64, uncut.trace(program), False).cost,
+        # The cut the closure package derived does not fit 64 words, so it is replayed at any capacity.
+        "the closure package's cut, x permitted (traffic, peak, updates)":
+            replay(program, None, program.total_words, closure.trace(program), {"x": True}).cost,
     }
-    for name, rule in (("default", True), ("strict", False)):
-        four_report = analyze_io(four, 64, recomputation=rule)
-        four_chosen, four_run = selected(four_report)
-        measured[f"four-axis lower bound, {name} rule"] = four_report.lower_bound
-        measured[f"four-axis selected order's reduction cut, {name} rule"] = four_chosen.order.reduction_sides
-        measured[f"four-axis selected order, {name} rule (traffic, peak, updates)"] = four_run.cost
+    for name, report in under_both_rules(program, 64):
+        measured["pair tile's reduction cut"] = report.groups[2].tile.reduction_sides
+        measured[f"lower bound, {name} rule"] = report.lower_bound
+        measured[f"selected order, {name} rule (traffic, peak, updates)"] = selected(report)[1].cost
+    return measured
+
+
+def full_side():
+    """Measure a full inner side that still gives two blocks: the four-axis reduction at 64 words."""
+    measured = {}
+    for name, report in under_both_rules(four_axis(), 64):
+        chosen, run = selected(report)
+        measured[f"lower bound, {name} rule"] = report.lower_bound
+        measured[f"selected order's reduction cut, {name} rule"] = chosen.order.reduction_sides
+        measured[f"selected order, {name} rule (traffic, peak, updates)"] = run.cost
     return measured
 
 
@@ -220,7 +234,8 @@ CONTROLS: dict[str, Callable[[], dict]] = {
     "MTTKRP 8^4 at S=8": mttkrp_eight,
     "RI-TJ (8, 8) at S=3": lambda: ritj_eight(3),
     "RI-TJ (8, 8) at S=4": lambda: ritj_eight(4),
-    "MTTKRP 8x2x8x8 at S=64": streaming,
+    "MTTKRP 8x2x8x8 at S=64": short_extent,
+    "Four-axis reduction at S=64": full_side,
     "GEMM 1^3 at S=1": unit_gemm,
 }
 
@@ -240,19 +255,22 @@ FROZEN: dict[str, dict] = {
         "compulsory floor": 192,
         "lower bound": 374,
         "claim": "phase count of C",
-        "budget of the claim": 19,
+        "budget of the strongest applicable term": 19,
         "count at the continuous reference budget (term, budget)": (368, 24),
         "selected order (traffic, peak, updates)": (576, 7, 512),
         "kernel tiler 2x2 (traffic, peak, updates)": (576, 8, 512),
     },
     "fusion 2^3 at S=6": {
-        "lower bound": 14,
-        "claim": "compulsory floor",
-        "selected order (traffic, peak, updates)": (14, 6, 12),
         "exhaustive threshold": 6,
         "legal orders": 92400,
         "peak histogram": {6: 3516, 7: 65124, 8: 23760},
-        "hand schedule (traffic, peak, updates)": (14, 7, 12),
+        "hand schedule at S=7 (traffic, peak, updates)": (14, 7, 12),
+        "lower bound, default rule": 14,
+        "claim, default rule": "compulsory floor",
+        "selected order, default rule (traffic, peak, updates)": (14, 6, 12),
+        "lower bound, strict rule": 14,
+        "claim, strict rule": "compulsory floor",
+        "selected order, strict rule (traffic, peak, updates)": (14, 6, 12),
     },
     "MTTKRP 2^4 at S=10": {
         "exhaustive threshold": 11,
@@ -274,52 +292,57 @@ FROZEN: dict[str, dict] = {
     },
     "MTTKRP 8^4 at S=8": {
         "compulsory floor": 704,
-        "lower bound, default rule": 1551,
-        "claim, default rule": "mixed count of u",
-        "budget of the claim, default rule": 19,
-        "lower bound, x made once": 2498,
-        "claim, x made once": "phase count of u",
-        "budget of the claim, x made once": 22,
-        "conditional term, carried and not claimed": 3212,
+        "conditional term, carried and claimed under no rule": 3212,
         "conditional budget": 19,
         "continuous fused term": 3072,
-        "selected order, default rule (traffic, peak, updates)": (5248, 7, 4608),
-        "selected order, x made once (traffic, peak, updates)": (5248, 7, 4608),
         "hand order 4x1 (traffic, peak, updates)": (5312, 7, 5120),
         "hand order 2x2 (traffic, peak, updates)": (5248, 7, 4608),
+        "lower bound, default rule": 1551,
+        "claim, default rule": "mixed count of u",
+        "budget of the strongest applicable term, default rule": 19,
+        "selected order, default rule (traffic, peak, updates)": (5248, 7, 4608),
+        "lower bound, x made once": 2498,
+        "claim, x made once": "phase count of u",
+        "budget of the strongest applicable term, x made once": 22,
+        "selected order, x made once (traffic, peak, updates)": (5248, 7, 4608),
     },
     "RI-TJ (8, 8) at S=3": {
         "lower bound, default rule": 640,
         "claim, default rule": "compulsory floor",
-        "budget of the claim, default rule": None,
+        "budget of the strongest applicable term, default rule": None,
         "selected order, default rule (traffic, peak, updates)": (2120, 3, 1024),
         "lower bound, strict rule": 757,
         "claim, strict rule": "phase count of V",
-        "budget of the claim, strict rule": 6,
+        "budget of the strongest applicable term, strict rule": 6,
         "selected order, strict rule (traffic, peak, updates)": (2120, 3, 1024),
     },
     "RI-TJ (8, 8) at S=4": {
         "lower bound, default rule": 640,
         "claim, default rule": "compulsory floor",
-        "budget of the claim, default rule": None,
+        "budget of the strongest applicable term, default rule": None,
         "selected order, default rule (traffic, peak, updates)": (1608, 4, 1024),
         "lower bound, strict rule": 640,
         "claim, strict rule": "compulsory floor",
-        "budget of the claim, strict rule": 11,
+        "budget of the strongest applicable term, strict rule": 11,
         "selected order, strict rule (traffic, peak, updates)": (1608, 4, 1024),
     },
     "MTTKRP 8x2x8x8 at S=64": {
-        "lower bound": 272,
-        "pair tile's reduction cut": {"k": 4},
         "cut order, x permitted (traffic, peak, updates)": (896, 46, 1280),
         "uncut supplied box, x made once (traffic, peak, updates)": (464, 46, 1152),
-        "selected order (traffic, peak, updates)": (464, 46, 1152),
-        "four-axis lower bound, default rule": 216,
-        "four-axis selected order's reduction cut, default rule": {"j": 1},
-        "four-axis selected order, default rule (traffic, peak, updates)": (296, 48, 768),
-        "four-axis lower bound, strict rule": 216,
-        "four-axis selected order's reduction cut, strict rule": {"j": 1},
-        "four-axis selected order, strict rule (traffic, peak, updates)": (296, 48, 768),
+        "the closure package's cut, x permitted (traffic, peak, updates)": (352, 102, 1280),
+        "pair tile's reduction cut": {"k": 4},
+        "lower bound, default rule": 272,
+        "selected order, default rule (traffic, peak, updates)": (464, 46, 1152),
+        "lower bound, strict rule": 272,
+        "selected order, strict rule (traffic, peak, updates)": (464, 46, 1152),
+    },
+    "Four-axis reduction at S=64": {
+        "lower bound, default rule": 216,
+        "selected order's reduction cut, default rule": {"j": 1},
+        "selected order, default rule (traffic, peak, updates)": (296, 48, 768),
+        "lower bound, strict rule": 216,
+        "selected order's reduction cut, strict rule": {"j": 1},
+        "selected order, strict rule (traffic, peak, updates)": (296, 48, 768),
     },
     "GEMM 1^3 at S=1": {
         "phase (cap, last phase, budget)": (1, 1, 3),
@@ -334,7 +357,7 @@ def measure(controls=None):
 
 
 def moved(measured, frozen=None):
-    """List each quantity that differs from its frozen value, has none, or is frozen and no longer derived, oldest value first."""
+    """List each quantity that differs from its frozen value, has none, or is frozen and no longer derived, in control and quantity order."""
     frozen = FROZEN if frozen is None else frozen
     differences = [(name, quantity, frozen.get(name, {}).get(quantity, "not frozen"), value)
                    for name, quantities in measured.items() for quantity, value in quantities.items()
@@ -350,15 +373,19 @@ def main(arguments):
     if unknown:
         raise ValueError(f"unknown control {unknown[0]!r}; this reference holds {tuple(CONTROLS)}")
     measured = measure(set(arguments[1:]) or None)
+    differences = moved(measured)
+    if len(measured) == len(CONTROLS):  # Only a full run can see that a frozen control is gone.
+        differences += [(name, "the whole control", "derived", "no longer derived") for name in sorted(set(FROZEN) - set(measured))]
     for name, quantities in measured.items():
         print(name)
         for quantity, value in quantities.items():
             print(f"  {quantity}: {value}")
-    differences = moved(measured)
-    for name, quantity, before, now in differences:
+    for name, quantity, before, now in sorted(differences):
         print(f"MOVED  {name} | {quantity} | frozen {before} | now {now}")
+    unchanged = sum(1 for name, quantities in measured.items() for quantity, value in quantities.items()
+                    if quantity in FROZEN.get(name, {}) and FROZEN[name][quantity] == value)
     total = sum(map(len, measured.values()))
-    print(f"{total - len(differences)} of {total} quantities match the frozen controls.")
+    print(f"{unchanged} of {total} quantities match the frozen controls.")
     return int(bool(differences))
 
 
