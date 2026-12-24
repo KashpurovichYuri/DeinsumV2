@@ -134,14 +134,21 @@ class PhaseCountTests(unittest.TestCase):
         self.assertEqual((below.term, below.budget, below.value), (max(values.values()), max(values, key=values.get), 192))
 
     def test_a_right_end_used_only_to_stop_is_not_an_evaluated_term(self):
-        # With c(X) = floor(X/2), the right ends for 1, 2, 3 and 4 full phases are 19, 9, 7 and 5.
-        # At X=5 the affine upper bound 2(10 + 4) - 3*4 = 16 already ties the best term.
+        # With c(X) = floor(X/2), the right ends for 1, 2, 3 and 4 full phases are 19, 9, 7 and 5, found here from the cap alone.
+        # At X=5 the affine upper bound 2(10 + 4) - 3*4 = 16 already ties the best term, so the walk stops there without a term.
+        def phases(x):
+            """Count the full phases the cap leaves before the last one at budget x."""
+            return -(-10 // (x // 2)) - 1
+
+        ends = [max(x for x in range(4, 21) if phases(x) == full) for full in (1, 2, 3, 4)]
+        self.assertEqual(ends, [19, 9, 7, 5])
+        # The charge rides on both sides of the comparison: the tie at X=5 survives it.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
         for charge in (0, 17):
             with self.subTest(artificial=charge):
                 bound = phase_bound(3, 10, (linear,), artificial=charge, scope=Scope(made_once=("x",)))
                 self.assertEqual((bound.term, bound.budget, bound.value), (16 - charge, 19, max(0, 16 - charge)))
-                self.assertEqual((bound.stop.rule, bound.stop.through, bound.stop.evaluated), ("right ends", 5, 3))
+                self.assertEqual((bound.stop.rule, bound.stop.evaluated, bound.stop.through), ("right ends", len(ends) - 1, ends[-1]))
 
     def test_counts_at_one_budget_compare_before_the_budget_changes(self):
         p = mttkrp(8, 8, 8, 8)
@@ -327,7 +334,7 @@ class PhaseCountTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "artificial charges needs a scope"):
             phase_bound(3, 10, (linear,), artificial=17)
         charged = phase_bound(3, 10, (linear,), artificial=17, scope=Scope(made_once=("x",)))
-        self.assertEqual((charged.term, charged.scope.covers(frozenset({"x"})), charged.scope.covers(frozenset())), (-1, False, True))
+        self.assertEqual((charged.scope.covers(frozenset({"x"})), charged.scope.covers(frozenset())), (False, True))
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):

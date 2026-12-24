@@ -127,7 +127,9 @@ class Stop:
     estimate or the first usable budget ended the walk. ``through`` is the
     stopping budget, which may differ from the maximizing budget.
     ``evaluated`` counts only budgets at which the traffic term was
-    computed, excluding cap probes and a right end used only to stop.
+    computed, excluding zero-cap probes for positive work and a right
+    end used only to stop. At zero work the first budget's zero cap
+    holds the work, and its term is counted.
 
     >>> Stop("envelope", 6, 9, (Fraction(38, 1), Fraction(39, 1)))
     Stop(rule='envelope', evaluated=6, through=9, estimate=(Fraction(38, 1), Fraction(39, 1)))

@@ -684,7 +684,7 @@ class _Input:
 
 @dataclass(frozen=True)
 class _Data:
-    """Keep the original projections and the pinned entries before like terms are combined."""
+    """Keep a group's external projections, the intermediates made inside it and the pinned entries before like terms are combined."""
 
     external: tuple[Access, ...]
     internal: tuple[str, ...]
@@ -714,13 +714,13 @@ def _reference(
     pinned = _pinned_inputs(program, statements, inside)
     beyond, nothing = _data_scope(program, statements, pinned, inside, graph)
     recorded, entries = _recorded(pinned, nothing)
-    kept = _Data(accesses, inside, entries)
+    data = _Data(accesses, inside, entries)
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=required,
                               recorded_data=recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
     if not capacity:
-        return replace(reference, branch=None), kept
+        return replace(reference, branch=None), data
     if not variables:
-        return reference, kept
+        return reference, data
     if len(group) == 1:
         optimal = next((count.cover for count in counts if count.cover.optimal), None)
         work = program.work_of(group[0])
@@ -729,12 +729,12 @@ def _reference(
         optimal = optimal_cover(incidence, solver=solver)
         work = prod(program.extents[axis] for axis in variables)
     if optimal is None:
-        return replace(reference, branch=FREE_PARAMETER), kept
+        return replace(reference, branch=FREE_PARAMETER), data
     cap = optimal.cap(accesses)
     low, high = cap.intensity(capacity)
     leading = (Fraction(work) / high, Fraction(work) / low)
     if optimal.exponent == 1:
-        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading), kept
+        return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading), data
     budget = cap.continuous_budget(capacity)
     at_budget = None
     if len(group) == 1 and budget.denominator == 1 and cap.floor(int(budget)):
@@ -742,7 +742,7 @@ def _reference(
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                                 scope=strongest.scope, cover=optimal, classes=((accesses, optimal, ()),))
     return replace(reference, branch=SOLVER, responder=optimal.proposer, intensity=(low, high), budget=budget,
-                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, accesses), leading_term=leading, count=at_budget), kept
+                   lengths=optimal.lengths, inner_tile=_tile(optimal, budget, accesses), leading_term=leading, count=at_budget), data
 
 
 def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: Sequence[str]) -> tuple[_Input, ...]:

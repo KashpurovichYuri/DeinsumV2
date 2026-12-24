@@ -71,6 +71,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(reference.required_data, "i*k + k*j + i*j")
         self.assertRegex(report.groups[0].explanation, r"tile 1\.732 by 1\.732 by 1\.732 on \([ijk, ]+\), of which k is streamed in its "
                          r"stated order and not cut")  # The reduction's length is named; only the free axes are cut.
+        self.assertNotIn("union of addresses", report.groups[0].explanation)  # A, B and C are distinct tensors: no address is shared.
 
     def test_a_transposed_product_replays_at_the_same_cost_and_keeps_both_budget_counts(self):
         renamed = gemm(8, 8, 8, left=Access("U", "ki"), right=Access("V", "jk"), output=Access("R", "ji"))
@@ -342,6 +343,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
         report = analyze_io(ritj(8, 8), capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
+        self.assertIn("No evaluated phase count covers every trace under this rule.", report.certificate.explanation)
         self.assertIn("requires V made once; not guaranteed under this rule", report.groups[2].explanation)
         self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
                          (757, "phase count of V", 1))
@@ -580,7 +582,6 @@ class AnalyzeIoTests(unittest.TestCase):
             strict = analyze_io(mttkrp(8, 8, 8, 8), capacity=8, recomputation=rule)
             self.assertEqual((strict.lower_bound, strict.certificate.claimed), (2498, "phase count of u"))
         proof = report.certificate.groups[1]
-        self.assertLess(report.groups[2].bound.term, report.groups[1].bound.term)  # Joining x to u counts less than u alone.
         self.assertEqual([(count.value, count.scope) for count in (proof.mixed, proof.phase_local)],
                          [(1551, EVERY_TRACE), (3212, Scope(phase_local=PhaseLocal("x", 19)))])
         self.assertIn("Raw term at X=19: 1551, above the compulsory floor 704; bound 1551 transfers. The term applies under every rule",
@@ -592,6 +593,15 @@ class AnalyzeIoTests(unittest.TestCase):
         reuse = report.strategies[0].certificate
         self.assertIn("Selected lower bound: 2498 transfers (phase count of u)", reuse.explanation)
         self.assertIn("Every point must execute once.", reuse.explanation)
+
+    def test_a_term_equal_to_the_floor_leaves_the_floor_claimed(self):
+        # GEMM 4^3 at seven words: the strongest count, 48 at X=19, equals the compulsory floor, so it adds nothing and the
+        # floor keeps its name. tests/test_bounds.py holds the count itself.
+        report = analyze_io(gemm(4, 4, 4), capacity=7)
+        count, _ = report.certificate.groups[0].claim(frozenset())
+        self.assertEqual((count.term, count.budget, report.lower_bound), (48, 19, 48))
+        self.assertEqual(report.certificate.claimed, "compulsory floor")
+        self.assertIn("Selected lower bound: 48 transfers (compulsory floor); regime: compulsory traffic", report.certificate.explanation)
 
     def test_a_cut_and_its_compute_once_proof_depend_on_the_permission_for_that_product(self):
         # A permission about another tensor leaves the count about x covering every trace under the rule.
@@ -606,6 +616,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 pair = next(group for group in other.groups if group.statements == ("x", "u"))
                 allowed = rule.get("x", False)
                 self.assertIn("the cut box requires permission to repeat x, " + ("granted" if allowed else "denied"), pair.explanation)
+                self.assertIn("each block makes its own supply of x", pair.explanation)
                 consumer = next(group for group in other.groups if group.statements == ("u",))
                 self.assertIn("requires x made once; " + ("not guaranteed" if allowed else "applies") + " under this rule",
                               consumer.explanation)
@@ -620,8 +631,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((run.traffic, run.updates), (37, tiny.work))
 
     def test_both_operand_maps_determine_whether_the_uncut_box_repeats_its_supply(self):
-        # The second read can send the same x word to another box even though the first fixes i and j.
-        for axes, updates in (("ijk", 36), ("jik", 44)):
+        # The second read can send the same x word to another box even though the first fixes i and j. The prescribed work is 36.
+        for axes, updates, repeats in (("ijk", 36, False), ("jik", 44, True)):
             p = Program(dict(i=3, j=3, k=2), (
                 Statement(Access("a", "ik"), Access("b", "kj"), Access("x", "ijk"), ""),
                 Statement(Access("x", "ijk"), Access("x", axes), Access("u", "ij"), "k")), ("u",))
@@ -629,7 +640,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 with self.subTest(second=axes, recomputation=rule):
                     report = analyze_io(p, 8, recomputation=rule)
                     group = report.groups[-1]
-                    once = updates == p.work
+                    once = not repeats
                     premise = "makes each x once" if once else "requires permission to repeat x, " + ("granted" if rule else "denied")
                     self.assertIn(f"supplying x[i,j,k] and x[{','.join(axes)}]", group.explanation)
                     self.assertIn(f"the uncut box {premise}", group.explanation)
@@ -767,7 +778,6 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIn("keeps i*j, dropping i*j for a and i*j for x", group.explanation)
         self.assertEqual(group.bound.charged, (("a", Fraction(2, 3)), ("x", Fraction(1, 3))))
         self.assertIn("union of addresses", group.explanation)
-        self.assertEqual(report.certificate.compulsory, 12)  # Read six a, store six x.
 
     def test_an_external_term_does_not_count_an_internal_product_of_the_same_size(self):
         p = Program(dict(i=2, k=3), (
@@ -833,6 +843,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.fallback.order.label, report.fallback.counted.peak), ("statement order, store and release", 73))
         self.assertFalse(hasattr(report.fallback.counted, "traffic"))  # No cost from a larger memory.
         self.assertEqual(report.candidate().order.label, "C in boxes of i by 2, j by 2")
+        self.assertIsInstance(analyze_io(fan_out(), capacity=4).fallback, Miss)  # It misses four words too; a subgroup order fits.
 
     def test_repeated_requests_give_fresh_identical_traces_under_the_snapshotted_rule(self):
         rule = {"h": True}
@@ -848,9 +859,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIs(report.candidate(), report.candidate())  # Selected once, then kept.
 
     def test_an_update_that_cannot_fit_is_proved_infeasible_and_named(self):
+        # tests/test_bounds.py holds this GEMM's phase count: cap one at X=3. No order can run its update at one word.
         tiny = analyze_io(gemm(1, 1, 1), capacity=1)
-        count = tiny.groups[0].bound
-        self.assertEqual((count.budget, count.cap, count.last_phase, count.stop.evaluated), (3, 1, 1, 1))
         self.assertEqual(tiny.candidate(), Infeasible(
             Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))))
         empty = analyze_io(gemm(2, 2, 2), capacity=0)

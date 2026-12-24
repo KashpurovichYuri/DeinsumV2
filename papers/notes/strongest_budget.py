@@ -93,7 +93,7 @@ def cover_table(timed):
 
 def stopping_table():
     """Compare the stopping rule with the scan and the skip on the note's controls."""
-    # At S=1 the cap is zero at X=2. Only X=3 gives a term before the work fits.
+    # At S=1 the cap is zero at X=2. X=3 is the one budget whose term is evaluated, and there the cap first holds the work.
     assert scan(1, 1, (HALF,)) == (0, [3], 1)
     assert skip(1, 1, (HALF,)) == (0, 1)
     print("Part B. Budgets evaluated: the package's rule | the full scan | the integer-only skip")
