@@ -5,7 +5,7 @@ before freezing results. Use the public report and proof records.
 
 **Blocked by:** None.
 
-**Status:** in progress from `ced0e33`, after [09/01](01-streaming-axis.md).
+**Status:** closed on 2026-12-25 at `286eaf7`, after [09/01](01-streaming-axis.md). Implementation range: `ced0e33...286eaf7`.
 
 - [x] Reproduce and record standards and spec findings separately for `f489f36...399d862`. Account for the streaming issue in [09/01](01-streaming-axis.md).
 - [x] `Stop.evaluated` counts budgets actually evaluated for a phase term. Exercise skipped zero caps and an independently enumerated small scan; retain the distinct through-budget and stop reason. Keep the `1³,S=1` GEMM infeasibility evidence.
@@ -61,3 +61,15 @@ At `n=3` the 60 needs phase locality at `X=14`. At `n=8` the 3,212 needs it at `
 - **Keep the existing interface.** [The search](../../../src/deinsum/bounds.py) records each actual term evaluation. [The report](../../../src/deinsum/analyze.py) renders `PhaseBound` and `Scope` through one comparison for primary, secondary, mixed, conditional and reference-budget counts. `GroupCertificate.claim` filters by the resolved permissions; the certificate compares the winning term with the floor, retaining the floor on ties. The reuse certificate states its own strict rule. Leave a common interface for distinct proof methods to [09/14](14-proof-selection.md).
 - **Reuse the schedule's decision.** `Group.tile` remains a proposal. `makes_once` checks both operand maps, split free axes and reduction blocks for cut and uncut boxes. `candidate_orders` filters the family and `replay` checks a concrete trace. Formatting needs no candidate search.
 - **Adopt** the [pinned `SoapStatement`](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/soap.py#L517-L589) array/base-access accounting and positive coefficients within one degree of the leading term (leading degree capped at three). **Adapt** the [merge of equivalent products](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/soap.py#L800-L814) to compare occurrences before combining like terms. Retain the ordered maps for execution and the `beyond` caveat where the declaration cannot settle upstream loop dimensions. **Replace** parsing the printed sum with matching each retained entry at most once. The [pinned procedure check](../../../repro/upstream-soap/test_reference.py) supplies one base access for the repeated operand on a hand-built statement; this checks `calculate_dominator_size`, not frontend handling of shared inputs.
+
+## Verification
+
+The new scan, permission and multiplicity regressions failed before the corrections. On the implementation tree at `286eaf7`:
+
+| Environment and command | Result |
+|---|---|
+| [Editable install](../../../README.md#run-the-examples), Python 3.12.9 with SciPy 1.18.0, `python -m unittest discover -s tests -v` | All **282** passed, including HiGHS, executable docstrings, both README examples and the three module commands. |
+| Same environment, `python papers/notes/strongest_budget.py --all` | Every scan maximizer check and replay table passed. At `8⁴,S=8` the MTTKRP family winner moves 5,248 words at peak seven for 4,608 updates. The hand order moves 5,312 at peak seven for 5,120 updates and matches its independent trace. |
+| [Pinned reproduction](../../../repro/upstream-soap/README.md#run-it-on-a-remote-server), Python 3.10.22 with SymPy 1.9, from `repro/upstream-soap`: `python -m unittest discover -s . -t . -p 'test_*.py'` | All **73** passed, including the six reference tests and the added hand-built repeated operand. |
+
+[09/03](03-baseline.md) can freeze the sequential controls from this revision. The corrected evaluation totals affect the small probes above; the published Part B rows and the family costs reproduced.

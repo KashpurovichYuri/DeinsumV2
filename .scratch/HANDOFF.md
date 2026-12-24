@@ -1,4 +1,6 @@
-# Handoff: 09/01 closed, 09/02 next
+# Handoff: 09/02 closed, 09/03 next
+
+**2026-12-25.** [09/02 — proof controls](tickets/09-analysis-and-ri/02-proof-controls.md#verification) closed at `286eaf7`. `Stop.evaluated` counts actual traffic terms. Group explanations compare each term with the floor and check its premise under the report's rule; the certificate names the selected bound. The [small counterexamples](tickets/09-analysis-and-ri/02-proof-controls.md#spec) distinguish permission from phase locality and repeated projections from address charges. All 282 package tests, 73 reproduction tests and the note's full scans and replays passed. Next: [09/03 — freeze the sequential controls](tickets/09-analysis-and-ri/03-baseline.md).
 
 **2026-12-24, later.** [09/01 — streaming axis](tickets/09-analysis-and-ri/01-streaming-axis.md) closed at `fad88fe`. Rank reduction sides before clipping. A full inner side can still give several blocks; name the equivalent cut by one on the nearest varying outer axis. On the [four-axis regression](tickets/09-analysis-and-ri/01-streaming-axis.md#full-width-blocks) at `S=64`, this restores the family minimum from 344 to 296 transfers, peak 48, under both recomputation rules. The lower bound is 216. At MTTKRP `(8,2,8,8), S=64` the `k=4` candidate needs permission to repeat `x` and replays at 896 transfers, peak 46; the selected order makes each `x` once at 464 transfers, peak 46. All 268 package tests and the note's budget and schedule checks pass. Next: [09/02](tickets/09-analysis-and-ri/02-proof-controls.md).
 
@@ -22,7 +24,7 @@
 
 **First batch.** The current [public interaction](../README.md#analyze-a-declaration) is the starting point. Work from the blockers in the [09 tickets](specs/09-analysis-and-ri.md#work-order):
 
-- **Core:** Resolve the remaining `f489f36...399d862` follow-ups in [09/02](tickets/09-analysis-and-ri/02-proof-controls.md) before [freezing results](tickets/09-analysis-and-ri/03-baseline.md). [09/01](tickets/09-analysis-and-ri/01-streaming-axis.md#open-questions-not-changed) leaves broader cut selection to stage 12. A block splits a varying streamed axis only when it lies outside the proposed block in declared reduction order. Use the ticket's pinned `create_schedule` comparison for [09/09](tickets/09-analysis-and-ri/09-dace-decisions.md). Then start [RI-01](tickets/09-ri-sequences/01-declare-the-six-sequences.md) on the shared contract.
+- **Core:** [Freeze the corrected baseline](tickets/09-analysis-and-ri/03-baseline.md), comparing `286eaf7` with the [08 closure table](tickets/08-analyze-io/04-shared-products.md#verification). Use the [streaming](tickets/09-analysis-and-ri/01-streaming-axis.md#streaming-and-execution) and [proof](tickets/09-analysis-and-ri/02-proof-controls.md#design-decisions) comparisons for [09/09](tickets/09-analysis-and-ri/09-dace-decisions.md). Broader cut selection belongs to stage 12. Then start [RI-01](tickets/09-ri-sequences/01-declare-the-six-sequences.md) on the shared contract.
 - **Pilot:** start [09/04](tickets/09-analysis-and-ri/04-benchmark.md) on `ri_tjk_pilot`. One observable `J − K`, scaled once, is the primary case. Supplied G excludes T. At `(8,8,2)` the floor is 656 versus 720 for the diagnostic pair or a full Fock build with h. Recheck liveness for each.
 - **Upstream:** start [U0](tickets/09-analysis-and-ri/06-upstream-controls.md) from clean checkouts and [trace the pinned pipeline](tickets/09-analysis-and-ri/09-dace-decisions.md). U1 precedes U2. Shared TK's `KeyError: 'n'` is an exploratory observation. The [first comparison](tickets/09-analysis-and-ri/16-comparison.md) needs records or precise failures.
 
@@ -32,7 +34,7 @@ The PDFs of notes 1–3 lag their sources; refreshing them is separate work. Not
 
 ## Suggested skills
 
-- Use `implement` with **09/02**, or `tdd` alone where that skill is not installed. Use `to-spec` and `to-tickets` for a new milestone or a changed contract. The [stage gates](plans/09-20.md#sequence-and-review-gates) state the agreed scope.
+- Use `implement` with **09/03**, or `tdd` alone where that skill is not installed. Use `to-spec` and `to-tickets` for a new milestone or a changed contract. The [stage gates](plans/09-20.md#sequence-and-review-gates) state the agreed scope.
 - Use `codebase-design` for the proof, proposer and tile modules the report will call; `tdd` for the GEMM control first, then relabeling, the exponent-one case, the stopping rule and the proposer seam. Run focused tests during implementation and the full package suite at closure; run the proposer adapter's tests with the reproduction's environment, the one with SciPy, which does not have the package installed: `PYTHONPATH=src` from the repository root suffices.
 - Use `code-review` on the pinned implementation range; record **standards** and **spec** findings separately, along with the revision and verification evidence in the ticket. The project workflow and skill locations are in [AGENTS.md](../AGENTS.md#working-together).
 
