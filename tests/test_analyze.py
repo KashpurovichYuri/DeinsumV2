@@ -280,13 +280,14 @@ class AnalyzeIoTests(unittest.TestCase):
         # Dense RI-TJ, Eq. 9 of the RI paper with the transformed integrals supplied: both statements read E and V has a reader
         # per output. Each statement and the group of both have exponent one. At three words a capacity term stands above the
         # floor; from four words the floor is the answer; the report names the regime and the groups it considered.
-        for capacity, bound, claimed, regime in [
-            (3, 757, "phase count of V", "capacity-limited at this capacity"),
-            (4, 640, "compulsory floor", "compulsory traffic at this capacity"),
-            (8, 640, "compulsory floor", "compulsory traffic at this capacity"),
+        for capacity, rule, bound, claimed, regime in [
+            (3, False, 757, "phase count of V", "capacity-limited at this capacity"),
+            (4, False, 640, "compulsory floor", "compulsory traffic at this capacity"),
+            (4, True, 640, "compulsory floor", "compulsory traffic at this capacity"),  # From four words the floor under either rule.
+            (8, False, 640, "compulsory floor", "compulsory traffic at this capacity"),
         ]:
-            with self.subTest(capacity=capacity):
-                report = analyze_io(ritj(8, 8), capacity=capacity, recomputation=False)
+            with self.subTest(capacity=capacity, recomputation=rule):
+                report = analyze_io(ritj(8, 8), capacity=capacity, recomputation=rule)
                 self.assertEqual([group.statements for group in report.groups], [("V",), ("J",), ("V", "J")])
                 self.assertEqual([proof.statements for proof in report.certificate.groups], [("V",), ("J",), ("V", "J")])
                 self.assertEqual([proof.work for proof in report.certificate.groups], [512, 512, 1024])
@@ -845,10 +846,11 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((run.outputs, run.traffic), ({"s": 10 * 2}, outer.compulsory))
 
     def test_the_fallback_is_replayed_beside_the_selection_at_the_same_capacity(self):
-        # The tiny fusion optimum is 14 transfers at six words; the report claims 14, its selection attains it and the fallback,
-        # which stores h and loads it back, costs 22. Where no derived order fits, the fallback's own replay says why.
-        report = analyze_io(fusion(2, 2, 2), capacity=6)
-        self.assertEqual((report.lower_bound, report.candidate().counted.traffic, report.candidate().counted.peak), (14, 14, 6))
+        # The tiny fusion optimum is 14 transfers at six words; under either rule the report claims 14 and its selection attains it,
+        # while the fallback, which stores h and loads it back, costs 22. Where no derived order fits, the fallback's replay says why.
+        for rule in (True, False):
+            report = analyze_io(fusion(2, 2, 2), capacity=6, recomputation=rule)
+            self.assertEqual((report.lower_bound, report.certificate.claimed, report.candidate().counted.cost), (14, "compulsory floor", (14, 6, 12)))
         fallback = report.fallback
         self.assertIsInstance(fallback, Candidate)
         self.assertEqual((fallback.order.label, fallback.counted.traffic, fallback.counted.peak), ("statement order, store and release", 22, 4))

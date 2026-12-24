@@ -58,28 +58,41 @@ def selected(report):
     return chosen, replay(report.program, None, report.capacity, report.candidate_trace(), report.recomputation)
 
 
+def note_bound(measured, name, report):
+    """Record a report's lower bound, its claim, the budget of its strongest applicable term and its selected order under ``name``."""
+    count, _ = claimed(report)
+    measured[f"lower bound, {name}"] = report.lower_bound
+    measured[f"claim, {name}"] = report.certificate.claimed
+    measured[f"budget of the strongest applicable term, {name}"] = count.budget if count else None
+    measured[f"selected order, {name} (traffic, peak, updates)"] = selected(report)[1].cost
+
+
 def exact(enclosure):
     """Return an enclosure's value where both ends agree, and both ends elsewhere."""
     low, high = enclosure
     return int(low) if low == high else (low, high)
 
 
-def gemm_two():
-    """Measure GEMM 2^3: the floor, the family below and at the exhaustive threshold, and the hand order that attains it."""
+def gemm_two_below():
+    """Measure GEMM 2^3 at five words, one below the exhaustive threshold: the family reads an input again and misses the floor."""
+    report = analyze_io(gemm(2, 2, 2), capacity=5)
+    return {"lower bound": report.lower_bound, "selected order (traffic, peak, updates)": selected(report)[1].cost}
+
+
+def gemm_two_at():
+    """Measure GEMM 2^3 at six words, the exhaustive threshold: the family and the hand order attain the floor."""
     program = gemm(2, 2, 2)
+    report = analyze_io(program, capacity=6)
     searched = min_capacity_at_compulsory_traffic(program)
     hand = replay(program, None, searched.capacity, emit_moves_for_grouped_updates(program, [tuple(program.points("C"))]))
-    measured = {
+    return {
         "exhaustive threshold": searched.capacity,
         "legal orders": searched.legal_orders,
         "peak histogram": peak_histogram(program),
         "hand order (traffic, peak, updates)": hand.cost,
+        "lower bound": report.lower_bound,
+        "selected order (traffic, peak, updates)": selected(report)[1].cost,
     }
-    for capacity in (5, 6):  # One word below the threshold, where the family reads an input again, and at it.
-        report = analyze_io(program, capacity)
-        measured[f"lower bound at S={capacity}"] = report.lower_bound
-        measured[f"selected order at S={capacity} (traffic, peak, updates)"] = selected(report)[1].cost
-    return measured
 
 
 def gemm_eight():
@@ -139,22 +152,18 @@ def mttkrp_eight():
     program = mttkrp(8, 8, 8, 8)
     default = analyze_io(program, capacity=8)
     consumer = next(group for group in default.certificate.groups if group.statements == ("u",))
-    again = replay(program, None, 8, recompute_x_in_box(program, 4, 1, hold={"w": "jk"}))
+    again = replay(program, None, 8, recompute_x_in_box(program, 4, 1, hold={"w": "jk"}), {"x": True})
     stored = replay(program, None, 8, store_x_then_tile_u(program, 2, 2))
     measured = {
         "compulsory floor": default.certificate.compulsory,
         "conditional term, carried and claimed under no rule": consumer.phase_local.term,
         "conditional budget": consumer.phase_local.budget,
         "continuous fused term": exact(default.soap_reference[2].leading_term),
-        "hand order 4x1 (traffic, peak, updates)": again.cost,
-        "hand order 2x2 (traffic, peak, updates)": stored.cost,
+        "hand order 4x1, x permitted (traffic, peak, updates)": again.cost,
+        "hand order 2x2, every rule (traffic, peak, updates)": stored.cost,
     }
     for name, report in (("default rule", default), ("x made once", analyze_io(program, capacity=8, recomputation=False))):
-        count, _ = claimed(report)
-        measured[f"lower bound, {name}"] = report.lower_bound
-        measured[f"claim, {name}"] = report.certificate.claimed
-        measured[f"budget of the strongest applicable term, {name}"] = count.budget
-        measured[f"selected order, {name} (traffic, peak, updates)"] = selected(report)[1].cost
+        note_bound(measured, name, report)
     return measured
 
 
@@ -169,11 +178,7 @@ def ritj_eight(capacity):
     """Measure dense RI-TJ at eight AOs and eight auxiliaries at ``capacity`` words under both rules."""
     measured = {}
     for name, report in under_both_rules(ritj(8, 8), capacity):
-        count, _ = claimed(report)  # None under the default rule: every count needs V made once, so the report claims the floor.
-        measured[f"lower bound, {name} rule"] = report.lower_bound
-        measured[f"claim, {name} rule"] = report.certificate.claimed
-        measured[f"budget of the strongest applicable term, {name} rule"] = count.budget if count else None
-        measured[f"selected order, {name} rule (traffic, peak, updates)"] = selected(report)[1].cost
+        note_bound(measured, f"{name} rule", report)  # Under the default rule no count applies, so the budget is None.
     return measured
 
 
@@ -193,8 +198,8 @@ def short_extent():
     measured = {
         "cut order, x permitted (traffic, peak, updates)": replay(program, None, 64, cut.trace(program), {"x": True}).cost,
         "uncut supplied box, x made once (traffic, peak, updates)": replay(program, None, 64, uncut.trace(program), False).cost,
-        # The cut the closure package derived does not fit 64 words, so it is replayed at any capacity.
-        "the closure package's cut, x permitted (traffic, peak, updates)":
+        # The cut the closure package derived does not fit 64 words, so it is replayed at the capacity that admits any order.
+        "the closure package's cut, x permitted, at any capacity (traffic, peak, updates)":
             replay(program, None, program.total_words, closure.trace(program), {"x": True}).cost,
     }
     for name, report in under_both_rules(program, 64):
@@ -226,7 +231,8 @@ def unit_gemm():
 
 
 CONTROLS: dict[str, Callable[[], dict]] = {
-    "GEMM 2^3": gemm_two,
+    "GEMM 2^3 at S=5": gemm_two_below,
+    "GEMM 2^3 at S=6": gemm_two_at,
     "GEMM 8^3 at S=8": gemm_eight,
     "fusion 2^3 at S=6": fusion_two,
     "MTTKRP 2^4 at S=10": lambda: mttkrp_two(10),
@@ -241,15 +247,17 @@ CONTROLS: dict[str, Callable[[], dict]] = {
 
 # The sequential baseline. A value that moves is explained in the ticket that moved it before it is changed here.
 FROZEN: dict[str, dict] = {
-    "GEMM 2^3": {
+    "GEMM 2^3 at S=5": {
+        "lower bound": 12,
+        "selected order (traffic, peak, updates)": (16, 4, 8),
+    },
+    "GEMM 2^3 at S=6": {
         "exhaustive threshold": 6,
         "legal orders": 2520,
         "peak histogram": {6: 400, 7: 1544, 8: 504, 9: 72},
         "hand order (traffic, peak, updates)": (12, 6, 8),
-        "lower bound at S=5": 12,
-        "selected order at S=5 (traffic, peak, updates)": (16, 4, 8),
-        "lower bound at S=6": 12,
-        "selected order at S=6 (traffic, peak, updates)": (12, 6, 8),
+        "lower bound": 12,
+        "selected order (traffic, peak, updates)": (12, 6, 8),
     },
     "GEMM 8^3 at S=8": {
         "compulsory floor": 192,
@@ -295,8 +303,8 @@ FROZEN: dict[str, dict] = {
         "conditional term, carried and claimed under no rule": 3212,
         "conditional budget": 19,
         "continuous fused term": 3072,
-        "hand order 4x1 (traffic, peak, updates)": (5312, 7, 5120),
-        "hand order 2x2 (traffic, peak, updates)": (5248, 7, 4608),
+        "hand order 4x1, x permitted (traffic, peak, updates)": (5312, 7, 5120),
+        "hand order 2x2, every rule (traffic, peak, updates)": (5248, 7, 4608),
         "lower bound, default rule": 1551,
         "claim, default rule": "mixed count of u",
         "budget of the strongest applicable term, default rule": 19,
@@ -329,7 +337,7 @@ FROZEN: dict[str, dict] = {
     "MTTKRP 8x2x8x8 at S=64": {
         "cut order, x permitted (traffic, peak, updates)": (896, 46, 1280),
         "uncut supplied box, x made once (traffic, peak, updates)": (464, 46, 1152),
-        "the closure package's cut, x permitted (traffic, peak, updates)": (352, 102, 1280),
+        "the closure package's cut, x permitted, at any capacity (traffic, peak, updates)": (352, 102, 1280),
         "pair tile's reduction cut": {"k": 4},
         "lower bound, default rule": 272,
         "selected order, default rule (traffic, peak, updates)": (464, 46, 1152),
@@ -357,18 +365,18 @@ def measure(controls=None):
 
 
 def moved(measured, frozen=None):
-    """List each quantity that differs from its frozen value, has none, or is frozen and no longer derived, in control and quantity order."""
+    """List each quantity that differs from its frozen value, has none, or is frozen and no longer derived."""
     frozen = FROZEN if frozen is None else frozen
     differences = [(name, quantity, frozen.get(name, {}).get(quantity, "not frozen"), value)
                    for name, quantities in measured.items() for quantity, value in quantities.items()
                    if quantity not in frozen.get(name, {}) or frozen[name][quantity] != value]
     stale = [(name, quantity, value, "no longer derived") for name, quantities in measured.items()
              for quantity, value in frozen.get(name, {}).items() if quantity not in quantities]
-    return sorted(differences + stale)
+    return differences + stale
 
 
 def main(arguments):
-    """Print the quantities of the named controls, or of all, then those that moved; return 1 when any did."""
+    """Print the quantities of the named controls, or of all, then those that moved, in control and quantity order; return 1 when any did."""
     unknown = [name for name in arguments[1:] if name not in CONTROLS]
     if unknown:
         raise ValueError(f"unknown control {unknown[0]!r}; this reference holds {tuple(CONTROLS)}")
