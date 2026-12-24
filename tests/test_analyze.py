@@ -40,6 +40,11 @@ def declared_product(program, terms):
             {statement.output.name: summed(statement.output.axes, {})})
 
 
+def cut_orders(orders):
+    """Name the box orders among ``orders`` that cut the reduction."""
+    return [order for order in orders if isinstance(order, BoxOrder) and order.reduction_sides]
+
+
 class AnalyzeIoTests(unittest.TestCase):
     def test_the_smallest_case_claims_its_strongest_integer_budget_and_names_its_cover(self):
         report = analyze_io(gemm(3, 3, 3), capacity=3)
@@ -442,24 +447,20 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIsNone(report.groups[-1].tile)
 
     def test_a_short_extent_hides_no_tie_in_the_reduction_sides(self):
-        # MTTKRP at (8, 2, 8, 8) and sixty-four words. The pair's tile reads four on j and on k; j's extent of two clips its
-        # side for execution only, since the pinned code ranks the lengths in create_schedule and clips them afterwards in
-        # init_decomposition. Ranking clipped sides streamed k and cut the whole j extent into one block, the uncut box's
-        # own trace at peak 102, which does not fit. The tile streams j and cuts k by four, and the recompute family offers
-        # that box once. Replayed with signed data under permission for x it moves 896 transfers in 46 words and gives the
-        # direct index sums. It is a candidate, not a winner: a stored box in the family fits at 464 transfers, and the strict
-        # rule refuses the cut box, i by 4 making x again in each i-block.
+        # MTTKRP at (8, 2, 8, 8) and sixty-four words. The pair's tile reads four on j and on k, and j's extent of two clips its
+        # side for execution only: the pinned code also chooses the axis it streams before any extent enters. Ranking clipped
+        # sides streamed k and cut the whole j extent into one block, the uncut box's own trace at peak 102, which does not fit.
+        # The tile streams j and cuts k by four, and the recompute family offers that box once. Replayed with signed data under
+        # permission for x it moves 896 transfers in 46 words and gives the direct index sums. It is a candidate, not a winner:
+        # a stored box in the family fits at 464 transfers, and the strict rule refuses the cut box, i by 4 making x again in
+        # each i-block. An axis of one value streams just the same.
         p = mttkrp(8, 2, 8, 8)
         report = analyze_io(p, capacity=64)
         self.assertEqual(report.groups[2].tile, BoxOrder("u", {"i": 4, "l": 8}, supply="x", reduction_sides={"k": 4}))
         self.assertIn("the tile also cuts k by 4, j streaming as the reduction axis with the largest side", report.groups[2].explanation)
-        cut = BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li", reduction_sides={"k": 4})
-
-        def cuts(strategy):
-            """Name the box orders of one strategy that cut the reduction."""
-            return [order for order in strategy.orders if isinstance(order, BoxOrder) and order.reduction_sides]
-
-        self.assertEqual([cuts(strategy) for strategy in report.strategies], [[], [cut]])
+        self.assertEqual(analyze_io(mttkrp(8, 1, 8, 8), capacity=64).groups[2].tile.reduction_sides, {"k": 4})
+        cut = BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li", reduction_sides={"k": 4})  # Nested as every supplied box is.
+        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies], [[], [cut]])
         self.assertIn(BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li"), report.strategies[1].orders)  # Uncut beside it.
         # Four values of k in each j are one block: a run of consecutive steps of the declared order, so each word's steps come in order.
         self.assertEqual([(len(block), sorted({p.reduction_step(q) for q in block if q.statement == "u"})) for block in cut.boxes(p)],
@@ -491,9 +492,32 @@ class AnalyzeIoTests(unittest.TestCase):
         # cut order, and the uncut box of that shape stays in the recompute family.
         report = analyze_io(mttkrp(8, 8, 2, 8), capacity=64)
         self.assertEqual(report.groups[2].tile, BoxOrder("u", {"i": 4, "l": 8}, supply="x"))
-        for strategy in report.strategies:
-            self.assertEqual([order.label for order in strategy.orders if isinstance(order, BoxOrder) and order.reduction_sides], [])
+        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies], [[], []])
         self.assertIn(BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li"), report.strategies[1].orders)
+
+    def test_the_reduction_axis_with_the_largest_side_streams_whatever_the_declared_order(self):
+        # A product of two inputs reduced by its only reader over two axes of different reference sides: x[j,l,n] = v[n] w[j,l],
+        # then u[i,j] = sum over l and n of x[j,l,n] t[i,l], with l declared outside n. At sixteen words the pair's tile reads
+        # 2.31 on l and 10.67 on n, so n streams although it is declared inside l, and l, the outermost reduction axis, is cut
+        # by two. Ranking clipped sides tied them at n's extent of two and cut n at its whole extent instead, a block in each l.
+        # Boxed whole in i and j, the cut box repeats no point, so both families offer it and the strict rule accepts it: legal
+        # at 68 transfers in 11 words, where the plain box attains the compulsory floor.
+        p = Program(dict(i=2, j=2, l=8, n=2), (
+            Statement(Access("v", "n"), Access("w", "jl"), Access("x", "jln"), ""),
+            Statement(Access("x", "jln"), Access("t", "il"), Access("u", "ij"), "ln")), ("u",))
+        report = analyze_io(p, capacity=16)
+        pair = next(group for group in report.groups if group.statements == ("x", "u"))
+        self.assertEqual(pair.tile, BoxOrder("u", {"i": 2, "j": 2}, supply="x", reduction_sides={"l": 2}))
+        cut = BoxOrder("u", {"i": 2, "j": 2}, supply="x", within_step="ji", reduction_sides={"l": 2})
+        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies], [[cut], [cut]])
+        data = {"v": [3, -2],
+                "w": [[(j + 1) * (l % 4) - 2 for l in range(8)] for j in range(2)],
+                "t": [[(2 - i) * (l % 3) - 1 for l in range(8)] for i in range(2)]}
+        self.assertEqual([[sum(data["v"][n] * data["w"][j][l] * data["t"][i][l] for l in range(8) for n in range(2))
+                           for j in range(2)] for i in range(2)], [[-4, 4], [0, -2]])  # The direct index sums, of both signs.
+        run = replay(p, data, 16, cut.trace(p), False)
+        self.assertEqual((run.outputs, run.traffic, run.peak, run.updates), ({"u": [[-4, 4], [0, -2]]}, 68, 11, p.work))
+        self.assertEqual(report.candidate().counted.cost, (38, 11, p.work))  # The compulsory floor, by the plain box.
 
     def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
         # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
