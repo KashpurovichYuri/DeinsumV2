@@ -73,3 +73,7 @@ The new scan, permission and multiplicity regressions failed before the correcti
 | [Pinned reproduction](../../../repro/upstream-soap/README.md#run-it-on-a-remote-server), Python 3.10.22 with SymPy 1.9, from `repro/upstream-soap`: `python -m unittest discover -s . -t . -p 'test_*.py'` | All **73** passed, including the six reference tests and the added hand-built repeated operand. |
 
 [09/03](03-baseline.md) can freeze the sequential controls from this revision. The corrected evaluation totals affect the small probes above; the published Part B rows and the family costs reproduced.
+
+### Review of the implementation
+
+The range `ced0e33...286eaf7` was reviewed on both axes when [09/03](03-baseline.md#review-of-the-corrected-baseline) froze the baseline, each axis in a separate context. The standards findings and the follow-up that closed them are recorded there. The reference of that ticket now also freezes this one's numbers: its control “GEMM `1³` at `S=1`” keeps the phase count that the infeasibility test no longer asserts.
