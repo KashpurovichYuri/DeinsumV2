@@ -1,6 +1,8 @@
 """Check the public analysis interaction: a report, its candidate and an independent replay."""
 
 from fractions import Fraction
+from itertools import product
+from random import Random
 import unittest
 
 from deinsum import (
@@ -371,17 +373,14 @@ class AnalyzeIoTests(unittest.TestCase):
         p = mttkrp(8, 8, 8, 8)
         report = analyze_io(p, capacity=8)
 
-        def cuts(orders):
-            """Name the box orders that cut the reduction."""
-            return [order for order in orders if isinstance(order, BoxOrder) and order.reduction_sides]
-
-        self.assertEqual([cuts(strategy.orders) for strategy in report.strategies],
+        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies],
                          [[], [BoxOrder("u", {"i": 2, "l": 2}, supply="x", within_step="li", reduction_sides={"k": 2})]])  # Nested as a supplied box.
-        run = replay(p, None, report.capacity, cuts(report.strategies[1].orders)[0].trace(p), report.recomputation)
+        cut, = cut_orders(report.strategies[1].orders)
+        run = replay(p, None, report.capacity, cut.trace(p), report.recomputation)
         self.assertEqual(run.cost, (9152, 8, 6144))
         data = {"t": [[[((i + 1) * (j + 2) + k) % 7 - 3 for k in range(8)] for j in range(8)] for i in range(8)],
                 "v": [[(j - l) % 5 - 2 for l in range(8)] for j in range(8)], "w": [[(k + 2 * l) % 6 - 3 for l in range(8)] for k in range(8)]}
-        self.assertEqual(replay(p, data, run.peak, cuts(report.strategies[1].orders)[0].trace(p)).outputs,
+        self.assertEqual(replay(p, data, run.peak, cut.trace(p)).outputs,
                          replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
 
     def test_a_reference_carries_what_the_pass_may_state_beyond_its_data_as_a_field(self):
@@ -452,7 +451,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # sides streamed k and cut the whole j extent into one block, the uncut box's own trace at peak 102, which does not fit.
         # The tile streams j and cuts k by four, and the recompute family offers that box once. Replayed with signed data under
         # permission for x it moves 896 transfers in 46 words and gives the direct index sums. It is a candidate, not a winner:
-        # a stored box in the family fits at 464 transfers, and the strict rule refuses the cut box, i by 4 making x again in
+        # an uncut supplied box fits at 464 transfers, and the strict rule refuses the cut box, i by 4 making x again in
         # each i-block. An axis of one value streams just the same.
         p = mttkrp(8, 2, 8, 8)
         report = analyze_io(p, capacity=64)
@@ -479,21 +478,63 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((run.outputs, run.traffic, run.peak, run.updates), ({"u": direct}, 896, 46, p.work + 128))
         with self.assertRaisesRegex(ValueError, "unsaved"):
             replay(p, data, 64, cut.trace(p), False)
-        stored = BoxOrder("u", {"i": 8, "l": 4}, supply="x", hold={"w": "jk"}, within_step="li")  # A fitting order of less traffic is in the family.
-        self.assertIn(stored, report.strategies[0].orders)
-        self.assertEqual(replay(p, None, 64, stored.trace(p)).cost, (464, 46, p.work))
-        # Counting the whole family is cheap at a small shape with the same tie, and selects that plain box, not the cut one.
-        self.assertEqual(analyze_io(mttkrp(2, 2, 8, 2), capacity=64).candidate().counted.cost, (56, 24, 96))
+        uncut = BoxOrder("u", {"i": 8, "l": 4}, supply="x", hold={"w": "jk"}, within_step="li")
+        self.assertIn(uncut, report.strategies[0].orders)
+        self.assertEqual(replay(p, None, 64, uncut.trace(p), False).cost, (464, 46, p.work))
+        # Count and replay the whole family's selection on a small shape with the same tie.
+        small = analyze_io(mttkrp(2, 2, 8, 2), capacity=64)
+        inputs = {"t": data["t"][:2], "v": [row[:2] for row in data["v"]], "w": [row[:2] for row in data["w"]]}
+        selected = replay(small.program, inputs, small.capacity, small.candidate_trace(), small.recomputation)
+        self.assertEqual((selected.outputs, selected.cost), ({"u": [row[:2] for row in direct[:2]]}, (56, 24, 96)))
 
-    def test_a_tile_whose_side_covers_a_reduction_axis_cuts_nothing(self):
-        # MTTKRP at (8, 8, 2, 8) and sixty-four words. The pair's tile reads four on k, an axis of two values, so it covers
-        # the whole axis and cuts nothing there: a cut by two would be one block in each j, splitting j, the axis that
-        # streams, at every value, where the tile asks for no split. The tile is the plain supplied box, no family offers a
-        # cut order, and the uncut box of that shape stays in the recompute family.
+    def test_a_full_inner_side_keeps_only_distinct_reduction_blocks(self):
+        # The reference streams j. Covering all of k still gives one block per j, unless j has only one value.
         report = analyze_io(mttkrp(8, 8, 2, 8), capacity=64)
-        self.assertEqual(report.groups[2].tile, BoxOrder("u", {"i": 4, "l": 8}, supply="x"))
-        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies], [[], []])
+        cut = BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li", reduction_sides={"j": 1})
+        self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies], [[], [cut]])
         self.assertIn(BoxOrder("u", {"i": 4, "l": 8}, supply="x", within_step="li"), report.strategies[1].orders)
+        self.assertIn("the reference streams j and spans all of k", report.groups[2].explanation)
+        self.assertIn("the cut box requires permission to repeat x", report.groups[2].explanation)
+        single = analyze_io(mttkrp(8, 1, 2, 8), capacity=64)
+        self.assertEqual([cut_orders(strategy.orders) for strategy in single.strategies], [[], []])
+
+    def test_a_full_side_uses_the_nearest_varying_outer_index(self):
+        # j and k tie above m. A full k block is one (j,m) tuple, even if m has just one value.
+        for m, axis in ((1, "j"), (2, "m")):
+            with self.subTest(m=m):
+                p = Program(dict(i=2, j=3, m=m, k=2, l=3), (
+                    Statement(Access("v", "jml"), Access("w", "kml"), Access("x", "jmkl"), ""),
+                    Statement(Access("t", "ijmk"), Access("x", "jmkl"), Access("u", "il"), "jmk")), ("u",))
+                tile = analyze_io(p, 64).groups[-1].tile
+                full = BoxOrder("u", {"i": 2, "l": 3}, supply="x", reduction_sides={"k": 2})
+                self.assertEqual(tile.reduction_sides, {axis: 1})
+                self.assertEqual(list(tile.trace(p)), list(full.trace(p)))
+
+    def test_a_full_inner_side_preserves_the_cheaper_outer_partition(self):
+        # At S=64 the four reduction sides tie at two. Holding the full 2×4 output box for all 64 steps needs
+        # 80 words. Releasing it after each j fits in 48; omitting this order used to cost 344 instead of 296.
+        p = Program(dict(i=2, j=2, k=2, h=2, m=8, l=4), (
+            Statement(Access("v", "jhl"), Access("w", "kml"), Access("x", "jkhml"), ""),
+            Statement(Access("t", "ijkhm"), Access("x", "jkhml"), Access("u", "il"), "jkhm")), ("u",))
+        rng = Random(42)
+
+        def signed(*shape):
+            """Fill a tensor with small signed integers."""
+            return [signed(*shape[1:]) for _ in range(shape[0])] if shape else rng.randint(-3, 3)
+
+        v, w, t = signed(2, 2, 4), signed(2, 8, 4), signed(2, 2, 2, 2, 8)
+        direct = [[sum(t[i][j][k][h][m] * v[j][h][l] * w[k][m][l]
+                       for j, k, h, m in product(range(2), range(2), range(2), range(8)))
+                   for l in range(4)] for i in range(2)]
+        for rule in (False, True):
+            with self.subTest(recomputation=rule):
+                report = analyze_io(p, 64, recomputation=rule)
+                chosen = report.candidate()
+                self.assertEqual(chosen.counted.cost, (296, 48, 768))
+                self.assertEqual(chosen.order.reduction_sides, {"j": 1})
+                self.assertEqual(list(chosen.order.blocks(p)), [range(32), range(32, 64)])
+                run = replay(p, {"v": v, "w": w, "t": t}, 64, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.outputs, run.reads, run.writes, run.peak, run.updates), ({"u": direct}, 280, 16, 48, p.work))
 
     def test_the_reduction_axis_with_the_largest_side_streams_whatever_the_declared_order(self):
         # A product of two inputs reduced by its only reader over two axes of different reference sides: x[j,l,n] = v[n] w[j,l],
@@ -517,7 +558,11 @@ class AnalyzeIoTests(unittest.TestCase):
                            for j in range(2)] for i in range(2)], [[-4, 4], [0, -2]])  # The direct index sums, of both signs.
         run = replay(p, data, 16, cut.trace(p), False)
         self.assertEqual((run.outputs, run.traffic, run.peak, run.updates), ({"u": [[-4, 4], [0, -2]]}, 68, 11, p.work))
-        self.assertEqual(report.candidate().counted.cost, (38, 11, p.work))  # The compulsory floor, by the plain box.
+        selected = replay(p, data, report.capacity, report.candidate_trace(), report.recomputation)
+        self.assertEqual((selected.outputs, selected.cost), (run.outputs, (38, 11, p.work)))  # The compulsory floor.
+        # When l is completely covered there is no outer axis, hence no second block.
+        small = Program(dict(i=2, j=2, l=2, n=2), p.statements.values(), p.outputs)
+        self.assertEqual(analyze_io(small, 16).groups[-1].tile.reduction_sides, {})
 
     def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
         # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
@@ -542,7 +587,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
                 pair = next(group for group in other.groups if group.statements == ("x", "u"))
                 self.assertIn("the cut box requires permission to repeat x", pair.explanation)
-                cuts = [o for s in other.strategies for o in s.orders if isinstance(o, BoxOrder) and o.reduction_sides]
+                cuts = cut_orders(o for s in other.strategies for o in s.orders)
                 self.assertEqual(len(cuts), int(rule.get("x", False)))
         # A permission about y must not admit a narrow i box remaking x, even
         # in the recompute family. Exercise selection as well as the bound.

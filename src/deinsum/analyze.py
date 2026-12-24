@@ -187,9 +187,10 @@ class Group:
     the reference tile: a statement's own box for a group of one, and for
     a pair joined by one product that only its consumer reads, the box of
     that consumer making the product again, the fused tile read on the
-    consumer's free axes and cut on one of its reduction axes. Any other
-    group of several proposes none: no one of its boxes runs exactly its
-    points.
+    consumer's free axes with at most one reduction cut. The cut names
+    the actual block boundary, which can fall just outside a full axis.
+    Any other group of several proposes none: no one of its boxes runs
+    exactly its points.
 
     >>> from deinsum import gemm, mttkrp
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
@@ -512,9 +513,9 @@ def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, re
     and at most the extent. A group of several is boxed only when one of
     its boxes runs exactly its points: a pair joined by one product that
     only its consumer reads, boxed as that consumer making the product
-    again, the fused tile read on the consumer's free axes and cut on one
-    of its reduction axes (``_cut``). The member boxed needs a reduction
-    to stream and a free axis to cut.
+    again, the fused tile read on the consumer's free axes and optionally
+    cut on one of its reduction axes (``_cut``). The member boxed needs
+    a reduction to stream and a free axis to cut.
 
     >>> from deinsum import gemm, mttkrp
     >>> _tile_order(gemm(8, 8, 8), ("C",), symbolic_graph(gemm(8, 8, 8)), analyze_io(gemm(8, 8, 8), capacity=8).soap_reference[0])
@@ -561,28 +562,16 @@ def _side(program: Program, reference: SoapReference, axis: str) -> int:
 def _ranked_reduction(program: Program, name: str, reference: SoapReference) -> list[str]:
     """Rank a statement's reduction axes by the reference tile's side on them before any extent clips it, the first on ties.
 
-    A SOAP tile streams the reduction axis with the largest side and tiles
-    the rest, and the pinned code chooses that axis in
-    ``SoapStatement.create_schedule`` from the inner tile's lengths as the
-    solver wrote them, where no extent enters. This ranks the reference the
-    same way, so a short extent hides no tie: at MTTKRP ``(8, 2, 8, 8)``
-    the pair's tile reads four on ``j`` and on ``k`` and ``j`` streams
-    although its extent is two. Clipping a side for execution is the
-    package's own rule and follows the ranking (``_side``). The pinned code
-    never rounds the inner tile: what ``init_decomposition`` rounds and
-    clips at the extents is the local domain it derives from the outer
-    tile, a different object. It differs in two ways. It substitutes the
-    sample ``Ss = 100`` into each length and takes ``np.argmax``, comparing
-    the lengths at one sample capacity whatever the capacity in hand; this
-    compares the upper ends of the certified enclosures at the report's own
-    capacity. And a tie goes to the first in the solver's variable order;
-    here to the first in declared reduction order. The two agree wherever
-    the lengths keep their order between the sample and the capacity and
-    the solver lists the reduction axes as the declaration does, as on the
-    recorded MTTKRP replies. Sides that are equal have identical
-    enclosures. The upper end is monotone in the side, so two distinct
-    sides never trade places; they may tie only inside one cell of the
-    dyadic grid, 2⁻⁶⁴ wide.
+    The pinned ``SoapStatement.create_schedule`` ranks inner lengths at
+    ``Ss = 100`` in solver order. With reductions it sets all other lengths
+    to one before ``argmax``, so a free axis can win a tie at one. Only
+    the local domain derived from the outer tile is rounded and clipped
+    by ``init_decomposition``.
+
+    Rank only declared reduction axes here, comparing upper ends of the
+    certified enclosures at the report's capacity. They are monotone in
+    the side and can tie within one 2⁻⁶⁴ grid cell. Stable sorting breaks
+    ties in declared order. Only execution clips the side (``_side``).
 
     >>> from deinsum import mttkrp
     >>> p = mttkrp(8, 2, 8, 8)
@@ -590,22 +579,17 @@ def _ranked_reduction(program: Program, name: str, reference: SoapReference) -> 
     ['j', 'k']
     """
     reduction = program.statement(name).reduction
-    return sorted(reduction, key=lambda axis: (-_length(reference, axis)[1], reduction.index(axis)))
+    return sorted(reduction, key=lambda axis: _length(reference, axis)[1], reverse=True)
 
 
 def _cut(program: Program, name: str, reference: SoapReference) -> dict[str, int]:
-    """Name the one reduction axis a consumer's pair cuts, where the tile's side on it is above one and below the extent.
+    """Express the second-ranked side as a cut into consecutive reduction blocks.
 
-    A box cuts one axis at a time, the largest side after the axis that
-    streams, and the side is clipped for execution. A clipped side that
-    covers the whole axis cuts nothing, so ``{}``, wherever the axis sits
-    in the reduction, since the tile spans the axis. Outermost, the blocks
-    would be one, the uncut box's own trace. Inside, they would be one in
-    each value of the reduction axes declared before it, which cuts those
-    axes by one although the tile cuts none of them; with two reduction
-    axes that is the axis that streams, split at every value. A tile
-    supplied by hand may still cut an axis at its whole extent, and then
-    starts a block at each value of the axes outside it (``makes_once``).
+    Try a partial side above one. A full side still starts one block per
+    outer index tuple (``BoxOrder.blocks``). The same runs are obtained
+    by cutting the nearest nonunit outer axis by one, irrespective of
+    which axis the reference streams. With no such axis there is only
+    one run, already offered by the uncut box.
 
     >>> from deinsum import mttkrp
     >>> p = mttkrp(8, 8, 8, 8)
@@ -615,15 +599,21 @@ def _cut(program: Program, name: str, reference: SoapReference) -> dict[str, int
     >>> _cut(q, "u", analyze_io(q, capacity=64).soap_reference[2])  # j streams before its extent clips it; k by four.
     {'k': 4}
     >>> r = mttkrp(8, 8, 2, 8)
-    >>> _cut(r, "u", analyze_io(r, capacity=64).soap_reference[2])  # Four on an axis of two values covers it.
-    {}
+    >>> _cut(r, "u", analyze_io(r, capacity=64).soap_reference[2])  # All of k in each j.
+    {'j': 1}
     """
     ranked = _ranked_reduction(program, name, reference)
     if len(ranked) < 2:
         return {}
     axis = ranked[1]
     side = _side(program, reference, axis)
-    return {axis: side} if 1 < side < program.extents[axis] else {}
+    if side < program.extents[axis]:
+        return {axis: side} if side > 1 else {}
+    reduction = program.statement(name).reduction
+    for outer in reversed(reduction[:reduction.index(axis)]):
+        if program.extents[outer] > 1:
+            return {outer: 1}
+    return {}
 
 
 def _tiles(groups: Iterable[Group]) -> tuple[BoxOrder, ...]:
@@ -1127,8 +1117,13 @@ def _reference_text(
                 ((axis, by),) = box.reduction_sides.items()
                 once = makes_once(program, box.statement, box.sides, box.supply, reduction_sides=box.reduction_sides)
                 premise = f"makes each {box.supply} once" if once else f"requires permission to repeat {box.supply}"
-                boxed += (f"; the tile also cuts {axis} by {by}, {_ranked_reduction(program, box.statement, reference)[0]} streaming as "
-                          f"the reduction axis with the largest side; the cut box {premise}, making its supply in each block, "
+                stream, second = _ranked_reduction(program, box.statement, reference)[:2]
+                if axis == second:
+                    boxed += f"; the tile also cuts {axis} by {by}, {stream} streaming as the reduction axis with the largest side"
+                else:
+                    boxed += (f"; the reference streams {stream} and spans all of {second}; "
+                              f"one block per outer index tuple cuts {axis} by one")
+                boxed += (f"; the cut box {premise}, making its supply in each block, "
                           "where a single statement's tile streams its whole reduction")
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  f"the axes, and {boxed}")
