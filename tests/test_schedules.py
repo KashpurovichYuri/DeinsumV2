@@ -7,7 +7,7 @@ from deinsum import (
     Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
-from tests.declarations import ritj
+from tests.declarations import fan_out, ritj
 
 
 def points(trace):
@@ -161,6 +161,19 @@ class ScheduleTests(unittest.TestCase):
         uncut = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k"),
                                                   Statement(Access("C", "ij"), Access("W", "ij"), Access("s", ""), "ij")], ("s",))
         self.assertFalse(any(isinstance(order, BoxSequence) for order in candidate_orders(uncut, "reuse")))
+
+    def test_subgroup_sequences_run_nonmembers_in_declaration_order(self):
+        # Boxing (h,y) still owes z; boxing (h,z) must run y between them.
+        p = fan_out()
+        inputs = {"A": [[1, 2], [-1, 0]], "B": [[2, 1], [3, -1]], "w": [1, 2], "v": [2, -1]}
+        pairs = [order for order in candidate_orders(p, "reuse") if isinstance(order, BoxSequence) and len(order.members) == 2
+                 and all(set(member.sides.values()) == {1} for member in order.members)]
+        self.assertEqual([tuple(member.statement for member in order.members) for order in pairs], [("h", "y"), ("h", "z")])
+        for order in pairs:
+            with self.subTest(order=order.label):
+                trace = list(order.trace(p))
+                self.assertEqual([op.statement for op in points(trace)], ["h"] * 8 + ["y"] * 4 + ["z"] * 4)
+                self.assertEqual(replay(p, inputs, 4, trace, False).outputs, {"y": [6, -4], "z": [18, -1]})
 
     def test_a_supplied_box_takes_sides_near_both_its_own_tile_and_the_fused_tile(self):
         # MTTKRP at 8^4, with u's own tile 8 by 8 and the pair's fused tile 4 by 8 on u's free axes. A stored box tries one to

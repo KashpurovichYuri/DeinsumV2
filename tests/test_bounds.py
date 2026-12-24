@@ -132,11 +132,16 @@ class PhaseCountTests(unittest.TestCase):
         below = phase_bound(32, 512, (half,), floor=192)
         values = {x: count(x, 512, g, capacity=32) for x in range(33, 193)}
         self.assertEqual((below.term, below.budget, below.value), (max(values.values()), max(values, key=values.get), 192))
-        # The right-ends test carries the artificial charge on both sides of the comparison.
+
+    def test_a_right_end_used_only_to_stop_is_not_an_evaluated_term(self):
+        # With c(X) = floor(X/2), the right ends for 1, 2, 3 and 4 full phases are 19, 9, 7 and 5.
+        # At X=5 the affine upper bound 2(10 + 4) - 3*4 = 16 already ties the best term.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
-        charged = phase_bound(3, 10, (linear,), artificial=17, scope=Scope(made_once=("x",)))
-        self.assertEqual((charged.value, charged.budget, charged.term, charged.stop.rule, charged.stop.evaluated), (0, 19, -1, "right ends", 4))
-        self.assertEqual((phase_bound(3, 10, (linear,)).stop.rule, phase_bound(3, 10, (linear,)).stop.evaluated), ("right ends", 4))
+        for charge in (0, 17):
+            with self.subTest(artificial=charge):
+                bound = phase_bound(3, 10, (linear,), artificial=charge, scope=Scope(made_once=("x",)))
+                self.assertEqual((bound.term, bound.budget, bound.value), (16 - charge, 19, max(0, 16 - charge)))
+                self.assertEqual((bound.stop.rule, bound.stop.through, bound.stop.evaluated), ("right ends", 5, 3))
 
     def test_counts_at_one_budget_compare_before_the_budget_changes(self):
         p = mttkrp(8, 8, 8, 8)
@@ -303,8 +308,18 @@ class PhaseCountTests(unittest.TestCase):
             cap = WorkCap.from_weights(weights)
             bound = phase_bound(1, 1, (cap,))
             self.assertEqual((bound.budget, bound.cap, bound.last_phase), (3, 1, 1))
+            self.assertEqual((bound.stop.rule, bound.stop.through, bound.stop.evaluated), ("work fits one phase", 3, 1))
             with self.assertRaisesRegex(ValueError, "zero work cap"):
                 phase_bound(1, 1, (cap,), budget=2)
+
+    def test_the_envelope_counts_only_budgets_holding_an_update(self):
+        # g(2) = 0. Scan to the first budget fitting all eight updates, independently of the stopping test.
+        terms = {x: count(x, 8, g, capacity=1) for x in range(2, 13) if g(x)}
+        self.assertEqual(g(12), 8)
+        bound = phase_bound(1, 8, (WorkCap.from_weights((Fraction(1, 2),) * 3),))
+        self.assertEqual((bound.term, bound.budget), (max(terms.values()), max(terms, key=terms.get)))
+        self.assertEqual((bound.stop.rule, bound.stop.through), ("envelope", 7))
+        self.assertEqual(bound.stop.evaluated, sum(x <= 7 for x in terms))  # 3 through 7; winner at 4.
 
     def test_a_count_with_artificial_charges_must_name_what_a_trace_makes_once(self):
         # Subtracting artificial charges is exact only where each marked tensor is made once: the scope must say so.

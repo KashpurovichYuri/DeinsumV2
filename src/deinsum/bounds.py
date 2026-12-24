@@ -63,7 +63,7 @@ class Scope:
         return self.phase_local is None and not any(name in self.made_once for name in permitted)
 
     def __str__(self) -> str:
-        """Name the scope as the explanations do."""
+        """Describe the covered traces without assuming a particular report's rule."""
         clauses = []
         if self.made_once:
             clauses.append(f"every legal trace under the strict rule, and elsewhere only a trace that makes each "
@@ -115,18 +115,19 @@ class ChargedClass:
 
 @dataclass(frozen=True)
 class Stop:
-    """Justify why no budget past ``through`` gives a larger count.
+    """Explain where the search stopped and how many traffic terms it evaluated.
 
     ``rule`` names the argument: ``stated budget`` when the caller chose the
-    budget; ``work fits one phase`` when the first budget already holds all
-    the work or no budget below it holds an update; ``envelope`` when the
+    budget; ``work fits one phase`` when the cap reaches the work; ``envelope`` when the
     upper estimate ``U(X) - A`` of every later budget, non-increasing from
     ``through`` on, has fallen to the best count, with ``estimate`` enclosing
     it there; ``closed form`` for linear caps when ``C (S - 1) >= 2k`` makes
     the last budget below the work a maximizer; and ``right ends`` when each
-    count step's right end was taken, from the last below the work, until
-    the same affine estimate ended the walk at the first budget.
-    ``evaluated`` counts the budgets whose count was taken.
+    count step's right end was taken in descending order until the affine
+    estimate or the first usable budget ended the walk. ``through`` is the
+    stopping budget, which may differ from the maximizing budget.
+    ``evaluated`` counts only budgets at which the traffic term was
+    computed, excluding cap probes and a right end used only to stop.
 
     >>> Stop("envelope", 6, 9, (Fraction(38, 1), Fraction(39, 1)))
     Stop(rule='envelope', evaluated=6, through=9, estimate=(Fraction(38, 1), Fraction(39, 1)))
@@ -264,16 +265,18 @@ def phase_bound(
     x = capacity + 1
     while work and not cap(x):
         x += 1
-    best = at(x, Stop(ENVELOPE, 1, x))
-    while cap(x) < work:
+    best = candidate = at(x, None)
+    evaluated = 1
+    while candidate.cap < work:
         x += 1
         candidate = at(x, None)
+        evaluated += 1
         if candidate.term > best.term:
             best = candidate
         fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.term)
         if fallen is not None:
-            return certify(replace(best, stop=Stop(ENVELOPE, x - capacity, x, fallen)))
-    return certify(replace(best, stop=Stop(FITS, x - capacity, x)))
+            return certify(replace(best, stop=Stop(ENVELOPE, evaluated, x, fallen)))
+    return certify(replace(best, stop=Stop(FITS, evaluated, x)))
 
 
 def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
@@ -334,21 +337,21 @@ def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], 
     if low * (capacity - 1) >= 2 * k:
         return best
     decreasing = capacity * low >= k
-    visited, x = 1, lower - 1
+    evaluated, candidate = 1, best
     while True:
-        p = ceil(Fraction(work, cap(x))) - 1
+        p = candidate.full_phases
         # The next count step to the left has c(X) * (p + 1) < W; c(X) >= C X - k bounds its left end from above.
         y = ceil((Fraction(work, p + 1) + k) / low)
         while y > capacity + 1 and cap(y - 1) * (p + 1) >= work:
             y -= 1
         if y - 1 <= capacity or cap(y - 1) == 0:
-            return replace(best, stop=Stop(RIGHT_ENDS, visited, x))
+            return replace(best, stop=Stop(RIGHT_ENDS, evaluated, candidate.budget))
         x = y - 1
         following = ceil(Fraction(work, cap(x))) - 1
-        visited += 1
         if decreasing and Fraction(work + k * following) / low - capacity * following - artificial <= best.term:
-            return replace(best, stop=Stop(RIGHT_ENDS, visited, x))
+            return replace(best, stop=Stop(RIGHT_ENDS, evaluated, x))
         candidate = at(x, None)
+        evaluated += 1
         if candidate.term > best.term:
             best = candidate
 

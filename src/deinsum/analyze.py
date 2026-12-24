@@ -136,7 +136,9 @@ class SoapReference:
     of its own. It has no finite certificate of its own; the group's counts
     stand beside it, under their members' covers.
 
-    ``required_data`` counts every projection outside the group.
+    ``required_data`` lists operand and result occurrences for a single
+    statement, and distinct external tensor/access pairs for a fused
+    statement. Equal products need not refer to different storage.
     ``recorded_data`` is the semantic data (``_recorded``): one entry per
     array and access, the output of a reduction-free member dropped and of
     a reducing one kept at its size, then the terms of low degree dropped.
@@ -186,11 +188,13 @@ class Group:
     to include mixed supply and filter by rule. ``tile`` is the integer box nearest
     the reference tile: a statement's own box for a group of one, and for
     a pair joined by one product that only its consumer reads, the box of
-    that consumer making the product again, the fused tile read on the
+    that consumer supplying the product, the fused tile read on the
     consumer's free axes with at most one reduction cut. The cut names
     the actual block boundary, which can fall just outside a full axis.
     Any other group of several proposes none: no one of its boxes runs
-    exactly its points.
+    exactly its points. ``explanation`` compares each raw term with the
+    compulsory floor and checks its scope under the report's rule. The
+    certificate names the selected whole-program bound.
 
     >>> from deinsum import gemm, mttkrp
     >>> (group,) = analyze_io(gemm(3, 3, 3), capacity=3).groups
@@ -460,7 +464,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
         raise ValueError("capacity must be a nonnegative number of scalar words")
     permitted = resolve_rule(program, recomputation)
     graph = symbolic_graph(program)
-    analyzed = tuple(_analyze_group(program, group, capacity, solver, graph) for group in candidate_groups(program))
+    analyzed = tuple(_analyze_group(program, group, capacity, solver, graph, permitted) for group in candidate_groups(program))
     every = _certificate(program, capacity, analyzed, permitted)
     rule = every.rule
     # The compute-once family is counted under the strict rule, which its traces satisfy by making each marked intermediate
@@ -484,7 +488,7 @@ class _Analyzed:
 
 
 def _analyze_group(
-    program: Program, group: tuple[str, ...], capacity: int, solver, graph: SymbolicGraph,
+    program: Program, group: tuple[str, ...], capacity: int, solver, graph: SymbolicGraph, permitted: Set[str],
 ) -> _Analyzed:
     """Count one candidate group's phases under its certified covers and derive its continuous reference."""
     statements = tuple(program.statement(name) for name in group)
@@ -502,18 +506,18 @@ def _analyze_group(
     covers = tuple(dict.fromkeys(part.cover for count in (*counts, mixed, local) if count for part in count.classes))
     tile = _tile_order(program, group, graph, reference)
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
-                      _explain(program, certificate, reference, data, graph, tile), covers, strongest, tile)
+                      _explain(program, certificate, reference, data, graph, tile, permitted), covers, strongest, tile)
     return _Analyzed(described, certificate, reference)
 
 
 def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:
-    """Propose the integer box nearest the continuous reference: a statement's own box, or the supplied box of the one member that makes the pair's product again.
+    """Propose the integer box nearest the continuous reference: a statement's own box or the supplied box of a pair's consumer.
 
     Each length is the floor of its enclosure's upper end, at least one
     and at most the extent. A group of several is boxed only when one of
     its boxes runs exactly its points: a pair joined by one product that
-    only its consumer reads, boxed as that consumer making the product
-    again, the fused tile read on the consumer's free axes and optionally
+    only its consumer reads, boxed as that consumer supplying the product,
+    the fused tile read on the consumer's free axes and optionally
     cut on one of its reduction axes (``_cut``). The member boxed needs
     a reduction to stream and a free axis to cut.
 
@@ -633,37 +637,31 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     compulsory = program.compulsory
     read = sum(program.tensors[name].size for name in program.inputs)
     stored = sum(program.tensors[name].size for name in program.outputs)
-    floor_text = (f"every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
-                  f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory")
-    considered = f"Groups considered: {_names(tuple(entry.certificate.statements for entry in analyzed))}."
-    claims = []
-    for entry in analyzed:
-        claim = entry.certificate.claim(permitted)
-        if claim is not None:
-            claims.append((entry, claim))
-    best = max(claims, key=lambda pair: pair[1][0].term, default=None)
+    floor_text = (f"Every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
+                  f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory.")
     groups = tuple(entry.certificate for entry in analyzed)
-    if best is None or best[1][0].value <= compulsory:
-        largest = "" if best is None or best[1][0].term <= 0 else (
-            f"; the largest capacity term is {best[1][0].term} transfers at X={best[1][0].budget}, "
-            f"counted for {_name(best[0].certificate.statements)}")
-        explanation = (f"Compulsory traffic claimed; regime: compulsory traffic at this capacity, which every legal trace pays. "
-                       f"{floor_text[0].upper()}{floor_text[1:]}. No evaluated phase count above it covers every trace under this rule"
-                       f"{largest}. {COMBINED} {considered} {FALLBACK}")
-        value, claimed = compulsory, "compulsory floor"
-    else:
-        count, claimed = best[1]
-        value = count.value
-        explanation = (f"Capacity term claimed; regime: capacity-limited at this capacity, where a phase count exceeds the compulsory "
-                       f"traffic. The {claimed} gives {value} transfers, above the compulsory floor: "
-                       f"{floor_text}. {COMBINED} {considered} {FALLBACK}")
-    return Certificate(program.inputs, program.outputs, read, stored, compulsory, capacity, describe_rule(program, permitted),
-                       value, claimed, groups, explanation)
+    considered = f"Groups considered: {_names(group.statements for group in groups)}."
+    claims = (group.claim(permitted) for group in groups)
+    best = max((claim for claim in claims if claim is not None), key=lambda claim: claim[0].term, default=None)
+    value, claimed = compulsory, "compulsory floor"
+    comparison = "No evaluated phase count covers every trace under this rule."
+    if best is not None:
+        count, name = best
+        comparison = f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name})."
+        if count.term > compulsory:
+            value, claimed = count.value, name
+    regime = "capacity-limited" if value > compulsory else "compulsory traffic"
+    rule = describe_rule(program, permitted)
+    repeats = [name for name, allowed in rule.items() if allowed]
+    premise = f"This rule permits {_joined(repeats)} to repeat." if repeats else "Every point must execute once."
+    explanation = (f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}). "
+                   f"{premise} {floor_text} {comparison} {COMBINED} {considered} {FALLBACK}")
+    return Certificate(program.inputs, program.outputs, read, stored, compulsory, capacity, rule, value, claimed, groups, explanation)
 
 
 def _product(axes: str) -> tuple[str, ...]:
     """Return the axis names of one product, sorted: the key two spellings of one access share."""
-    return tuple(sorted(axis for axis in axes if axis.isalpha()))
+    return tuple(sorted(axes))
 
 
 def _order(axis: str) -> tuple[int, str, int]:
@@ -686,11 +684,11 @@ class _Input:
 
 @dataclass(frozen=True)
 class _Data:
-    """A group's data: the expression, the products kept with their counts and the intermediates among them."""
+    """Keep the original projections and the pinned entries before like terms are combined."""
 
-    recorded: str
-    kept: Mapping[tuple[str, ...], int]
+    external: tuple[Access, ...]
     internal: tuple[str, ...]
+    kept: tuple[_Input, ...]
 
 
 def _reference(
@@ -708,14 +706,17 @@ def _reference(
     statements = tuple(program.statement(name) for name in group)
     inside = _internal(program, group, graph)
     accesses = tuple(access for statement in statements for access in statement.accesses if access.name not in inside)
-    if len(group) > 1:  # The fused statement reads each array once, however many of its members read it.
-        accesses = tuple(Access(name, axes) for name, axes in dict.fromkeys((access.name, access.axes) for access in accesses))
+    if len(group) > 1:  # Keep each distinct external tensor/access pair once across the fused statement.
+        accesses = tuple(dict.fromkeys(accesses))
     variables = tuple(axis for axis in program.extents if any(axis in program.axes[statement.output.name] for statement in statements))
     inputs = tuple(dict.fromkeys(access.name for access in accesses if access.name in program.inputs))
-    data = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
-    kept, beyond = _kept_data(program, statements, inside, graph)
-    reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=data,
-                              recorded_data=kept.recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
+    required = " + ".join("*".join(access.axes) or "1" for access in accesses) or "1"
+    pinned = _pinned_inputs(program, statements, inside)
+    beyond, nothing = _data_scope(program, statements, pinned, inside, graph)
+    recorded, entries = _recorded(pinned, nothing)
+    kept = _Data(accesses, inside, entries)
+    reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=required,
+                              recorded_data=recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
     if not capacity:
         return replace(reference, branch=None), kept
     if not variables:
@@ -764,28 +765,27 @@ def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: 
     return tuple(inputs.values())
 
 
-def _recorded(inputs: Sequence[_Input], omitted: Sequence[_Input] = ()) -> tuple[str, dict[tuple[str, ...], int]]:
+def _recorded(inputs: Sequence[_Input], omitted: Sequence[_Input] = ()) -> tuple[str, tuple[_Input, ...]]:
     """Keep of a group's data the terms the pinned code keeps: those within one degree of the leading one, that degree capped at three, like terms added.
 
     The leading term is the greatest under the pinned code's order of the
-    axis names (``simplify_dom_size``), and the products kept come back with
-    their counts; ``omitted`` names the entries the pass counts at nothing.
+    axis names (``simplify_dom_size``). Keep the individual entries for
+    comparison with the declaration; ``omitted`` names those counted at nothing.
 
     >>> from deinsum import mttkrp
     >>> [reference.recorded_data for reference in analyze_io(mttkrp(2, 2, 2, 2), capacity=8).soap_reference]
     ['j*l + k*l', 'i*j*k + j*k*l + i*l', 'j*l + k*l + i*j*k + i*l']
     """
+    entries = [entry for entry in inputs if entry not in omitted]
+    axes = sorted({axis for entry in entries for axis in entry.axes}, key=_order)
+    leading = max(entries, key=lambda entry: tuple(axis in entry.axes for axis in axes))
+    top = min(len(leading.axes), 3)
+    kept = tuple(entry for entry in entries if len(entry.axes) >= top - 1)
     spellings: dict[tuple[str, ...], str] = {}
-    sizes: Counter = Counter()
-    for entry in inputs:
-        if entry not in omitted:
-            spellings.setdefault(entry.axes, entry.spelled)
-            sizes[entry.axes] += 1
-    axes = sorted({axis for key in sizes for axis in key}, key=_order)
-    leading = max(sizes, key=lambda key: tuple(int(axis in key) for axis in axes))
-    top = min(len(leading), 3)
-    kept = {key: count for key, count in sizes.items() if len(key) >= top - 1}
-    return " + ".join((f"{count}*" if count > 1 else "") + spellings[key] for key, count in kept.items()), kept
+    for entry in kept:
+        spellings.setdefault(entry.axes, entry.spelled)
+    sizes = Counter(entry.axes for entry in kept)
+    return " + ".join((f"{count}*" if count > 1 else "") + spellings[key] for key, count in sizes.items()), kept
 
 
 def _data_scope(
@@ -845,16 +845,6 @@ def _data_scope(
         else:
             limit = f"the pinned pass may carry a loop of {names} on its read of {entry.array}, counting it beyond its size"
     return limit, tuple(nothing)
-
-
-def _kept_data(
-    program: Program, statements: Sequence[Statement], internal: Sequence[str], graph: SymbolicGraph,
-) -> tuple[_Data, str | None]:
-    """Keep a group's data as the pinned code does, and name what the pass may state beyond it, or ``None`` where the declaration settles it."""
-    inputs = _pinned_inputs(program, statements, internal)
-    beyond, nothing = _data_scope(program, statements, inputs, internal, graph)
-    recorded, kept = _recorded(inputs, nothing)
-    return _Data(recorded, kept, tuple(tensor for tensor in internal if _product(program.statement(tensor).output.axes) in kept)), beyond
 
 
 def _tile(cover: Cover, budget: Fraction, accesses: Sequence[Access]) -> tuple[tuple[Fraction, Fraction], ...] | None:
@@ -947,7 +937,7 @@ def _internal(program: Program, group: Sequence[str], graph: SymbolicGraph) -> t
                  and set(graph.consumers(tensor)) <= members)
 
 
-def _supply(program: Program, group: Sequence[str], tensor: str, graph: SymbolicGraph) -> str:
+def _supply(program: Program, group: Sequence[str], tensor: str, graph: SymbolicGraph, permitted: Set[str]) -> str:
     """Say where one projected tensor's words come from and go, as seen from inside the group."""
     readers = graph.consumers(tensor)
     here = tuple(reader for reader in readers if reader in group)
@@ -956,34 +946,36 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
     if tensor not in group:
         if output:
             return f"{tensor} is incoming, a final output made outside this group and retained or loaded here"
-        return (f"{tensor} is incoming, made by {tensor} outside this group and retained or loaded here, "
-                "charged artificially in the compute-once count")
-    if here:
+        # A statement outside this group may still supply a word in the consumer's counting phase.
+        said = f"{tensor} is incoming to this group from statement {tensor}, used directly, retained or loaded"
+    elif here:
         said = f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
-        said += " and is a final output, stored at least once" if output else ", charged artificially in the compute-once count"
         if later:
-            said += f", and by {_joined(later)} outside it" + ("" if output else ", for whom it can be retained, stored or remade if permitted")
-        return said
-    if later:
-        if output:
-            return f"{tensor} is created here and read by {_joined(later)} later and is a final output, stored at least once"
-        return f"{tensor} is created here and read by {_joined(later)} later, retained, stored or remade if permitted"
-    if output:
+            said += f" and by {_joined(later)} outside it"
+    elif later:
+        said = f"{tensor} is created here and read by {_joined(later)} later"
+    elif output:
         return f"{tensor} is a final output, stored at least once"
-    return f"{tensor} is created here and read by no statement, so no order of the report stores it"
+    else:
+        return f"{tensor} is created here and read by no statement, so no order of the report stores it"
+    if output:
+        return said + " and is a final output, stored at least once"
+    permission = "may be remade" if tensor in permitted else "must be made once"
+    return f"{said}; {tensor} {permission} under this rule"
 
 
-def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph) -> str:
+def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph, permitted: Set[str]) -> str:
     """Say of each tensor a group projects whether its words are inputs, created inside, incoming, needed later or a final output."""
     projected = _projected(program, group)
     inputs = tuple(tensor for tensor in projected if tensor in program.inputs)
     said = [] if not inputs else [f"{_joined(inputs)} {'are inputs' if len(inputs) > 1 else 'is an input'}, loaded"]
-    said += [_supply(program, group, tensor, graph) for tensor in projected if tensor not in inputs]
+    said += [_supply(program, group, tensor, graph, permitted) for tensor in projected if tensor not in inputs]
     return "Projected words: " + "; ".join(said) + "."
 
 
 def _explain(
     program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph, box: BoxOrder | None,
+    permitted: Set[str],
 ) -> str:
     """Explain one group's counts, the certified covers and the reference, with declared names."""
     group = certificate.statements
@@ -993,11 +985,11 @@ def _explain(
     made = "; ".join(f"{tensor} is made by statement {tensor} and read by {', '.join(graph.consumers(tensor)) or 'no statement'}"
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""
-    end = f"{_supplies(program, group, graph)} {sizes}{made} {FALLBACK}"
+    end = f"{_supplies(program, group, graph, permitted)} {sizes}{made} {FALLBACK}"
     if reference.branch is None:
         return f"No update fits zero words; no phase count or continuous reference is needed.{_data_text(reference, data)} {end}"
-    head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate)
-    return f"{head}{_reference_text(program, certificate, reference, data, graph, box)} {end}"
+    head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate, permitted)
+    return f"{head}{_reference_text(program, reference, data, box, permitted)} {end}"
 
 
 def _uncovered(program: Program, group: tuple[str, ...]) -> str:
@@ -1019,34 +1011,44 @@ def _cover_text(part: ChargedClass) -> str:
     cover = part.cover
     roles = ", ".join(access.name for access in part.roles)
     shares = ", ".join(f"{tensor} {weight}" for tensor, weight in part.charged)
+    if len({access.name for access in part.roles}) < len(part.roles):
+        shares += " (one charge per tensor for the union of addresses)"
     least = ", the least, certified by a primal/dual pair" if cover.optimal else ""
     return (f"weights {_weights(cover.weights)} on ({roles}) sum by tensor to {shares}; "
             f"exponent {cover.exponent}{least}, proposed by {cover.proposer}")
 
 
-def _count_text(program: Program, certificate: GroupCertificate) -> str:
+def _term_text(count: PhaseBound, permitted: Set[str]) -> str:
+    """Show the mark count, its comparison with the floor and its scope under this rule."""
+    scope = count.scope
+    arithmetic = f"Full phases × marks per phase: {count.full_phases} × {count.budget - count.capacity}"
+    if count.artificial:
+        arithmetic += f" less {count.artificial} artificial charges for creating {_joined(scope.made_once)}"
+    if scope.phase_local is not None:
+        applies = (f"is conditional on every consumed {scope.phase_local.product} being made in its consumer's counting phase "
+                   f"at X={scope.phase_local.budget}; test the trace with phase_local_holds")
+    elif scope.made_once:
+        status = "applies" if scope.covers(permitted) else "not guaranteed"
+        applies = f"requires {_joined(scope.made_once)} made once; {status} under this rule"
+    else:
+        applies = "applies under every rule"
+    relation = "above" if count.term > count.compulsory else "below" if count.term < count.compulsory else "equal to"
+    return (f"{arithmetic}. Raw term at X={count.budget}: {count.term}, {relation} the compulsory floor {count.compulsory}; "
+            f"bound {count.value} transfers. The term {applies}.")
+
+
+def _count_text(program: Program, certificate: GroupCertificate, permitted: Set[str]) -> str:
     """Say how a group's points are counted in phases, under which covers, and whether the count stands above the floor."""
     group = certificate.statements
-    floor = program.compulsory
     count = certificate.counts[0]
     if len(group) == 1:
-        text = f"Phase count of {_name(group)}: {_cover_text(count.classes[0])}. "
+        text = (f"Phase count of {_name(group)}: {_cover_text(count.classes[0])}. "
+                f"At X={count.budget} a phase holds at most {count.cap} {'update' if count.cap == 1 else 'updates'}.")
     else:
         works = _joined([f"{member} {program.work_of(member)}" for member in group])
         text = (f"Phase count of {_name(group)}: {certificate.work} points, {works}; at X={count.budget} a phase holds at most "
-                f"{count.cap} points, {_shares(group, count)}, summed; ")
-    if count.value > floor:
-        if len(group) == 1:
-            text += f"At X={count.budget} a phase holds at most {count.cap} updates; "
-        text += (f"{count.budget - count.capacity} marks in each of {count.full_phases} full phases"
-                 + (f" less {count.artificial} artificial" if count.artificial else "")
-                 + f" bound traffic below by {count.value} transfers for {count.scope}, whatever order or grouping a schedule "
-                 "uses, since a trace's own marks split these points into phases. "
-                 f"This exceeds the compulsory floor {floor}.")
-    else:
-        text += (f"{'its' if len(group) > 1 else 'Its'} capacity term is at most {count.term} transfers, at X={count.budget}, "
-                 + (f"after {count.artificial} artificial charges, " if count.artificial else "")
-                  + f"which does not exceed the compulsory floor {floor}; this count adds nothing to the floor.")
+                f"{count.cap} points, {_shares(group, count)}, summed.")
+    text += f" {_term_text(count, permitted)}"
     if len(group) > 1:
         text += f" {TIGHTER_CAP}"
         text += "".join(f" {tensor} is read by {'both ' if len(who) == 2 else ''}{_joined(who)}: one address can serve "
@@ -1054,37 +1056,31 @@ def _count_text(program: Program, certificate: GroupCertificate) -> str:
                         for tensor, who in _readers(program, group).items() if len(who) > 1)
     for other in certificate.counts[1:]:
         if len(group) == 1:
-            text += f" Also evaluated: {_cover_text(other.classes[0])}, a term of at most {other.term} at X={other.budget}."
+            description = _cover_text(other.classes[0])
         else:
             proposers = _joined(tuple(dict.fromkeys(cover.proposer for cover in other.covers)))
-            text += (f" Also evaluated: {_shares(group, other)}, a term of at most {other.term} at X={other.budget}, "
-                     f"proposed by {proposers}.")
+            description = f"{_shares(group, other)}, proposed by {proposers}"
+        text += f" Also evaluated: {description}. {_term_text(other, permitted)}"
     if certificate.mixed is not None and certificate.phase_local is not None:
-        text += _supply_text(certificate)
+        text += _supply_text(certificate, permitted)
     return text
 
 
-def _supply_text(certificate: GroupCertificate) -> str:
+def _supply_text(certificate: GroupCertificate, permitted: Set[str]) -> str:
     """Say how a consumer's updates are counted by supply class: the mixed count, then the phase-local count as conditional."""
     mixed, local = certificate.mixed, certificate.phase_local
     product = local.scope.phase_local.product
     name = _name(certificate.statements)
-    text = (f" Mixed supply of {product}: a phase of {name}'s updates holds at most {mixed.cap} at X={mixed.budget}, those using "
-            f"{product} made in the phase and those using {product} made earlier each granted the whole budget, ")
-    if mixed.value > mixed.compulsory:
-        text += (f"so {mixed.budget - mixed.capacity} marks in each of {mixed.full_phases} full phases bound traffic below by "
-                 f"{mixed.value} transfers for {mixed.scope}, no product's creation being a mark. ")
-    else:
-        text += f"a term of at most {mixed.term}, which does not exceed the compulsory floor {mixed.compulsory}. "
+    text = (f" Mixed supply of {product}: a phase holds at most {mixed.cap} of {name}'s updates at X={mixed.budget}. "
+            f"Updates using {product} made in this phase and those using it from earlier phases each get the whole budget. "
+            f"Creating {product} is not a mark. {_term_text(mixed, permitted)} ")
     made, incoming = mixed.classes
     text += (f"Local cap {made.cap}: {_cover_text(made)}. Incoming cap {incoming.cap}: {_cover_text(incoming)}. ")
     if local.classes[0].cover != made.cover:
         text += f"Phase-local cover: {_cover_text(local.classes[0])}. "
     else:
         text += "The phase-local count uses the same local cover. "
-    return text + (f"If every consumed {product} is made in its consumer's counting phase at X={local.budget}, a phase holds "
-                   f"at most {local.cap} of {name}'s updates, bounding traffic below by {local.value} for {local.scope}: a "
-                   "conditional count, claimed under no rule.")
+    return text + f"Phase-local cap {local.cap}. {_term_text(local, permitted)}"
 
 
 def _shares(group: tuple[str, ...], count: PhaseBound) -> str:
@@ -1100,31 +1096,35 @@ def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, .
             for tensor in dict.fromkeys(tensor for names in read.values() for tensor in names)}
 
 
-def _reference_text(
-    program: Program, certificate: GroupCertificate, reference: SoapReference, data: _Data, graph: SymbolicGraph, box: BoxOrder | None,
-) -> str:
+def _box_text(program: Program, reference: SoapReference, box: BoxOrder, permitted: Set[str]) -> str:
+    """Explain how the fused tile supplies the consumer and whether the rule admits this box."""
+    consumer = program.statement(box.statement)
+    reads = [f"{access.name}[{','.join(access.axes)}]" for access in (consumer.left, consumer.right) if access.name == box.supply]
+    text = f"the fused tile proposes a box of {box.statement} supplying {_joined(reads)}"
+    if box.reduction_sides:
+        ((axis, by),) = box.reduction_sides.items()
+        stream, second = _ranked_reduction(program, box.statement, reference)[:2]
+        if axis == second:
+            text += f"; the tile also cuts {axis} by {by}, {stream} streaming as the reduction axis with the largest side"
+        else:
+            text += (f"; the reference streams {stream} and spans all of {second}; "
+                     f"one block per outer index tuple cuts {axis} by one")
+        text += f"; each block makes its own supply of {box.supply}"
+    kind = "cut" if box.reduction_sides else "uncut"
+    if makes_once(program, box.statement, box.sides, box.supply, reduction_sides=box.reduction_sides):
+        return text + f"; the {kind} box makes each {box.supply} once"
+    permission = "granted" if box.supply in permitted else "denied"
+    return text + f"; the {kind} box requires permission to repeat {box.supply}, {permission} under this rule"
+
+
+def _reference_text(program: Program, reference: SoapReference, data: _Data, box: BoxOrder | None, permitted: Set[str]) -> str:
     """Say what the continuous reference gives, what the reference of a fused statement leaves out, which box takes its tile, and what the pinned code keeps of the data."""
-    group = certificate.statements
+    group = reference.statements
     fused = ""
     if len(group) > 1:  # The fused statement leaves out what the group produces and reads itself; one box of a pair runs exactly its points.
-        omitted = _internal(program, group, graph)
+        omitted = data.internal
         leaves = "nothing the group produces" if not omitted else f"{_joined(omitted)}, produced inside the group and read by no statement outside it"
-        if box is None:
-            boxed = "no box of a member is derived from its tile"
-        else:  # The family takes a supplied box's sides near the pair's tile beside the member's own.
-            boxed = f"the box of {box.statement} that makes {box.supply} again takes its sides near its tile and near {box.statement}'s own"
-            if box.reduction_sides:
-                ((axis, by),) = box.reduction_sides.items()
-                once = makes_once(program, box.statement, box.sides, box.supply, reduction_sides=box.reduction_sides)
-                premise = f"makes each {box.supply} once" if once else f"requires permission to repeat {box.supply}"
-                stream, second = _ranked_reduction(program, box.statement, reference)[:2]
-                if axis == second:
-                    boxed += f"; the tile also cuts {axis} by {by}, {stream} streaming as the reduction axis with the largest side"
-                else:
-                    boxed += (f"; the reference streams {stream} and spans all of {second}; "
-                              f"one block per outer index tuple cuts {axis} by one")
-                boxed += (f"; the cut box {premise}, making its supply in each block, "
-                          "where a single statement's tile streams its whole reduction")
+        boxed = "no box of a member is derived from its tile" if box is None else _box_text(program, reference, box, permitted)
         fused = (f"; this is the reference of the fused statement: its data omits {leaves}, its work is the product of all "
                  f"the axes, and {boxed}")
     if reference.branch == SOLVER:
@@ -1134,10 +1134,9 @@ def _reference_text(
         uncut = "; no box is derived, the statement having no free axis to cut" if len(group) == 1 and not program.free_axes(group[0]) else ""
         text = (f" Continuous reference: intensity about {_approximate(reference.intensity)} at budget X={reference.budget}, "
                 f"{tile}" + (f", of which {streamed} is streamed in its stated order and not cut" if streamed else "")
-                + f", a leading term of about {_approximate(reference.leading_term)} transfers{fused}{uncut}")
+                 + f", a leading term of about {_approximate(reference.leading_term)} transfers{fused}{uncut}.")
         if reference.count is not None:
-            text += f"; the count at that budget is {reference.count.value}"
-        text += "."
+            text += f" Finite count at the reference budget: {_term_text(reference.count, permitted)}"
     elif reference.branch == CONSTANT_INTENSITY:
         text = (f" Continuous reference: exponent one, so the intensity tends to {_approximate(reference.intensity)} and no "
                 f"continuous budget exists{fused}.")
@@ -1150,11 +1149,18 @@ def _reference_text(
 
 def _data_text(reference: SoapReference, data: _Data) -> str:
     """Say which projections the data counts, which of them the pinned code's simplification keeps, and what the pass may state beyond them."""
-    dropped = [term for term in reference.required_data.split(" + ") if _product(term) not in data.kept]
-    parts = ([f"dropping {_joined(dropped)}"] if dropped else []) + (
-        [f"counting {_joined(data.internal)} at {'their' if len(data.internal) > 1 else 'its'} output size"] if data.internal else [])
+    # Each pinned array/access entry can account for only one occurrence.
+    # Equal monomials from other arrays cannot stand in for a missing one.
+    remaining = {(entry.array, entry.axes): entry for entry in data.kept}
+    dropped = []
+    for access in data.external:
+        if remaining.pop((access.name, _product(access.axes)), None) is None:
+            dropped.append(f"{'*'.join(access.axes) or '1'} for {access.name}")
+    parts = [f"dropping {_joined(dropped)}"] if dropped else []
+    for entry in remaining.values():
+        parts.append(f"counting {entry.array} at its output size" if entry.writer else f"including {entry.spelled} for {entry.array}")
     counted = f" Data {reference.required_data} counts every projection outside the group; the pinned code's "
-    keeps = "the same terms" if not parts else f"{data.recorded}, " + " and ".join(parts)
+    keeps = "the same terms" if not parts else f"{reference.recorded_data}, " + _joined(parts)
     if reference.beyond is None:
         return counted + f"simplification keeps {keeps}."
     return counted + f"degree rule on it keeps {keeps}; {reference.beyond}."

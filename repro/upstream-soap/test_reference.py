@@ -145,6 +145,8 @@ class ReferenceTests(unittest.TestCase):
         cases = [
             ("y[k] = v[k] w[k]", Program({"k": 4}, [Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",)),
              dict(v=read("k"), w=read("k")), dict(y=("k", False)), ()),
+            ("x[i,j] = a[i,j] a[i,j]", Program({"i": 2, "j": 3}, [Statement(Access("a", "ij"), Access("a", "ij"), Access("x", "ij"), "")], ("x",)),
+             dict(a=read("i*j")), dict(x=("i*j", False)), ()),
             ("h[i] = sum_k A[i,k] v[k], read by nobody", Program({"i": 2, "k": 3}, [Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k")], ("h",)),
              dict(A=read("i*k"), v=read("k"), h=read("i", "k")), dict(h=("i", True)), ()),
             ("O[i,j,k] = h[i,j] v[k]", Program({"i": 2, "j": 2, "k": 2}, [Statement(Access("h", "ij"), Access("v", "k"), Access("O", "ijk"), "")], ("O",)),

@@ -6,11 +6,11 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, BoxSequence, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
+    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
     candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
-from tests.declarations import ritj
+from tests.declarations import fan_out, ritj
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -71,10 +71,8 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual(reference.required_data, "i*k + k*j + i*j")
         self.assertRegex(report.groups[0].explanation, r"tile 1\.732 by 1\.732 by 1\.732 on \([ijk, ]+\), of which k is streamed in its "
                          r"stated order and not cut")  # The reduction's length is named; only the free axes are cut.
-        # The controls as data: the eight-by-eight product, also with its inputs transposed and its tensors renamed, claims
-        # 374 at X=19 and counts 368 at its reference budget X=24, and its selected box replays the declared product on data
-        # that tells a transposed operand apart; the matrix square keeps (1, 1/2) on (A, C); the dot product stops at its
-        # floor, names exponent one and reports its capacity term before the floor raises it.
+
+    def test_a_transposed_product_replays_at_the_same_cost_and_keeps_both_budget_counts(self):
         renamed = gemm(8, 8, 8, left=Access("U", "ki"), right=Access("V", "jk"), output=Access("R", "ji"))
         terms = {"left": lambda env: 10 * env["i"] + env["k"], "right": lambda env: 10 * env["k"] + env["j"]}
         for program, names in [(gemm(8, 8, 8), ("A", "B", "C")), (renamed, ("U", "V", "R"))]:
@@ -89,20 +87,26 @@ class AnalyzeIoTests(unittest.TestCase):
                 values, expected = declared_product(program, {names[0]: terms["left"], names[1]: terms["right"]})
                 run = replay(program, values, 8, report.candidate_trace())
                 self.assertEqual((run.outputs, run.traffic, run.peak), (expected, 576, 7))
+
+    def test_a_matrix_square_combines_the_weights_of_both_reads(self):
         square = Program(dict(i=8, j=8, k=8), [Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")], ("C",))
         (count,) = analyze_io(square, capacity=8).certificate.groups[0].counts
         self.assertEqual((count.cover.weights, count.charged, count.budget, count.cap, count.value),
                          ((Fraction(1, 2),) * 3, (("A", Fraction(1)), ("C", Fraction(1, 2))), 22, 39, 182))  # cap 2(X/3)^(3/2)
+
+    def test_the_dot_product_compares_both_covers_with_the_same_floor(self):
         dot = Program({"r": 8}, [Statement(Access("a", "r"), Access("b", "r"), Access("s", ""), "r")], ("s",))
         report = analyze_io(dot, capacity=3)
         counts = report.certificate.groups[0].counts
-        self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])  # The optimal cover first on a tie.
+        self.assertEqual([count.cover.exponent for count in counts], [1, Fraction(3, 2)])
         self.assertEqual((report.lower_bound, report.certificate.claimed, counts[0].value, counts[0].term), (17, "compulsory floor", 17, 12))
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget), ("constant_intensity", None))
-        self.assertIn("Its capacity term is at most 12 transfers, at X=15, which does not exceed the compulsory floor 17", report.groups[0].explanation)
-        self.assertIn("Also evaluated: weights 1/2, 1/2, 1/2 on (a, b, s)", report.groups[0].explanation)
-        self.assertIn("a term of at most 9 at X=6", report.groups[0].explanation)
-        # Fusion's two statements have exponent one, so each takes the same direct return upstream took for all five of its solves.
+        first, second = report.groups[0].explanation.split("Also evaluated:")
+        self.assertIn("Raw term at X=15: 12, below the compulsory floor 17; bound 17 transfers", first)
+        self.assertIn("weights 1/2, 1/2, 1/2 on (a, b, s)", second)
+        self.assertIn("Raw term at X=6: 9, below the compulsory floor 17; bound 17 transfers", second)
+
+    def test_fusion_has_constant_intensity_for_each_statement_and_the_pair(self):
         self.assertEqual([(r.group, r.branch, r.intensity, r.budget, r.responder) for r in analyze_io(fusion(8, 8, 8), capacity=8).soap_reference],
                          [("h", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
                           ("y", "constant_intensity", (Fraction(1), Fraction(1)), None, None),
@@ -231,11 +235,10 @@ class AnalyzeIoTests(unittest.TestCase):
         # The least cover needs only E; its best term is 7-3=4. Both lose to 14.
         self.assertEqual([(count.cover.exponent, count.term, count.value) for count in proof.counts],
                          [(Fraction(3, 2), 9, 14), (1, 4, 14)])
-        self.assertIn("the largest capacity term is 9 transfers at X=6", report.certificate.explanation)
+        self.assertIn("largest applicable capacity term is 9 transfers at X=6", report.certificate.explanation)
         self.assertEqual((report.soap_reference[0].branch, report.soap_reference[0].budget, report.groups[0].tile),
                          ("constant_intensity", None, None))  # Exponent one: no continuous budget, so no proposed tile.
         self.assertIn("exponent 1, the least, certified by a primal/dual pair", report.groups[0].explanation)
-        self.assertIn("this count adds nothing to the floor", report.groups[0].explanation)
         chosen = report.candidate()
         self.assertIsInstance(chosen, Candidate)
         self.assertEqual((chosen.order.label, chosen.counted.traffic, chosen.counted.peak), ("V in boxes of p by 1", 18, 3))
@@ -305,20 +308,18 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIsNone(merged.tile)  # The reference tile is the fused statement's; no box of one statement is derived from it.
         self.assertEqual([cover.exponent for cover in merged.covers], [Fraction(3, 2), Fraction(3, 2), Fraction(1, 1), Fraction(1, 1)])  # Each member's.
         self.assertIn("Phase count of V with J: 1024 points, V 512 and J 512; at X=6 a phase holds at most 4 points, V 2 under weights "
-                      "1/2, 1/2, 1/2 (exponent 3/2) and J 2 under weights 1/2, 1/2, 1/2 (exponent 3/2), summed; 3 marks in each of 255 "
-                      "full phases less 8 artificial bound traffic below by 757 transfers", merged.explanation)
-        self.assertIn("whatever order or grouping a schedule uses, since a trace's own marks split these points into phases. "
-                      "This exceeds the compulsory floor 640.", merged.explanation)
+                      "1/2, 1/2, 1/2 (exponent 3/2) and J 2 under weights 1/2, 1/2, 1/2 (exponent 3/2), summed", merged.explanation)
+        self.assertIn("Full phases × marks per phase: 255 × 3 less 8 artificial charges for creating V", merged.explanation)
+        self.assertIn("Raw term at X=6: 757, above the compulsory floor 640; bound 757 transfers", merged.explanation)
+        self.assertIn("requires V made once; applies under this rule", merged.explanation)
         self.assertIn("Continuous reference: exponent one, so the intensity tends to 1.000 and no continuous budget exists; this is the "
                       "reference of the fused statement: its data omits V, produced inside the group and read by no statement outside "
                       "it, its work is the product of all the axes, and no box of a member is derived from its tile.", merged.explanation)
         self.assertIn("E is read by both V and J: one address can serve several members, and every load is a mark.",
                       merged.explanation)
-        self.assertIn("Projected words: E and D are inputs, loaded; V is created by V and read by J inside this group, charged "
-                      "artificially in the compute-once count; J is a final output, stored at least once.", merged.explanation)
+        self.assertIn("V is created by V and read by J inside this group", merged.explanation)
         self.assertTrue(merged.explanation.endswith("Fallback: statement order, store and release, which every declaration supports."))
-        self.assertIn("Projected words: E and D are inputs, loaded; V is created here and read by J later, retained, stored or remade if permitted.",
-                      report.groups[0].explanation)
+        self.assertIn("V is created here and read by J later", report.groups[0].explanation)
         # Each reference says which projections its data counts and what the pinned code's simplification keeps: the terms
         # within one degree of the leading one, p*i*j here, so the output p is dropped from each statement, and in the group
         # D and J, both i*j, are added; V counts as written by a statement that reduces. J reads V, which another statement
@@ -326,9 +327,9 @@ class AnalyzeIoTests(unittest.TestCase):
         # more, instead of attributing its data to the pinned code; V and the group are settled by the declaration. The sum
         # of caps is stated with its alternative wherever it is stated.
         self.assertIn("Data p*i*j + i*j + p counts every projection outside the group; the pinned code's simplification keeps "
-                      "p*i*j + i*j, dropping p.", report.groups[0].explanation)
+                      "p*i*j + i*j, dropping p for V.", report.groups[0].explanation)
         self.assertIn("Data p*i*j + p + i*j counts every projection outside the group; the pinned code's degree rule on it keeps "
-                      "p*i*j + i*j, dropping p; the pinned pass may carry a loop of J on its read of V, counting it beyond its "
+                      "p*i*j + i*j, dropping p for V; the pinned pass may carry a loop of J on its read of V, counting it beyond its "
                       "size.", report.groups[1].explanation)
         self.assertIn("Data p*i*j + i*j + i*j counts every projection outside the group; the pinned code's simplification keeps "
                       "the same terms.", merged.explanation)
@@ -336,17 +337,18 @@ class AnalyzeIoTests(unittest.TestCase):
                          ["p*i*j + i*j", "p*i*j + i*j", "p*i*j + 2*i*j"])
         self.assertIn("Each member gets the full budget. A tighter joint cap must allow every split of the budget and account "
                       "for addresses shared by members.", merged.explanation)
-        self.assertIn("Projected words: E is an input, loaded; V is incoming, made by V outside this group and retained or loaded here, "
-                      "charged artificially in the compute-once count; J is a final output, stored at least once.", report.groups[1].explanation)
+        self.assertIn("V is incoming to this group", report.groups[1].explanation)
+        self.assertIn("Raw term at X=511: 500, below the compulsory floor 640; bound 640 transfers", report.groups[1].explanation)
         # Under the default rule V may be made again, so the report keeps the floor and the compute-once family carries the count.
         report = analyze_io(ritj(8, 8), capacity=3)
         self.assertEqual((report.lower_bound, report.certificate.claimed), (640, "compulsory floor"))
+        self.assertIn("requires V made once; not guaranteed under this rule", report.groups[2].explanation)
         self.assertEqual((report.strategies[0].lower_bound, report.strategies[0].certificate.claimed, len(report.strategies[0].hypotheses)),
                          (757, "phase count of V", 1))
-        # The group's reference is the fused statement's, as the pinned record states it for MTTKRP: it omits x.
+
+    def test_the_fused_reference_omits_the_product_and_keeps_the_reduced_output(self):
         report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
         self.assertEqual([group.statements for group in report.groups], [("x",), ("u",), ("x", "u")])
-        self.assertLess(report.groups[2].bound.value, report.groups[1].bound.value)  # Joining x to u counts less than u alone.
         # The pinned code's data keeps u, whose statement reduces, and leaves out x, whose statement does not: written without
         # an accumulate edge, x is never an input of its statement.
         self.assertEqual([reference.recorded_data for reference in report.soap_reference],
@@ -359,29 +361,24 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((fused.budget, fused.lengths, fused.leading_term), (20, (Fraction(1, 3), Fraction(1, 3), Fraction(1, 3), Fraction(2, 3)), (3072, 3072)))
         self.assertEqual(fused.intensity, (Fraction(4, 3), Fraction(4, 3)))  # S^(2/3)/3 at S=8.
         self.assertEqual([(float(low), float(high)) for low, high in fused.inner_tile], [(2.0, 2.0)] * 4)
-        self.assertEqual((report.lower_bound, [s.lower_bound for s in report.strategies]), (1551, [2498, 1551]))
         self.assertIn("a leading term of about 3072.000 transfers; this is the reference of the fused statement: its data omits x, "
-                      "produced inside the group and read by no statement outside it, its work is the product of all the axes, and "
-                      "the box of u that makes x again takes its sides near its tile and near u's own; the tile also cuts k by 2, j "
-                      "streaming as the reduction axis with the largest side", report.groups[2].explanation)
+                      "produced inside the group and read by no statement outside it", report.groups[2].explanation)
 
     def test_a_pair_whose_tile_cuts_the_reduction_gets_that_box_once(self):
         # MTTKRP at 8^4 and eight words. The pair's tile is 2 on every axis; the pinned code streams the reduction axis with the
         # largest side, the first on ties, so j streams and k is cut by 2. The recompute family offers that box once and the
-        # reuse family not at all, i by 2 making x again in each i-block. Replayed, it is legal at 9,152 transfers for 6,144
-        # updates, a departure the explanation states: every other box streams the reduction whole.
+        # reuse family not at all, i by 2 making x again in each i-block.
         p = mttkrp(8, 8, 8, 8)
         report = analyze_io(p, capacity=8)
 
         self.assertEqual([cut_orders(strategy.orders) for strategy in report.strategies],
                          [[], [BoxOrder("u", {"i": 2, "l": 2}, supply="x", within_step="li", reduction_sides={"k": 2})]])  # Nested as a supplied box.
         cut, = cut_orders(report.strategies[1].orders)
-        run = replay(p, None, report.capacity, cut.trace(p), report.recomputation)
-        self.assertEqual(run.cost, (9152, 8, 6144))
         data = {"t": [[[((i + 1) * (j + 2) + k) % 7 - 3 for k in range(8)] for j in range(8)] for i in range(8)],
                 "v": [[(j - l) % 5 - 2 for l in range(8)] for j in range(8)], "w": [[(k + 2 * l) % 6 - 3 for l in range(8)] for k in range(8)]}
-        self.assertEqual(replay(p, data, run.peak, cut.trace(p)).outputs,
-                         replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
+        run = replay(p, data, report.capacity, cut.trace(p), report.recomputation)
+        self.assertEqual(run.cost, (9152, 8, 6144))
+        self.assertEqual(run.outputs, replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
 
     def test_a_reference_carries_what_the_pass_may_state_beyond_its_data_as_a_field(self):
         # recorded_data is the package's own data. What the pinned pass may state beyond it, where the declaration does not
@@ -405,8 +402,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # MTTKRP at 8^4. The pair's fused tile is read on u's free axes: 2 by 2 at eight words and 4 by 8 at sixty-four, where
         # u's own tile is 2 by 2 and 8 by 8. The report hands both tiles to the family, so at sixty-four words a stored box tries
         # one to four, seven and eight and a supplied box those and five; at eight words both tiles give one to four and no
-        # order changes. The pair's tile also cuts k, as the tile of two statements can. A pair whose product is a final output,
-        # or has a reader outside the pair, proposes no box.
+        # order changes. The pair's tile also cuts k.
         for capacity, own, fused, cut, supplied, stored in ((8, {"i": 2, "l": 2}, {"i": 2, "l": 2}, {"k": 2}, [1, 2, 3, 4], [1, 2, 3, 4]),
                                                             (64, {"i": 8, "l": 8}, {"i": 4, "l": 8}, {"k": 4}, [1, 2, 3, 4, 5, 7, 8], [1, 2, 3, 4, 7, 8])):
             with self.subTest(capacity=capacity):
@@ -416,17 +412,9 @@ class AnalyzeIoTests(unittest.TestCase):
                 boxes = [order for order in report.strategies[1].orders if isinstance(order, BoxOrder)]
                 self.assertEqual([sorted({order.sides["i"] for order in boxes if bool(order.supply) == kind}) for kind in (True, False)],
                                  [supplied, stored])
-        self.assertIn("its work is the product of all the axes, and the box of u that makes x again takes its sides near its tile and "
-                      "near u's own; the tile also cuts k by 4, j streaming as the reduction axis with the largest side; "
-                      "the cut box requires permission to repeat x, making its supply in each block",
-                      analyze_io(mttkrp(8, 8, 8, 8), capacity=64).groups[2].explanation)
-        joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
-                                                   Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
-        self.assertIsNone(analyze_io(joined, capacity=64).groups[2].tile)  # C is a final output.
-        fan = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("h", "ij"), "k"),
-                                               Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
-                                               Statement(Access("h", "ij"), Access("v", "i"), Access("z", "j"), "i")], ("y", "z"))
-        self.assertIsNone(next(group for group in analyze_io(fan, capacity=64).groups if group.statements == ("h", "y")).tile)  # z reads h.
+                self.assertIn("the fused tile proposes a box of u supplying x[j,k,l]", report.groups[2].explanation)
+
+    def test_no_single_member_boxes_a_group_of_three_even_with_an_attaining_tile(self):
         # C is also a final output, so its zero-weight projection prevents equality for the triple.
         chain = Program({"i": 8, "j": 8, "k": 8, "m": 8}, [Statement(Access("A", "im"), Access("B", "mk"), Access("C", "ik"), "m"),
                                                          Statement(Access("C", "ik"), Access("D", "kj"), Access("P", "ij"), "k"),
@@ -564,6 +552,25 @@ class AnalyzeIoTests(unittest.TestCase):
         small = Program(dict(i=2, j=2, l=2, n=2), p.statements.values(), p.outputs)
         self.assertEqual(analyze_io(small, 16).groups[-1].tile.reduction_sides, {})
 
+    def test_the_finite_counts_show_the_raw_terms_even_when_the_floor_wins(self):
+        # For u at 2^4 the phase-local term and the term at the reference budget both lose to 20.
+        # At 3^4 the conditional term beats the floor, but the strongest applicable term still loses.
+        for n, floor, mixed, local, reference in (
+                (2, 20, (12, 4), (19, 11, "below"), -8),
+                (3, 54, (15, 28), (14, 60, "above"), 21),
+                (4, 112, (21, 91), (19, 198, "above"), 112)):
+            with self.subTest(n=n):
+                report = analyze_io(mttkrp(n, n, n, n), 8)
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (floor, "compulsory floor"))
+                self.assertIn(f"largest applicable capacity term is {mixed[1]} transfers at X={mixed[0]} (mixed count of u)",
+                              report.certificate.explanation)
+                counts, continuous = report.groups[1].explanation.split("Continuous reference:")
+                self.assertIn(f"Raw term at X={local[0]}: {local[1]}, {local[2]} the compulsory floor {floor}; "
+                              f"bound {max(local[1], floor)} transfers. The term is conditional", counts)
+                self.assertIn(f"Raw term at X=24: {reference}, {'equal to' if reference == floor else 'below'} "
+                              f"the compulsory floor {floor}; bound {floor} transfers. The term requires x made once; not guaranteed under this rule",
+                              continuous)
+
     def test_the_report_claims_the_strongest_count_that_covers_every_trace_under_its_rule(self):
         # The mixed count needs no premise, so under a rule that permits x to repeat it is claimed where the compute-once count
         # cannot be; under the strict rule the compute-once count is the stronger. The phase-local count is carried, never claimed.
@@ -573,9 +580,20 @@ class AnalyzeIoTests(unittest.TestCase):
             strict = analyze_io(mttkrp(8, 8, 8, 8), capacity=8, recomputation=rule)
             self.assertEqual((strict.lower_bound, strict.certificate.claimed), (2498, "phase count of u"))
         proof = report.certificate.groups[1]
+        self.assertLess(report.groups[2].bound.term, report.groups[1].bound.term)  # Joining x to u counts less than u alone.
         self.assertEqual([(count.value, count.scope) for count in (proof.mixed, proof.phase_local)],
                          [(1551, EVERY_TRACE), (3212, Scope(phase_local=PhaseLocal("x", 19)))])
-        self.assertIn("conditional", report.groups[1].explanation)
+        self.assertIn("Raw term at X=19: 1551, above the compulsory floor 704; bound 1551 transfers. The term applies under every rule",
+                      report.groups[1].explanation)
+        self.assertIn("bound 3212 transfers. The term is conditional on every consumed x being made in its consumer's counting phase at X=19",
+                      report.groups[1].explanation)
+        self.assertIn("Selected lower bound: 1551 transfers (mixed count of u)", report.certificate.explanation)
+        self.assertIn("This rule permits x to repeat.", report.certificate.explanation)
+        reuse = report.strategies[0].certificate
+        self.assertIn("Selected lower bound: 2498 transfers (phase count of u)", reuse.explanation)
+        self.assertIn("Every point must execute once.", reuse.explanation)
+
+    def test_a_cut_and_its_compute_once_proof_depend_on_the_permission_for_that_product(self):
         # A permission about another tensor leaves the count about x covering every trace under the rule.
         x, u = mttkrp(8, 8, 8, 8).statements.values()
         beside = Program(dict(i=8, j=8, k=8, l=8, n=4), (
@@ -586,16 +604,40 @@ class AnalyzeIoTests(unittest.TestCase):
                 other = analyze_io(beside, capacity=8, recomputation=rule)
                 self.assertEqual((other.lower_bound, other.certificate.claimed), expected)
                 pair = next(group for group in other.groups if group.statements == ("x", "u"))
-                self.assertIn("the cut box requires permission to repeat x", pair.explanation)
+                allowed = rule.get("x", False)
+                self.assertIn("the cut box requires permission to repeat x, " + ("granted" if allowed else "denied"), pair.explanation)
+                consumer = next(group for group in other.groups if group.statements == ("u",))
+                self.assertIn("requires x made once; " + ("not guaranteed" if allowed else "applies") + " under this rule",
+                              consumer.explanation)
+                self.assertIn("x may be remade" if allowed else "x must be made once", consumer.explanation)
                 cuts = cut_orders(o for s in other.strategies for o in s.orders)
-                self.assertEqual(len(cuts), int(rule.get("x", False)))
+                self.assertEqual(len(cuts), int(allowed))
         # A permission about y must not admit a narrow i box remaking x, even
         # in the recompute family. Exercise selection as well as the bound.
         tiny = Program(dict(i=2, j=2, k=2, l=2, n=2), beside.statements.values(), beside.outputs)
         report = analyze_io(tiny, 10, recomputation={"y": True})
-        self.assertEqual(report.candidate().counted.traffic, 37)
         run = replay(tiny, None, 10, report.candidate_trace("recompute"), report.recomputation)
         self.assertEqual((run.traffic, run.updates), (37, tiny.work))
+
+    def test_both_operand_maps_determine_whether_the_uncut_box_repeats_its_supply(self):
+        # The second read can send the same x word to another box even though the first fixes i and j.
+        for axes, updates in (("ijk", 36), ("jik", 44)):
+            p = Program(dict(i=3, j=3, k=2), (
+                Statement(Access("a", "ik"), Access("b", "kj"), Access("x", "ijk"), ""),
+                Statement(Access("x", "ijk"), Access("x", axes), Access("u", "ij"), "k")), ("u",))
+            for rule in (False, True):
+                with self.subTest(second=axes, recomputation=rule):
+                    report = analyze_io(p, 8, recomputation=rule)
+                    group = report.groups[-1]
+                    once = updates == p.work
+                    premise = "makes each x once" if once else "requires permission to repeat x, " + ("granted" if rule else "denied")
+                    self.assertIn(f"supplying x[i,j,k] and x[{','.join(axes)}]", group.explanation)
+                    self.assertIn(f"the uncut box {premise}", group.explanation)
+                    boxes = [o for o in report.strategies[-1].orders
+                             if isinstance(o, BoxOrder) and o.supply == "x" and o.sides == {"i": 2, "j": 2}]
+                    self.assertEqual(len(boxes), int(once or rule))
+                    if boxes:
+                        self.assertEqual(replay(p, None, 8, boxes[0].trace(p), rule).updates, updates)
 
     def test_the_certificate_checks_the_mixed_count_by_arithmetic(self):
         # Listed on the certificate: each supply class's accesses in the consumer's coordinates, the certified cover kept and
@@ -674,11 +716,11 @@ class AnalyzeIoTests(unittest.TestCase):
 
     def test_an_output_read_inside_a_group_still_requires_a_final_store(self):
         # A final output that a later statement also reads joins both statements in a group that produces and reads it. The
-        # group must still store it, so the fused statement's data keeps it; the first statement's group stores it for the later
-        # reader and the second's loads it back. Every offered order traces, so a candidate or a no-fit is reported.
+        # group must still store it, so the fused statement's data keeps it and no box can remake it as a supply.
         joined = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "ki"), Access("C", "i"), "k"),
                                                    Statement(Access("C", "i"), Access("D", "ij"), Access("E", "i"), "j")], ("C", "E"))
         report = analyze_io(joined, capacity=4)
+        self.assertIsNone(report.groups[2].tile)
         self.assertIn("Projected words: A and B are inputs, loaded; C is created here and read by E later and is a final output, "
                       "stored at least once.", report.groups[0].explanation)
         self.assertIn("Projected words: D is an input, loaded; C is incoming, a final output made outside this group and retained or loaded "
@@ -700,38 +742,41 @@ class AnalyzeIoTests(unittest.TestCase):
                       "data may differ.", report.groups[2].explanation)
         self.assertIn("reads each word of A, B and D at least once and stores each word of C and E at least once: 16 transfers",
                       report.certificate.explanation)
-        for rule in (True, False):
-            report = analyze_io(joined, capacity=4, recomputation=rule)
-            self.assertIsInstance(report.candidate(), (Candidate, NoFit))
-            self.assertEqual(report.fallback.counted.peak <= 4, isinstance(report.fallback, Candidate))  # A Candidate exactly when it fits.
+        inputs = {"A": [[1, 2], [-1, 0]], "B": [[2, 1], [3, -1]], "D": [[3, -1], [1, 2]]}
+        run = replay(joined, inputs, 4, report.candidate_trace(), report.recomputation)
+        self.assertEqual((run.outputs, run.writes), ({"C": [8, -1], "E": [16, -3]}, 4))
 
     def test_an_intermediate_read_outside_the_group_stays_in_its_fused_reference(self):
-        # An intermediate with a reader outside the group is stored for that reader, so the fused statement's data keeps it and
-        # omits nothing the group produces.
-        fan = Program({"i": 2, "k": 2, "j": 2}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("h", "ij"), "k"),
-                                               Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j"),
-                                               Statement(Access("h", "ij"), Access("v", "i"), Access("z", "j"), "i")], ("y", "z"))
-        report = analyze_io(fan, capacity=4)
+        report = analyze_io(fan_out(), capacity=4)
         producer = next(group for group in report.groups if group.statements == ("h", "y"))
         fused = next(reference for reference in report.soap_reference if reference.statements == ("h", "y"))
-        self.assertEqual(fused.required_data, "i*k + k*j + i*j + j + i")  # z still reads h: the group stores it.
-        self.assertIn("its data omits nothing the group produces, its work is the product of all the axes, and no box of a member "
-                      "is derived from its tile", producer.explanation)
-        self.assertIn("h is created by h and read by y inside this group, charged artificially in the compute-once count, and by z "
-                      "outside it, for whom it can be retained, stored or remade if permitted", producer.explanation)
+        self.assertEqual(fused.required_data, "i*k + k*j + i*j + j + i")  # z still needs h.
+        self.assertIsNone(producer.tile)
+        self.assertIn("h is created by h and read by y inside this group and by z outside it", producer.explanation)
+        self.assertIn("h may be remade", producer.explanation)
         self.assertIn("Data i*k + k*j + i*j + j + i counts every projection outside the group; the pinned code's simplification "
                       "keeps the same terms.", producer.explanation)  # Every loop of y indexes h[i,j], so no dimension can be carried.
-        # An order boxing (h,y) still owes z; one boxing (h,z) must run y between them.
-        inputs = {"A": [[1, 2], [-1, 0]], "B": [[2, 1], [3, -1]], "w": [1, 2], "v": [2, -1]}
-        self.assertIsInstance(report.fallback, Miss)
-        pairs = [order for order in report.strategies[0].orders if isinstance(order, BoxSequence) and len(order.members) == 2
-                 and all(set(member.sides.values()) == {1} for member in order.members)]
-        self.assertEqual([tuple(member.statement for member in order.members) for order in pairs], [("h", "y"), ("h", "z")])
-        for order in pairs:
-            trace = list(order.trace(fan))
-            self.assertEqual([op.statement for op in trace if isinstance(op, Point)], ["h"] * 8 + ["y"] * 4 + ["z"] * 4)
-            run = replay(fan, inputs, 4, trace, False)
-            self.assertEqual((run.outputs, run.updates), ({"y": [6, -4], "z": [18, -1]}, fan.work))
+
+    def test_repeated_projections_are_not_separate_address_charges(self):
+        # Three occurrences of i*j: a twice, then the reduction-free output x. The pinned data keeps just one a.
+        p = Program(dict(i=2, j=3), [Statement(Access("a", "ij"), Access("a", "ij"), Access("x", "ij"), "")], ("x",))
+        report = analyze_io(p, 3)
+        reference, = report.soap_reference
+        group, = report.groups
+        self.assertEqual((reference.required_data, reference.recorded_data), ("i*j + i*j + i*j", "i*j"))
+        self.assertIn("keeps i*j, dropping i*j for a and i*j for x", group.explanation)
+        self.assertEqual(group.bound.charged, (("a", Fraction(2, 3)), ("x", Fraction(1, 3))))
+        self.assertIn("union of addresses", group.explanation)
+        self.assertEqual(report.certificate.compulsory, 12)  # Read six a, store six x.
+
+    def test_an_external_term_does_not_count_an_internal_product_of_the_same_size(self):
+        p = Program(dict(i=2, k=3), (
+            Statement(Access("A", "ik"), Access("B", "k"), Access("x", "ik"), ""),
+            Statement(Access("x", "ik"), Access("A", "ik"), Access("U", "i"), "k")), ("U",))
+        report = analyze_io(p, 3)
+        self.assertEqual(report.soap_reference[-1].recorded_data, "i*k + k + i")
+        self.assertIn("Data i*k + k + i counts every projection outside the group; the pinned code's simplification "
+                      "keeps the same terms.", report.groups[-1].explanation)
 
     def test_where_the_declaration_does_not_settle_the_pinned_data_the_report_names_what_the_pass_may_state(self):
         # The pinned pass attaches dimensions to a read from its SDFG's loops, which the declaration does not settle. Where it
@@ -803,6 +848,11 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIs(report.candidate(), report.candidate())  # Selected once, then kept.
 
     def test_an_update_that_cannot_fit_is_proved_infeasible_and_named(self):
+        tiny = analyze_io(gemm(1, 1, 1), capacity=1)
+        count = tiny.groups[0].bound
+        self.assertEqual((count.budget, count.cap, count.last_phase, count.stop.evaluated), (3, 1, 1, 1))
+        self.assertEqual(tiny.candidate(), Infeasible(
+            Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))))
         empty = analyze_io(gemm(2, 2, 2), capacity=0)
         self.assertEqual(empty.candidate(), Infeasible(
             Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0)))))
@@ -870,7 +920,7 @@ class AnalyzeIoTests(unittest.TestCase):
         # Two statements mark x, so its premise is stated once; it carries a bound the report's rule alone does not give.
         report = analyze_io(mttkrp(8, 8, 8, 8), capacity=8)
         reuse, again = report.strategies
-        self.assertEqual((len(reuse.hypotheses), reuse.lower_bound > again.lower_bound, again.certificate is report.certificate), (1, True, True))
+        self.assertEqual((len(reuse.hypotheses), reuse.lower_bound, again.lower_bound), (1, 2498, 1551))
         (only,) = strict.strategies
         self.assertEqual((only.lower_bound, only.hypotheses), (12, ()))
         self.assertEqual([order.label for order in only.orders], ["statement order, store and release",

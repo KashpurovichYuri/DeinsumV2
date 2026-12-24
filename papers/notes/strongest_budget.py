@@ -29,19 +29,20 @@ FOUR_TERMS = ((1, 1, 0, 0), (0, 0, 1, 1), (1, 0, 1, 0), (0, 1, 0, 1))
 
 def scan(S, W, caps, artificial=0):
     """Scan all budgets through the first whose cap holds the work; maximize before applying the floor."""
-    best, budgets, x = -artificial, [], S + 1
+    best, budgets, x, evaluations = -artificial, [], S + 1, 0
     while True:
         cap = sum(limit.floor(x) for limit in caps)
         if not cap:
             x += 1
             continue
         value = (x - S) * (ceil(Fraction(W, cap)) - 1) - artificial
+        evaluations += 1
         if value > best:
             best, budgets = value, [x]
         elif value == best:
             budgets.append(x)
         if cap >= W:
-            return best, budgets, x - S
+            return best, budgets, evaluations
         x += 1
 
 
@@ -50,12 +51,15 @@ def skip(S, W, caps, artificial=0):
     best, x, evaluations = -artificial, S + 1, 0
     while True:
         cap = sum(limit.floor(x) for limit in caps)
+        if not cap:
+            x += 1
+            continue
+        phases = ceil(Fraction(W, cap)) - 1
+        best = max(best, (x - S) * phases - artificial)
         evaluations += 1
         if cap >= W:
             return best, evaluations
-        phases = ceil(Fraction(W, cap)) - 1 if cap else 0
-        best = max(best, (x - S) * phases - artificial)
-        if cap and (2 * x - S) * phases - artificial <= best:
+        if (2 * x - S) * phases - artificial <= best:
             x = 2 * x + 1
         else:
             x += 1
@@ -89,6 +93,9 @@ def cover_table(timed):
 
 def stopping_table():
     """Compare the stopping rule with the scan and the skip on the note's controls."""
+    # At S=1 the cap is zero at X=2. Only X=3 gives a term before the work fits.
+    assert scan(1, 1, (HALF,)) == (0, [3], 1)
+    assert skip(1, 1, (HALF,)) == (0, 1)
     print("Part B. Budgets evaluated: the package's rule | the full scan | the integer-only skip")
     once, mixed, _ = phase_bounds(mttkrp(8, 8, 8, 8), "u", 8)
     controls = [
