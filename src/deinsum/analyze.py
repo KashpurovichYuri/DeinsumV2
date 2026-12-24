@@ -548,29 +548,79 @@ def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, re
                     reduction_sides=_cut(program, name, reference) if supply is not None else {})
 
 
+def _length(reference: SoapReference, axis: str) -> tuple[Fraction, Fraction]:
+    """Enclose a reference tile's side on one axis as the continuous reference states it, before any extent clips it."""
+    return reference.inner_tile[reference.variables.index(axis)]
+
+
 def _side(program: Program, reference: SoapReference, axis: str) -> int:
-    """Read a reference tile's side on one axis: the floor of its enclosure's upper end, at least one and at most the extent."""
-    return max(1, min(program.extents[axis], floor(reference.inner_tile[reference.variables.index(axis)][1])))
+    """Read a reference tile's side on one axis for execution: the floor of its enclosure's upper end, at least one and at most the extent."""
+    return max(1, min(program.extents[axis], floor(_length(reference, axis)[1])))
 
 
 def _ranked_reduction(program: Program, name: str, reference: SoapReference) -> list[str]:
-    """Rank a statement's reduction axes by the reference tile's side on them, the first on ties, as the pinned code chooses the axis it streams."""
+    """Rank a statement's reduction axes by the reference tile's side on them before any extent clips it, the first on ties.
+
+    A SOAP tile streams the reduction axis with the largest side and tiles the
+    rest. The pinned code ranks the solver's lengths the same way in
+    ``SoapStatement.create_schedule`` and clips them to the extents only
+    afterwards, in ``init_decomposition``, so a short extent hides no tie:
+    at MTTKRP ``(8, 2, 8, 8)`` the pair's tile reads four on ``j`` and on
+    ``k`` and ``j`` streams although its extent is two. It differs in two
+    ways. It substitutes the sample ``Ss = 100`` into each length and
+    takes ``np.argmax``, comparing the lengths at one sample capacity
+    whatever the capacity in hand; this compares the upper ends of the
+    certified enclosures at the report's own capacity. And a tie goes to
+    the first in the solver's variable order; here to the first in
+    declared reduction order. The two agree wherever the lengths keep
+    their order between the sample and the capacity and the solver lists
+    the reduction axes as the declaration does, as on the recorded MTTKRP
+    replies. Sides that are equal have identical enclosures; two that
+    differ by less than an enclosure's width would tie.
+
+    >>> from deinsum import mttkrp
+    >>> p = mttkrp(8, 2, 8, 8)
+    >>> _ranked_reduction(p, "u", analyze_io(p, capacity=64).soap_reference[2])  # Sides of four on j and k; j is declared first.
+    ['j', 'k']
+    >>> from dataclasses import replace
+    >>> from fractions import Fraction
+    >>> q = mttkrp(8, 8, 8, 8)
+    >>> larger = replace(analyze_io(q, capacity=64).soap_reference[2], inner_tile=tuple((Fraction(n), Fraction(n)) for n in (8, 4, 6, 8)))
+    >>> _ranked_reduction(q, "u", larger), _cut(q, "u", larger)  # A larger side on k streams k whatever the declared order; j is cut by four.
+    (['k', 'j'], {'j': 4})
+    """
     reduction = program.statement(name).reduction
-    return sorted(reduction, key=lambda axis: (-_side(program, reference, axis), reduction.index(axis)))
+    return sorted(reduction, key=lambda axis: (-_length(reference, axis)[1], reduction.index(axis)))
 
 
 def _cut(program: Program, name: str, reference: SoapReference) -> dict[str, int]:
-    """Name the one reduction axis a consumer's pair cuts, where the tile has a side above one on it: the largest after the axis that streams, the first on ties.
+    """Name the one reduction axis a consumer's pair cuts, where the tile's side on it is above one and below the extent.
 
-    A SOAP tile streams the reduction axis with the largest side and tiles
-    the rest; a box cuts one axis at a time, the largest of those left.
+    A box cuts one axis at a time, the largest side after the axis that
+    streams. The side is clipped for execution. A side that covers the
+    whole axis cuts nothing, so ``{}`: the tile spans that axis, and on
+    the outermost reduction axis the blocks would be one, the uncut box's
+    own trace. A tile supplied by hand may still cut an axis at its whole
+    extent, which starts a block at each value of the axes outside it
+    (``makes_once``).
+
     >>> from deinsum import mttkrp
     >>> p = mttkrp(8, 8, 8, 8)
     >>> _cut(p, "u", analyze_io(p, capacity=8).soap_reference[2]), _cut(p, "u", analyze_io(p, capacity=64).soap_reference[2])
     ({'k': 2}, {'k': 4})
+    >>> q = mttkrp(8, 2, 8, 8)
+    >>> _cut(q, "u", analyze_io(q, capacity=64).soap_reference[2])  # j streams before its extent clips it; k by four.
+    {'k': 4}
+    >>> r = mttkrp(8, 8, 2, 8)
+    >>> _cut(r, "u", analyze_io(r, capacity=64).soap_reference[2])  # Four on an axis of two values covers it.
+    {}
     """
     ranked = _ranked_reduction(program, name, reference)
-    return {ranked[1]: _side(program, reference, ranked[1])} if len(ranked) > 1 and _side(program, reference, ranked[1]) > 1 else {}
+    if len(ranked) < 2:
+        return {}
+    axis = ranked[1]
+    side = _side(program, reference, axis)
+    return {axis: side} if 1 < side < program.extents[axis] else {}
 
 
 def _tiles(groups: Iterable[Group]) -> tuple[BoxOrder, ...]:
