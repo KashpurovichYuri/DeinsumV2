@@ -1,12 +1,17 @@
-# Report the RI contraction sequences, their thresholds and the excess below them
+# RI controls · Six contraction sequences, thresholds and excess
 
-**Status:** drafted on 2026-12-19 and widened the same day from one sequence to six at the user's request, transformed first; its [eight tickets](../tickets/09-ri-sequences/01-declare-the-six-sequences.md) are written to the breakdown the user agreed in principle and may still be merged or split. It starts after [08 — Analyze I/O](08-analyze-io.md) closes, with its transformed tickets 01, 02, 03, 04, 06 and 08; by the user's ordering of 2026-12-20 the two raw tickets, 05 and 07, follow the distributed milestone that comes next. Every number below was measured with the package on the day of drafting or on 2026-12-20, when the Fock-matrix paragraph and its decision, the two measured orders of `TJK`, the order listed for the last exchange statement, the opt_einsum comparison and the paper's own Coulomb loop were added.
+**Status:** supporting spec, originally drafted 2026-12-19. Its path and
+eight tickets stay stable as [RI-01 through RI-08](../plans/09-20.md#ri-integration).
+[Stage 09](09-analysis-and-ri.md) governs the primary benchmark. These are
+ordered diagnostic controls, transformed first. RI-05 and RI-07 follow
+distributed verification. Historical scratch counts below are reproduction
+targets, not proof certificates. Recheck them on the declared orientations.
 
 ## Problem statement
 
 `analyze_io` answers how much traffic every schedule must pay at a capacity with the larger of the compulsory floor and the capacity term. Every finite program also has a capacity from which the floor is attainable, and below it every schedule pays more.
 
-The RI paper builds a Fock matrix by six contraction sequences: raw and transformed, for Coulomb alone, exchange alone, and both. The combined ones exist to assemble `F = h + J − K` (Eq. 5), so `J` and `K` are two accumulator sets over the same index pairs, not two unrelated outputs. Their statements fall into two kinds. Every Coulomb statement has least cover exponent one, so its capacity term exceeds the floor only at three words and the rest of its minimum traffic is a threshold question. Every exchange statement is GEMM-like, with exponent `3/2`, so its capacity term is as informative as a GEMM's. Today none of the six can be declared beside the three examples, no threshold is reported for any program, and the paper gives wall times and communication counts, not sequential transfers.
+The RI paper builds a Fock matrix using raw or transformed integrals. We isolate Coulomb, exchange and both for each route. Coulomb and exchange have different cover exponents. At the control sizes below the Coulomb capacity terms rarely exceed the floor, leaving a threshold question. The paper's timings and distributed communication do not answer that sequential question.
 
 ## Solution and user stories
 
@@ -20,7 +25,7 @@ Declare the six sequences on the paper's own paths and analyze them through the 
 6. As a reader of the RI paper, I want its algorithms' steps classified as GEMV-like or GEMM-like in the package's terms, so that the two kinds of I/O behaviour are predicted and not discovered.
 7. As a reader of the RI paper, I want its blocking schedules replayed with actual block widths, edge blocks and final stores, so that measured traffic replaces leading estimates.
 8. As a researcher choosing between the raw and the transformed route, I want their floors, capacity terms and thresholds side by side at equal extents and capacity, so that the transform's saving shows in words.
-9. As a builder of the Fock matrix, I want the combined sequences treated as the program that assembles `F = h + J − K`, so that the liveness of both accumulator sets is analyzed and their shared slabs are used, and not as two unrelated outputs.
+9. As a builder of the Fock matrix, I want the combined controls to share input slabs, so I can compare their liveness with that of the separate `J − K` and `h + (J − K)` programs.
 10. As a researcher comparing rules, I want to see when a threshold is proved under the strict rule only, so that permission to recompute is not silently assumed away.
 11. As a reviewer, I want the tiny exact search to remain the oracle at small extents, so that a proof that disagreed with it would be caught.
 12. As a researcher of the earlier examples, I want fusion's, MTTKRP's and GEMM's thresholds reported in the same shape, so that the threshold is one ingredient of every report and not a chemistry exception.
@@ -33,10 +38,10 @@ Declare the six sequences on the paper's own paths and analyze them through the 
 
 | Operation or result | Contract |
 |---|---|
-| `ri(variant, nao, naux, nocc)` | The six declarations beside the three examples, with `variant` one of `"TJ"`, `"TK"`, `"TJK"`, `"J"`, `"K"`, `"JK"`. Transformed variants take the transformed integrals; raw variants take the raw integrals, the inverse metric and its Cholesky factor. |
+| `ri(variant, nao, naux, nocc)` | The six diagnostic declarations with `variant` one of `"TJ"`, `"TK"`, `"TJK"`, `"J"`, `"K"`, `"JK"`. Transformed variants take transformed integrals. Raw variants take raw integrals with the inverse metric for J and its Cholesky factor for K. |
 | `python -m deinsum ri` | One example choice printing the six comparisons, transformed first: the floor, the capacity term at each capacity, the threshold and the replayed blocking orders. |
 | `report.threshold` | The least capacity in words at which the compulsory floor is attainable under a named rule, when the declaration's structure admits a proof; otherwise `None`. It names that rule, the order family that attains it, and carries a certificate of plain data: the cut and, for each word resident there, why it must be. |
-| `report.lower_bound` below the threshold | At a capacity below a proved threshold, the largest of the compulsory floor, the capacity term and the proved excess, naming which is claimed. |
+| `report.lower_bound` below the threshold | At a feasible capacity, the largest applicable total among the compulsory floor, capacity terms and `Q₀ + proved Δ(S)`, naming which is claimed. |
 | `min_capacity_at_compulsory_traffic(program)` | Unchanged: the strict exact threshold of a tiny program and the oracle of these proofs. |
 | `report.candidate_trace()` and `replay` | Unchanged: they count and check the RI orders as they do the other examples'. |
 
@@ -44,20 +49,37 @@ The seams are the existing ones, `analyze_io` with its report and `replay`, and 
 
 ## Implementation decisions
 
-**The declarations.** Each follows the path of the paper's Algorithm 4 (Coulomb, Eq. 6 or 9) or Algorithm 5 (exchange, Eq. 7 or 10), with the transformed variant obtained by removing the metric steps as the paper describes. Write `M=N_AO²` and `P=N_aux`. AO indices are `i, j, r` for the paper's µ, ν, σ; auxiliary indices `b, c, p` for `B, C, P`; the occupied orbital `o` for the paper's `i`. `D` is the density, `C` the orbital coefficients, `F` the transformed integrals, `E` the raw ones, `X` the inverse metric and `L` its Cholesky factor.
+**The declarations.** Follow Algorithm 4 (Coulomb, Eq. 6 or 9) or
+Algorithm 5 (exchange, Eq. 7 or 10), removing the metric steps for the
+transformed path. Retain the local symbols of the original controls:
+`M=N_AO²=q` (not rank RAM), `P=N_aux=a`; AO indices `i,j,r`, auxiliary
+indices `b,c,p`, occupied index `o`. In the [benchmark notation](09-analysis-and-ri.md#benchmark-contract),
+`F[p,i,j]=G[i,j,p]`, `E[b,i,j]=B[i,j,b]`, transformed `T[p,o,i]=H[o,i,p]`.
+Raw `G` in the table denotes the exchange intermediate after applying `L`.
+`X=L Lᵀ` for matched cases. In this table and the diagnostic tickets only,
+the tensor named `K` holds the **unscaled** sum `2K_physical`.
 
 | Variant | Statements, in order | Inputs | Output | Compulsory floor |
 |---|---|---|---|---|
 | `TJ` (Eq. 9) | `V[p] = Σᵢⱼ F[p,i,j] D[i,j]`; `J[i,j] = Σₚ F[p,i,j] V[p]` | `F, D` | `J` | `PM+2M` |
-| `TK` (Eq. 10) | `T[p,o,i] = Σᵣ C[o,r] F[p,r,i]`; `K[i,j] = Σₚₒ T[p,o,i] T[p,o,j]` | `C, F` | `K` | `N_occ·N_AO+PM+M` |
+| `TK` (Eq. 10) | `T[p,o,i] = Σᵣ C[o,r] F[p,i,r]`; `K[i,j] = Σₚₒ T[p,o,i] T[p,o,j]` | `C, F` | `K` | `N_occ·N_AO+PM+M` |
 | `TJK` (Eqs. 9, 10) | those of `TJ`, then those of `TK` | `F, D, C` | `J, K` | `PM+2M+N_occ·N_AO` |
 | `J` (Eq. 6) | `V[b] = Σᵢⱼ E[b,i,j] D[i,j]`; `W[c] = Σ_b X[c,b] V[b]`; `J[i,j] = Σ_c E[c,i,j] W[c]` | `E, D, X` | `J` | `PM+2M+P²` |
-| `K` (Eq. 7) | `T[i,o,b] = Σᵣ C[o,r] E[b,r,i]`; `G[i,o,p] = Σ_b T[i,o,b] L[b,p]`; `K[i,j] = Σₚₒ G[i,o,p] G[j,o,p]` | `C, E, L` | `K` | `N_occ·N_AO+PM+P²+M` |
+| `K` (Eq. 7) | `T[i,o,b] = Σᵣ C[o,r] E[b,i,r]`; `G[i,o,p] = Σ_b T[i,o,b] L[b,p]`; `K[i,j] = Σₚₒ G[i,o,p] G[j,o,p]` | `C, E, L` | `K` | `N_occ·N_AO+PM+P²+M` |
 | `JK` (Eqs. 6, 7) | those of `J`, then those of `K` | `E, D, X, C, L` | `J, K` | `PM+2M+2P²+N_occ·N_AO` |
 
 **Changes of assumption against the paper.** The model is dense: no permutational symmetry and no triangular storage, so every statement runs over its full domain. The factor ½ of Eqs. 7 and 10 is a scalar and is omitted. The paper transposes the exchange intermediate after its first contraction in the raw sequence (Algorithm 5, line 5; the transformed sequence removes lines 5 and 6 and applies `SYRK` to the intermediate as written); an access must match its tensor's shape, so the declaration has the raw first statement write the intermediate in the transposed layout from the start. Each statement reduces in the order the table lists its sums. The table reverses the paper in one place: Eqs. 7 and 10 list the occupied sum before the auxiliary one, and the last exchange statement of each exchange sequence instead reduces with `p` outermost, the order the slab-interleaved schedule below needs and a choice the paper's `SYRK` leaves open, since it fixes no scalar order. A raw sequence and its transformed counterpart then differ only by the metric steps. The paper builds `J` and `K` by separate algorithms, 4 and 5, each ending in its own reduction, and states no combined loop; the combined sequences pair them as its `RI-JK` and `RI-TJK` do. `X` and `L` are supplied, not computed.
 
-**The Fock matrix.** The combined sequences exist to build `F = h + J − K` (Eq. 5). Their compulsory traffic is the same whether the outputs are `J` and `K` or the single Fock matrix with the core Hamiltonian as an input: `2M` words either way, the reads of `h` replacing the writes of the second accumulator set. So the two-output declarations are exact proxies for the Fock build's floor, and they misstate only its fast memory, in three ways. Where both accumulator sets are resident, as in the interleaved order below, assembling the Fock matrix from two resident accumulators adds one word, the element of `h`, and no transfer. Where one set is complete and stored before the other exists, as in the separated order, that set must be kept resident through the second build, `M` words more at the peak, or read again, `M` more transfers. One accumulator fed by both builds would instead save `M` words wherever both sets are live: by the measured composition of the interleaved order's peak, that peak would be `3M+(2N_occ−1)N_AO+1`. For any one order the proxy needs at most `M` words more than the Fock build and never fewer, so its threshold exceeds the Fock build's by at most `M`. The declaration language cannot say a shared accumulator today: a statement is `output += left * right`, each tensor has one producing statement, and there are no coefficients. It needs two writers, a sign and a stated arithmetic, because interleaving the two ordered chains keeps each reduction's order but changes the rounding of the combined sum. **Decision of 2026-12-20:** keep the proxy and report these costs with each combined sequence. The shared accumulator belongs to the distributed milestone's spec, where its saving is in communication: the paper reduces `J` and `K` in two all-reduces (Algorithms 4 and 5, their last lines), and one accumulator would need one.
+**Observable results.** The older exchange access `F[p,r,i]` (raw
+`E[b,r,i]`) swaps the AO indices relative to this contract. Symmetric
+inputs hide that difference. For comparison with
+physical K divide the diagnostic by two exactly once and label the external
+step. [Stage 11](11-reductions.md) declares scaling and subtraction explicitly.
+The one-output `J − K` floor is `M` words below the diagnostic pair. Supplying
+`h` and storing only `h + (J − K)` restores those `M` words. Derive each
+peak, threshold and excess separately. The former Fock proxy argument is
+withdrawn: equal floors do not imply a threshold comparison. Combining
+collectives and sharing a local accumulator need separate legality checks.
 
 **opt_einsum.** Its optimal path on each equation written as one expression is the paper's for `TJ`, `TK` and `J`. For `K` it contracts the two Cholesky factors into the metric first, where the paper contracts each intermediate with its factor, and its greedy path differs for `J` and `K` as well. It does not choose the order inside one contraction: it hands the pair to `tensordot`, whose result matched neither scalar order bitwise, while NumPy's own `einsum` loops on the `[p,o,i]` layout rounded exactly like the auxiliary-outermost order on the machine of the check. That order therefore stays a declared choice, consistent with the layout. Measured with opt_einsum 3.4.0 and NumPy 1.23.5 at `N_AO=9`, `N_aux=7`, `N_occ=3`; the package depends on neither.
 
@@ -65,14 +87,20 @@ The seams are the existing ones, `analyze_io` with its report and `replay`, and 
 
 The raw combined sequence has no order independent of `P` at compulsory traffic. Its first update of `J` reads a complete `W[c]`, which needs every `V[b]` complete and so every integral read, and every slab still has its `J` use pending; so all `PM` integral words are resident together. The slab-shared order tried attains the floor and peaks at 720 words at `(8,8,2)`, 512 of them integrals, and at 1,568 at `(8,16,2)`, 1,024 of them integrals.
 
-**Exponents.** Every Coulomb statement has least cover exponent one: the three-index tensor touches every axis. Every exchange statement has exponent `3/2`, each axis lying in exactly two of its three accesses. The last exchange statement reads one tensor twice, so its half weights are summed by tensor to `(1, 1/2)`, the cap of the matrix square.
+**Exponents.** Every Coulomb statement has least cover exponent one: one access touches every axis (the metric for `W`, the three-index integral otherwise). Every exchange statement has exponent `3/2`, each axis lying in exactly two of its three accesses and every pair of accesses sharing an axis. The last exchange statement reads one tensor twice, so its half weights are summed by tensor to `(1, 1/2)`, the cap of the matrix square.
 
-**The regimes, measured at `N_AO=N_aux=8, N_occ=2`.** Capacity terms are the half-weight cover's, each statement counted alone against its program's floor.
+**The regimes at `N_AO=N_aux=8, N_occ=2`.** Strict single-statement
+half-weight terms **inside the full program** above its floor, for the
+sampled capacities 3, 4 and 8 only. At `S=3` the last TK contraction
+with a supplied operand has term 635; within TK, `T` is an intermediate
+with 128 artificial charges. Subtract them once to get **507**, below 592.
+The cover exponent column lists least exponents, not necessarily those of
+the strongest finite terms. Group counts and permission require their own scopes.
 
 | Variant | Floor | Exponent 1 / `3/2` statements | Capacity term above the floor, in words |
 |---|---|---|---|
 | `TJ` | 640 | `V, J` / none | at 3 only: 757 |
-| `TK` | 592 | none / `T, K` | `T` at 3, 4 and 8: 1,405; 895; 620. `K` at 3 only: 635 |
+| `TK` | 592 | none / `T, K` | `T` at 3, 4 and 8: 1,405; 895; 620. `K` never |
 | `TJK` | 720 | `V, J` / `T, K` | `V, J` at 3 only: 757. `T` at 3 and 4: 1,405; 895. `K` never |
 | `J` | 704 | `V, W, J` / none | `V, J` at 3 only: 757. `W` never |
 | `K` | 656 | none / `T, G, K` | `T` at 3 and 4: 1,405; 895. `G` at 3 and 4: 1,277; 767. `K` never |
@@ -89,7 +117,44 @@ The raw combined sequence has no order independent of `P` at compulsory traffic.
 
 At `2, 2, 1` the combined sequences need 11 words for `TJK` (floor 22) and 12 for `JK` (floor 30).
 
-**Prove necessity by a cut.** For any trace of compulsory traffic there is a moment at which named words are resident together: a live accumulator that is not yet final, a once-read input with a remaining use, the operands of the pending update. The certificate states the moment and each word's reason as plain data, and the package checks the reasons against the declaration. Claims to prove or correct: `TJ` needs `2M+2` when `P=2` and `3M+1` when `P≥3`; `J` fits `PM+P+2` at its four points, the metric step forcing every `V` complete before any `W`, so the integrals stay resident until the last update of `J`; the others are open.
+## Residence arguments to review
+
+**RI-TJ proposal, not yet certified.** For `q=M`, the conjectured thresholds
+are `q+2` at `P=1`, `2q+2` at `P=2`, `3q+1` at `P≥3`. Review the following
+argument, first under compute-once, then [under permission](../tickets/09-analysis-and-ri/12-permitted-threshold.md).
+
+* With one auxiliary, at V's last update its entire slab still has a J use;
+  include the current density operand and the distinct V accumulator.
+* Otherwise stop **during the update that first completes a second distinct
+  V word**. Call the first completed auxiliary A and the second B, irrespective
+  of index order. Include V for B and all `q` integrals of B: none can have
+  supplied J for B yet. For each AO pair count A's integral if its J update
+  is pending, or the unfinished J accumulator otherwise. J cannot be final.
+  At `P=2` add the current density operand.
+* At `P≥3` take an auxiliary C not yet completed. For each pair, if its C
+  integral has been touched, that integral still has a J use; otherwise D
+  has been read for B and still has its C use. This gives another `q`
+  distinct addresses. Check the alternatives even for interrupted or
+  abandoned passes. At compulsory traffic an input cannot be reloaded and
+  an unfinished required output cannot be spilled.
+* Check the premises from projections, dependencies, update order and final
+  outputs. Show the classes are disjoint. Replay a slab order at the same
+  capacity; a few matching tiny thresholds alone do not prove the formula.
+
+**Three-auxiliary excess proposal.** For `2q+2 ≤ S ≤ 3q+1`, test
+`Q_min(S) = 5q + d`, `d=3q+1−S`. For arbitrary traffic justify one
+distinct extra transfer per absent required address at the cut (including
+an absent partial J); a compulsory-only live set is insufficient. Try the
+slab order, dropping the first `d` density words after their use forming
+the second V, then reloading each for the last V. Bound occupancy during
+each update, including the last use of a reloaded D. [09/13](../tickets/09-analysis-and-ri/13-three-auxiliaries.md)
+owns the proof and witness. Planning checks of nine strict thresholds and
+188 signed replays are exploratory; retain reproducible cases before claiming.
+
+**Raw J, deferred.** Check `PM+P+2` against the four points. A first
+completed W needs all V complete, so at compulsory traffic all integrals
+must still be present before the first J update. This alone does not force
+all of them to remain through the last update or settle the extra `P+2`.
 
 **Prove sufficiency by an order that replays.** For `TJ` the p-slab order is one emitter group: for each `p`, finish `V[p]` from all `(i,j)`, then update every `J[i,j]` at that `p`. It attains the floor with the right numbers and peaks at `3M+1` for `P≥3` (13, 28, 49 and 193 words at `(N_AO,P)` of `(2,3)`, `(3,3)`, `(4,5)` and `(8,8)`) and at `2M+2` for `P=2` (10 words at `(2,2)`); one word fewer refuses the trace. A first slab holds `D`, the `F` slab, `V[0]` and the first `J` accumulator; a middle slab holds `D`, the `J` accumulators, the `F` slab and one `V` word; in the last slab each `D` word is released as it is used. The paper's own loop, Algorithm 4, is its control: two passes over the AO index with every auxiliary together. Run with the integrals resident it also attains the floor and peaks at `PM+P+1` (521 words at `N_AO=P=8`); run in two passes it streams in `P+2` words and reads the integrals twice, `2PM+2M` transfers plus `2P` when `V` is spilled between the passes: 38, 134, 304 and 1,168 at `(N_AO,P)` of `(2,3)`, `(4,3)`, `(4,8)` and `(8,8)`, against floors of 20, 80, 160 and 640. For the other sequences the paper's loop structures are the orders to replay.
 
@@ -99,9 +164,9 @@ At `2, 2, 1` the combined sequences need 11 words for `TJK` (floor 22) and 12 fo
 
 **Offer the blocking orders as candidates.** Both are counted by the same value-free replay at equal capacities with actual widths, edge blocks and final stores. The leading estimates of the plan for `TJ`, `5PM` and `(2+3/S)PM`, are compared with the measured costs and not adopted.
 
-**Report the earlier examples in the same shape.** Fusion's six words come from note 4 with its premise checked on the declaration. MTTKRP's eleven at `2⁴` is by exhaustion, so its necessity is named as unproved. GEMM has the tiny exact threshold only.
+**Report the earlier examples in the same shape.** For fusion check the single-consumer transfer premise of note 4. MTTKRP's eleven at `2⁴` is exact for the instances and rules independently exhausted; distinguish that finite necessity evidence from a general formula. GEMM has the tiny exact threshold only.
 
-**Keep the seams.** A proof or an order deepens the module that owns it: thresholds beside the phase bounds, the declarations and their orders in the kernels module. The report selects among what they return and proves nothing itself. The project instructions name three example choices, three declarations, RI-TJ as the first chemistry target and RI-K as deferred; this milestone changes those four lines when its first ticket lands, each with the user's agreement, and the line on the solver seam changes when [08/02](../tickets/08-analyze-io/02-projections-and-tile.md) closes.
+**Keep the seams.** A proof or an order deepens the module that owns it: thresholds beside the phase bounds, declarations and specialized orders in the kernels module. The report selects among what they return and proves nothing itself. Keep exhaustive search opt-in.
 
 ## Testing decisions
 
@@ -117,4 +182,4 @@ The transform itself (Eq. 8, Algorithm 3) as a program of its own, which follows
 
 ## Further notes
 
-The [plan](../plans/deinsum-plan-2026-12-14-recomputation-then-analyze-io.md#8-after-the-baseline-analysis) holds the regime table this milestone completes and the stages that follow. [08/03](../tickets/08-analyze-io/03-statement-groups.md) already takes the `TJ` program as its unfamiliar control and reports its floor; this milestone adds the threshold, the excess and the other five sequences. The declarations were first written as a scratch script of the drafting session; the tests repeat its measurements.
+The [roadmap](../plans/09-20.md) sets the order. [08/03](../tickets/08-analyze-io/03-statement-groups.md) already takes the `TJ` program as its unfamiliar control and reports its floor. These tickets add the threshold, excess and five other sequences.

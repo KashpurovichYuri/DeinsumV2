@@ -122,4 +122,10 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 | [06 — Reproduce upstream SOAP](.scratch/specs/06-upstream-soap.md) | Closed with [verified remote records](.scratch/tickets/06-upstream-soap/04-close-remote-evidence.md) for GEMM, fusion and MTTKRP. |
 | [07 — Selective recomputation](.scratch/specs/07-recomputation.md) | Closed with replayed witnesses for [product projections](.scratch/tickets/07-recomputation/04-product-projections.md), [protected operand uses](.scratch/tickets/07-recomputation/05-operand-uses.md) and [rule snapshots](.scratch/tickets/07-recomputation/06-rule-snapshot.md). |
 | [08 — Implement `analyze_io`](.scratch/specs/08-analyze-io.md) | Closed with [shared-product proofs, ordered boxes and replay comparisons](.scratch/tickets/08-analyze-io/04-shared-products.md#verification). Reproduce [note 5](papers/notes/certified-covers.pdf) with `python papers/notes/strongest_budget.py --all`. |
-| [09 — RI sequences](.scratch/specs/09-ri-sequences.md) | Next: [declare the transformed sequences](.scratch/tickets/09-ri-sequences/01-declare-the-six-sequences.md). See the [handoff](.scratch/HANDOFF.md#queue). |
+| [09 — Analysis and dense RI](.scratch/specs/09-analysis-and-ri.md) | Next: [correct the sequential controls](.scratch/tickets/09-analysis-and-ri/01-streaming-axis.md), [share RI cases](.scratch/tickets/09-analysis-and-ri/04-benchmark.md) and [reproduce upstream](.scratch/tickets/09-analysis-and-ri/06-upstream-controls.md). See the [handoff](.scratch/HANDOFF.md#queue). |
+
+The [09–20 roadmap](.scratch/plans/09-20.md) makes SOAP the primary analysis
+method and pinned DaCe/Deinsum the reference for design comparisons. The
+planned benchmarks are [one dense RI-TJK iteration](.scratch/specs/09-analysis-and-ri.md#benchmark-contract)
+with `J − K` observable and [a tight parallel MTTKRP case](.scratch/specs/12-schedules.md#first-parallel-contract)
+with independent virtual-rank replay.

@@ -1,4 +1,4 @@
-# Sequential I/O for tensor contractions
+# I/O for tensor contractions
 
 **Goal:** Deinsum's method with a fresh API. Give tensor contractions an
 automatic, checkable I/O analysis behind a clear, convenient, maintainable and
@@ -9,10 +9,18 @@ Declare each supported dense, ordered contraction once; derive projections,
 dependencies and replay checks from that declaration. From classical GEMM,
 test fusion on the [two-statement example](.scratch/specs/03-ordered-contractions.md)
 before Deinsum's MTTKRP.
-The first chemistry target is **dense RI-TJ** (Eq. 9 of the paper in `papers/ri/`):
-one Coulomb build with the transformed three-center integrals supplied. Keep
-the auxiliary index and both atomic-orbital indices explicit. RI-J with raw
-integrals and the inverse metric (Eq. 6) is a different program.
+Follow the [09–20 roadmap](.scratch/plans/09-20.md). SOAP is the primary
+method. Study the pinned DaCe counterpart before settling a new interface;
+record what to adopt, adapt or replace and why. Keep the mathematical method
+replaceable independently of its solver. Start with the simplest complete
+case and keep the standard-library baseline.
+
+MTTKRP is the mathematical benchmark. The chemistry benchmark is [dense
+RI-TJK](.scratch/specs/09-analysis-and-ri.md#benchmark-contract), one
+iteration with transformed integrals supplied and `J − K` observable.
+Keep the auxiliary and both AO indices explicit. Start with RI-TJ (Eq. 9);
+count transformation separately. The [six RI controls](.scratch/specs/09-ri-sequences.md)
+retain their ticket paths under the aliases RI-01 through RI-08.
 
 ## Project structure and entry points
 
@@ -71,6 +79,10 @@ integrals and the inverse metric (Eq. 6) is a different program.
   Compare a bound with replay at the **same capacity** and on a trace inside
   its scope, and keep independent tiny counts. Deinsum's statement-grouping
   analysis does not enumerate scalar orders.
+- For planned distributed work specify initial copies, required owners,
+  arithmetic, rank balance and local storage. Distinguish local I/O, aggregate
+  sends, maximum sends per rank and measured communication. Require a matching
+  proof and independent replay for a tightness claim under one contract.
 - Use [GLOSSARY.md](GLOSSARY.md) for the meanings of indices, graph edges, and
   I/O quantities. Start function docstrings with an imperative verb and its
   object (e.g. “Count consumer updates”). Give small helpers a purpose line;
@@ -96,16 +108,16 @@ milestone review, pin the commit range and use `code-review` to distinguish
 standards findings from spec findings. Use the
 `codebase-design` skill when changing code or writing
 about its interfaces. Keep paper figures tied to a derivation or a replayable schedule.
-Before implementing a general SOAP optimizer, [reproduce the pinned upstream
-analysis](.scratch/specs/06-upstream-soap.md) for the three sequential examples.
-Defer RI-K and distributed execution.
+Use the [pinned upstream reproduction](.scratch/specs/06-upstream-soap.md)
+and [stage 09 comparison](.scratch/specs/09-analysis-and-ri.md#upstream-comparison)
+for native SOAP work. Verify virtual-rank schedules before general distribution
+search. Defer raw RI threshold and excess tickets until after stage 17.
 
 The skills come from a clone of [mattpocock/skills](https://github.com/mattpocock/skills).
 Its location differs per install: each install lists the clone's `skills/` directory
 under `skills` in `~/.config/opencode/opencode.jsonc`, and the project configuration
-[`opencode.jsonc`](opencode.jsonc) names no path. That file also sets when context is
-compacted: once the conversation reaches 400,000 tokens with a one-million-token
-window.
+[`opencode.jsonc`](opencode.jsonc) names no path. It sets automatic compaction
+at 85% of the model's usable input window.
 
 Write every commit message as the same two parts, so the log reads as a list of like
 entries. The subject is an imperative verb and what the commit changed, its one or two
