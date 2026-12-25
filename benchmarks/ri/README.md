@@ -24,9 +24,9 @@ to import `cases` directly. Store the resolved case as JSON alongside the
 implementation revision, actual operands and aliases, chosen path, solver
 and run results. `require_match` checks the **case** against its published
 definition and the other case, including the actual values. Keep JSON
-field types and number representations as published; key order is immaterial. Check the
-execution against the requested case independently. Use a new revision
-when changing a case's meaning or inputs.
+field types and number representations as published; key order is immaterial.
+Check the execution against the requested case independently. Use a new
+revision when changing a case's meaning or inputs.
 
 ## Choosing the boundary
 
@@ -36,8 +36,9 @@ auxiliary and occupied extents. A stage maps local tensor names to entry
 and exit identities. Its other names are local intermediates. Each identity
 denotes one logical tensor, even when used in multiple operand slots. Different
 identities are distinct even when equal in value. Convert each flat input
-**once** to FP64 in C order and reshape to `shape`; never create a new copy
-for a repeated operand. For example `G[m,s,P]` is at `(m*n+s)*a+P`.
+**once** to FP64 in C order and use that tensor's `shape`. For example,
+`case["inputs"]["G"]["shape"]` is `[n,n,a]` and `G[m,s,P]` is at
+`(m*n+s)*a+P`. Use that same array in every operand slot that names `G`.
 
 | Route | Entry → observable exit | Charge |
 |---|---|---|
@@ -60,7 +61,8 @@ the metric and preparing `X` are outside the measured stages. Input values
 for supplied `G` are fixture data, not a free transform on `full`.
 
 `compulsory_words` checks the published case and counts required input reads
-and output stores only for one sequential stage. It proves neither attainability nor the memory needed.
+and output stores only for one sequential stage. It proves neither
+attainability nor the memory needed.
 `S=8` is a comparison capacity in scalar words per rank; `M=null` means
 no RAM limit was specified. The default has one rank, supplied inputs,
 ordered reductions and no recomputation. `reduce` lists the reduction
