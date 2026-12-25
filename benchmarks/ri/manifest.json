@@ -1,0 +1,71 @@
+{
+  "revision": "dense-ri-v1",
+  "seed": 42,
+  "storage": {"scalar": "FP64", "bytes_per_word": 8, "layout": "dense C"},
+  "recomputation": false,
+  "reassociation": {"local": false, "auxiliary": true},
+  "local": {
+    "p": 1, "S": 8, "M": null, "fast_entry": "empty", "initial": "slow", "final": "slow",
+    "placement": "supplied", "replicated": [], "redistribution": "none",
+    "between_stages": "retain in slow memory; charge stores and subsequent reads; empty fast memory"
+  },
+  "auxiliary": {
+    "S": 8, "M": null, "fast_entry": "empty", "final": "Y on every rank",
+    "required": "G[:,:,start:stop] and complete D,C in each rank's slow memory"
+  },
+  "placement": {
+    "supplied": {"initial": "required placement", "replicated": ["D", "C"], "redistribution": "none"},
+    "charged": {"initial": "rank 0", "replicated": [], "redistribution": "charge scatter of G and replication of D,C"}
+  },
+  "repeat": {
+    "full": {"setup": "transform", "body": "iteration", "retain": ["G"], "invariant": ["B", "L"]},
+    "raw": {"body": "raw", "retain": ["B", "L", "X"], "invariant": ["B", "L", "X"]}
+  },
+  "second_iteration": {"D": "D2", "C": "C2", "Y": "Y2"},
+  "fixtures": {
+    "unit":      {"shape": [1, 1, 1], "kind": "integer"},
+    "odd":       {"shape": [3, 5, 2], "kind": "integer"},
+    "unequal":   {"shape": [4, 2, 3], "kind": "integer"},
+    "eight":     {"shape": [8, 8, 2], "kind": "integer"},
+    "symmetric": {"shape": [3, 5, 2], "kind": "symmetric"},
+    "rounding":  {"shape": [3, 5, 2], "kind": "rounding"}
+  },
+  "tolerances": {
+    "exact": {"atol": 0, "rtol": 0},
+    "rounding": {"atol": 1e-12, "rtol": 1e-12}
+  },
+  "axes": {
+    "B": "mnb", "L": "bp", "X": "cb", "G": "mnp", "D": "rs", "C": "is", "h": "mn",
+    "V": "p", "J": "mn", "H": "imp", "K2": "mn", "K": "mn", "Y": "mn", "F": "mn",
+    "Vb": "b", "W": "c", "U": "imb"
+  },
+  "operations": {
+    "G":  {"output": "G",  "inputs": ["B", "L"],  "einsum": "mnb,bp->mnp", "reduce": "b"},
+    "Vb": {"output": "Vb", "inputs": ["D", "B"],  "einsum": "rs,rsb->b",   "reduce": "rs"},
+    "W":  {"output": "W",  "inputs": ["X", "Vb"], "einsum": "cb,b->c",     "reduce": "b"},
+    "raw_J": {"output": "J", "inputs": ["B", "W"], "einsum": "mnc,c->mn", "reduce": "c"},
+    "U":  {"output": "U",  "inputs": ["C", "B"],  "einsum": "is,msb->imb", "reduce": "s"},
+    "raw_H": {"output": "H", "inputs": ["U", "L"], "einsum": "imb,bp->imp", "reduce": "b"},
+    "V":  {"output": "V",  "inputs": ["D", "G"],  "einsum": "rs,rsp->p",   "reduce": "rs"},
+    "J":  {"output": "J",  "inputs": ["G", "V"],  "einsum": "mnp,p->mn",   "reduce": "p"},
+    "H":  {"output": "H",  "inputs": ["C", "G"],  "einsum": "is,msp->imp", "reduce": "s"},
+    "K2": {"output": "K2", "inputs": ["H", "H"],  "einsum": "imp,inp->mn", "reduce": "pi"},
+    "K":  {"output": "K",  "inputs": ["K2"],      "expression": "0.5 * K2"},
+    "Y":  {"output": "Y",  "inputs": ["J", "K"],  "expression": "J - K"},
+    "F":  {"output": "F",  "inputs": ["h", "Y"],  "expression": "h + Y"}
+  },
+  "stages": {
+    "transform": {"inputs": ["B", "L"], "path": ["G"], "outputs": ["G"]},
+    "raw": {"inputs": ["B", "L", "X", "D", "C"], "path": ["Vb", "W", "raw_J", "U", "raw_H", "K2", "K", "Y"], "outputs": ["Y"]},
+    "TJ": {"inputs": ["G", "D"], "path": ["V", "J"], "outputs": ["J"]},
+    "TK": {"inputs": ["G", "C"], "path": ["H", "K2"], "outputs": ["K2"]},
+    "exchange": {"inputs": ["G", "C"], "path": ["H", "K2", "K"], "outputs": ["K"]},
+    "TJK": {"inputs": ["G", "D", "C"], "path": ["V", "J", "H", "K2"], "outputs": ["J", "K2"]},
+    "J": {"inputs": ["B", "D", "X"], "path": ["Vb", "W", "raw_J"], "outputs": ["J"]},
+    "K": {"inputs": ["B", "C", "L"], "path": ["U", "raw_H", "K2"], "outputs": ["K2"]},
+    "JK": {"inputs": ["B", "D", "X", "C", "L"], "path": ["Vb", "W", "raw_J", "U", "raw_H", "K2"], "outputs": ["J", "K2"]},
+    "pair": {"inputs": ["G", "D", "C"], "path": ["V", "J", "H", "K2", "K"], "outputs": ["J", "K"]},
+    "iteration": {"inputs": ["G", "D", "C"], "path": ["V", "J", "H", "K2", "K", "Y"], "outputs": ["Y"]},
+    "fock": {"inputs": ["G", "D", "C", "h"], "path": ["V", "J", "H", "K2", "K", "Y", "F"], "outputs": ["F"]}
+  }
+}

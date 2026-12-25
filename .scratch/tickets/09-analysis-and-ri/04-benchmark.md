@@ -5,9 +5,53 @@ versioned [case descriptions](../../specs/09-analysis-and-ri.md#benchmark-contra
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent
+**Status:** implemented on `ri_tjk_pilot` from `05b8357be19114c704e383df3cf647c14a092a2a`. Case revision [`dense-ri-v1`](../../../benchmarks/ri/manifest.json).
 
-- [ ] Start `ri_tjk_pilot` from a recorded base. Make case definitions consumable from all three tracks without importing the planner or either optional environment into the other.
-- [ ] Specify actual input identities, axes, scalar format, deterministic fixtures, policies, output set, stage entry and exit, distribution and charged placement. Distinguish T, supplied-G iteration, setup plus R iterations, raw route, diagnostic pair and optional h.
-- [ ] Demonstrate the manifest on unit, odd and unequal shapes and `(8,8,2)`. Independently derive one-output, two-output and Fock floors of 656, 720 and 720. Reject a comparison with a different observable set or different accounting boundary.
-- [ ] Record the case revision, generation and validation commands and an example matched pair here.
+- [x] Start `ri_tjk_pilot` from a recorded base. Make case definitions consumable from all three tracks without importing the planner or either optional environment into the other.
+- [x] Specify actual input identities, axes, scalar format, deterministic fixtures, policies, output set, stage entry and exit, distribution and charged placement. Distinguish T, supplied-G iteration, setup plus R iterations, raw route, diagnostic pair and optional h.
+- [x] Demonstrate the manifest on unit, odd and unequal shapes and `(8,8,2)`. Independently derive one-output, two-output and Fock floors of 656, 720 and 720. Reject a comparison with a different observable set or different accounting boundary.
+- [x] Record the case revision, generation and validation commands and an example matched pair here.
+
+## Decisions
+
+[Cases and fixtures](../../../benchmarks/ri/README.md) are plain data outside the installed package. The three agreed checks are reading a case, counting compulsory words and matching two contracts. Numerical kernels belong to [09/05](05-reference.md); measurements of what the pinned frontend actually builds belong to [09/07](07-upstream-paths.md).
+
+| Pinned source inspected | Decision and check |
+|---|---|
+| [`sdfg_gen`, lines 25–36](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/einsum_to_sdfg.py#L25-L36) | **Adopt** explicit arrays with per-axis extents. A uniform random extent hides axis swaps; `unequal` separates AO, auxiliary and occupied sizes. |
+| [`sdfg_gen`, lines 45–63](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/einsum_to_sdfg.py#L45-L63) | **Replace** `unique_arrays.index(arr)` as the definition of identity. Array equality does not establish shared storage. Retain the same `G` in three reads and both `H` operand slots on `K2`; test the ordered input names. |
+| [`deinsum`, lines 12–49](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap/deinsum.py#L12-L49) | **Adapt** a single expression and sample decomposition parameters into explicit stages and requested placements. A path in the manifest is supplied, not an observed upstream choice. Reject charged versus supplied placement. |
+
+## Reproduce
+
+From the repository root, Python 3.12.9, NumPy 2.2.3 for generation:
+
+```sh
+python benchmarks/ri/generate.py
+git diff --exit-code -- benchmarks/ri/fixtures.json
+python -BS -m unittest -v tests.test_ri_cases
+python -BS -m doctest benchmarks/ri/cases.py
+```
+
+Example matched pair: a pilot request and its independently loaded JSON copy for an isolated capture. This checks case identity only.
+
+```python
+import json
+from benchmarks.ri.cases import compulsory_words, load_case, require_match
+
+pilot = load_case("eight", "iteration")
+capture = json.loads(json.dumps(load_case("eight", "iteration")))
+require_match(pilot, capture)
+assert compulsory_words(pilot) == 656
+```
+
+| `(n,a,o)` | T | Iteration | Diagnostic pair | Fock |
+|---|---:|---:|---:|---:|
+| `(1,1,1)` | 3 | 4 | 5 | 5 |
+| `(3,5,2)` | 115 | 69 | 78 | 78 |
+| `(4,2,3)` | 68 | 76 | 92 | 92 |
+| `(8,8,2)` | 1,088 | 656 | 720 | 720 |
+
+These are compulsory scalar words with empty fast memory. At eight AOs the supplied `G,D,C` occupy `512+64+16=592` words. One `Y` adds 64 stores, whereas `J,K` add 128. Fock reads another 64 for `h` and stores 64 for `F`. The last two totals agree but [matching](../../../tests/test_ri_cases.py) rejects their different outputs. It also rejects `full` versus `iteration` despite their common `Y`.
+
+The scalar fixture gives `H = −1`, so `K2 = 1`, `K = 1/2` and `h = 1`. At `(3,5,2)` the first `H` is `−6` with `G[m,s,P]` versus `−3` with `G[s,m,P]`; the symmetric case agrees in both orientations. The inputs regenerated byte for byte. Direct sums checked supplied `G` and `X` for every fixture.
