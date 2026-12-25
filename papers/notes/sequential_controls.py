@@ -110,12 +110,12 @@ def gemm_two_below():
 
 
 def gemm_two_at():
-    """Measure GEMM 2^3 at six words, the exhaustive threshold: the family and the hand order attain the floor."""
+    """Measure GEMM 2^3 at six words, the exhaustive threshold: the family and the strict hand order attain the floor."""
     program = gemm(2, 2, 2)
     measured = strict_search(program, 6)
     measured["strict peak histogram"] = peak_histogram(program)
     trace = emit_moves_for_grouped_updates(program, [tuple(program.points("C"))])
-    measured["hand order (traffic, peak, updates)"] = replay(program, None, 6, trace, recomputation=False).cost
+    measured["strict hand order (traffic, peak, updates)"] = replay(program, None, 6, trace, recomputation=False).cost
     note_selection(measured, analyze_io(program, capacity=6))
     return measured
 
@@ -262,7 +262,7 @@ FROZEN: dict[str, dict] = {
         "strict legal orders": 2520,
         "strict searched order (traffic, peak, updates)": (12, 6, 8),
         "strict peak histogram": {6: 400, 7: 1544, 8: 504, 9: 72},
-        "hand order (traffic, peak, updates)": (12, 6, 8),
+        "strict hand order (traffic, peak, updates)": (12, 6, 8),
         "lower bound": 12,
         "selected order (traffic, peak, updates)": (12, 6, 8),
     },

@@ -20,10 +20,8 @@ from deinsum import (
     replay, tile_constants,
 )
 
-if __package__:
-    from .control_declarations import ritj
-else:  # Running the file directly puts the notes directory on the import path.
-    from control_declarations import ritj
+# This note is run as a file, which puts the notes directory on the import path.
+from control_declarations import ritj  # noqa: E402
 
 HALF = WorkCap.from_weights((Fraction(1, 2),) * 3)
 SQUARE = WorkCap.from_weights((Fraction(1), Fraction(1, 2)))

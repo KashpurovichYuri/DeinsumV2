@@ -55,3 +55,34 @@ class SequentialControlsTests(unittest.TestCase):
             measured = controls.measure([name])
         _, changes = controls.compare(measured, {name: controls.FROZEN[name]})
         self.assertEqual(changes, [(name, "pair tile's reduction cut, default rule", {"k": 4}, {"j": 2})])
+
+    def test_every_replay_under_the_strict_rule_is_labelled_strict(self):
+        measured = controls.gemm_two_at()
+        self.assertEqual([key for key in measured if key.endswith("(traffic, peak, updates)")], [
+            "strict searched order (traffic, peak, updates)",
+            "strict hand order (traffic, peak, updates)",
+            "selected order (traffic, peak, updates)",
+        ])
+
+    def test_a_control_no_longer_derived_still_counts_toward_the_frozen_total(self):
+        # The reference keeps one control while its frozen table keeps them all: the summary must say so.
+        kept = {"GEMM 1^3 at S=1": controls.CONTROLS["GEMM 1^3 at S=1"]}
+        output = StringIO()
+        with patch.dict(controls.CONTROLS, kept, clear=True), redirect_stdout(output):
+            status = controls.main(["sequential_controls.py"])
+        frozen = sum(len(values) for values in controls.FROZEN.values())
+        self.assertEqual(status, 1)
+        self.assertIn("MOVED  GEMM 2^3 at S=5 | lower bound | frozen 12 | now no longer derived", output.getvalue())
+        self.assertIn(f"3 of {frozen} quantities match the frozen controls.", output.getvalue())
+
+    def test_an_infeasible_update_is_named_apart_from_a_schedule_that_was_not_found(self):
+        # At one word the update itself cannot fit; that is not the outcome of a family that found no order.
+        measured = {}
+        self.assertIsNone(controls.note_selection(measured, analyze_io(gemm(1, 1, 1), capacity=1)))
+        self.assertEqual(measured["selected order (traffic, peak, updates)"], "Infeasible")
+
+    def test_an_unknown_control_is_refused_before_anything_is_measured(self):
+        with patch.object(controls, "measure") as measure:
+            with self.assertRaisesRegex(ValueError, "unknown control 'no such control'; this reference holds"):
+                controls.main(["sequential_controls.py", "no such control"])
+        measure.assert_not_called()
