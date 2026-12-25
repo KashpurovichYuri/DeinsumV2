@@ -6,7 +6,7 @@ new methods and schedules can be compared. [Spec 09](../../specs/09-analysis-and
 
 **Blocked by:** [09/01](01-streaming-axis.md), [09/02](02-proof-controls.md).
 
-**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`. The [follow-up](#review-follow-up) covers `03358fd...a8cc096`, including the closure records.
+**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`. The [follow-up](#review-follow-up) covers `03358fd...a8cc096`, including the closure records. A later one, `42f0ac0`, is on `ri_tjk_pilot` only.
 
 - [x] Pin the revision and environments. Reproduce the [README examples and suite](../../../README.md#run-the-examples), optional HiGHS checks and [full scans and replay tables](../../../papers/notes/strongest_budget.py) with `--all`. Explain deltas from `8cc2d2d` rather than editing old evidence.
 - [x] Preserve independent order counts, strict tiny witnesses, `8⁴,S=8` MTTKRP's 1,551 / 2,498 / conditional 3,212 at `X=19` for the last, 3,072 continuous reference and 5,248 replay. Include GEMM, fusion and RI-TJ on the same terms as the closure table.
@@ -129,6 +129,8 @@ The independent review of `03358fd...a8cc096` reproduced 85 matches at the origi
 The added 21 quantities are twelve materialized outcomes, two additional searched witnesses, the single-consumer premise for fusion, four RI-TJ box sequences, the closure cut's miss at 64 words and the second rule's short-extent cut.
 
 **Verification after review.** Python 3.12.9, SciPy 1.18.0, NumPy 2.2.3, `PYTHONPATH=src` with the package at `a8cc096`. The reference and shared declarations have Git blob prefixes `bf6465f` and `f08a680` respectively. All **287 tests** passed. The full scans and replay tables matched the pre-refinement run apart from timings. The reference matched **106 of 106**; the same files against `8cc2d2d` exited 1 with **102 of 106** and exactly the [four cut differences](#deltas-from-the-closure-table).
+
+**Second follow-up.** A later review of the notes found four values no test held; `42f0ac0` closes them. The summary total counts the quantities of a control the reference no longer derives. An update that cannot fit is named `Infeasible`, apart from a schedule the family did not find, and an unknown control is refused before anything is measured. The GEMM `2^3` control's hand order is replayed strictly and is now labelled `strict hand order`, in the measurement and in `FROZEN`; the number of quantities is unchanged. The rule argument of that control's replays is held by no value, because a declaration without an intermediate replays alike under both rules. `strongest_budget.py` keeps only the import its file run uses, since nothing imports it as a module. Python 3.12.9: all **312 tests** passed, the reference matched **106 of 106** in 181 seconds, and `strongest_budget.py --all` exited zero. No type checker ran.
 
 Repeat the controls, or compare another revision with them:
 

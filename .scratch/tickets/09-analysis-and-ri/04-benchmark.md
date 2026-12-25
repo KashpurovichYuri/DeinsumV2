@@ -5,7 +5,7 @@ versioned [case descriptions](../../specs/09-analysis-and-ri.md#benchmark-contra
 
 **Blocked by:** None.
 
-**Status:** closed after the [review follow-up](#review-follow-up) at `a8d8803` on `ri_tjk_pilot` from `05b8357be19114c704e383df3cf647c14a092a2a`. Use [`dense-ri-v2`](../../../benchmarks/ri/manifest.json). The original `dense-ri-v1` cases are at `b569133`.
+**Status:** closed after the [second review follow-up](#second-review) at `748cf5f` on `ri_tjk_pilot` from `05b8357be19114c704e383df3cf647c14a092a2a`. Use [`dense-ri-v2`](../../../benchmarks/ri/manifest.json). The original `dense-ri-v1` cases are at `b569133`.
 
 - [x] Start `ri_tjk_pilot` from a recorded base. Make case definitions consumable from all three tracks without importing the planner or either optional environment into the other.
 - [x] Specify actual input identities, axes, scalar format, deterministic fixtures, policies, output set, stage entry and exit, distribution and charged placement. Distinguish T, supplied-G iteration, setup plus R iterations, raw route, diagnostic pair and optional h.
@@ -86,3 +86,26 @@ Independent reviews covered `git diff 05b8357...300fae6`. The corrections are in
 **Revision check.** All 126 `dense-ri-v2` cases matched isolated reads and rejected their archived `dense-ri-v1` counterparts. Apart from the revision field, only `retain` changed, on the six single-stage raw cases. The fixture values and all four floor formulas agree with the archive. All 78 unlike route pairs at `eight` were rejected.
 
 All 296 tests passed with the full discovery command above. The nine benchmark tests passed with site packages disabled on Python 3.10 and 3.12. In a temporary copy, reversing the multi-output lists preserved the checks. At `rounding`'s first `G` value (`−0.2`), changing the supplied value by `1.1e-12` passed and `1.3e-12` failed at `G[0]`, bracketing the declared `1.2e-12` tolerance. The reader doctests, both Markdown examples, fixture regeneration and mypy also passed.
+
+## Second review
+
+Two further independent reviewers, one per axis, read `b569133..e8b6d4a`: the records, the corrections in `a8d8803` and the closure. An earlier pair, in the same sessions, had read `a8cc096..b569133`. The corrections below are in `748cf5f`.
+
+**Spec.** All four checkboxes held and every number in the records reproduced. `dense-ri-v2` differs from `dense-ri-v1` in the revision field and in `retain` on the six single-stage raw cases. The twelve floors of the small shapes were still retained by nothing, so the floor test is now driven from the table above.
+
+**Standards.** The follow-up was correct for what it claimed and did not close the earlier findings. Of the reviewer's single-value edits, 66 of 123 left the case tests green. Three were confirmed on the full suite: `recomputation` reversed, the layout check switched off, and the floors raised by one at the small shapes. The [tests](../../../tests/test_ri_cases.py) now hold the published contracts of the local, split, raw, transform, pair and Fock routes against literals, execute the reader's docstrings and the README block, and reach each of the reader's ten refusals.
+
+**Reader changes.** An identity that a later stage reads stays an observable when the last stage also stores it. The closed reader dropped it, and the [reduction controls](../../specs/09-analysis-and-ri.md#reduction-controls) need a consumed matrix to remain an output. All 126 published cases are identical to those of the closed reader. The floor's fast-memory clause was unreachable behind the publication check and is removed; the contract test pins `fast_entry`. The guide now states what the layout check compares, that the earlier ranks take the remainder of the auxiliary split, which fixture serves which purpose, and that `retain` here is carry-over in slow memory, not the glossary's retention in fast memory.
+
+Writing the literals corrected four assumptions about the reader, none a defect in it: the split distribution has no `between_stages` field, a single raw iteration also carries `invariant`, the earlier ranks take the remainder, and the conflict message names the definition it met first.
+
+| Check at `748cf5f` | Result |
+|---|---|
+| Python 3.12.9, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **308** passed. |
+| `python -EBS -m unittest tests.test_ri_cases` on Python 3.12.9, 3.10.20 and 3.10.22 | 21 passed on each: the tests, the reader's three docstrings and the README block. |
+| One single-value edit per copy of the tree | 117 of 117 caught; the five headline edits also by the full suite, and each refusal replaced by another exception by a named test. |
+| Every published case against the reader at `a8d8803` | 126 identical. |
+| `python benchmarks/ri/generate.py` | Fixtures regenerate byte for byte. |
+| Type checker | None ran: none is installed. |
+
+**Accepted as recorded.** The [matched example](#reproduce) checks case identity only and needs `benchmarks/` in the checkout, so it does not run on `main` as written. The layout check compares result subscripts across every route; a transposed raw layout, which [stage 14](../../plans/09-20.md#14--symmetry-and-layouts) may want, would need the raw result renamed or the check scoped to a path. The two record commits above carry different subjects and are left as committed.
