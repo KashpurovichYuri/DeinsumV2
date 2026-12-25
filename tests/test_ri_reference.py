@@ -1,4 +1,4 @@
-"""Check the dense RI reference: exact index sums against hand-worked values."""
+"""Check the dense RI reference: exact index sums against hand-worked values, then NumPy against both."""
 
 import doctest
 from fractions import Fraction
@@ -9,15 +9,22 @@ import unittest
 
 from benchmarks.ri import reference
 from benchmarks.ri.cases import load_case
-from benchmarks.ri.reference import index_sums
+from benchmarks.ri.reference import Mismatch, first_mismatch, index_sums, numpy_contractions
 
 ROOT = Path(__file__).resolve().parent.parent
 INTEGER_FIXTURES = ("unit", "odd", "unequal", "eight", "symmetric")
+ROUTES = ("transform", "raw", "TJ", "TK", "exchange", "TJK", "J", "K", "JK", "pair", "iteration", "fock", "full")
+try:
+    import numpy
+except ImportError:
+    numpy = None
 
 
 def load_tests(loader, tests, pattern):
-    """Add the reference's docstring examples to discovery."""
-    tests.addTests(doctest.DocTestSuite(reference))
+    """Add the reference's docstring examples to discovery, the NumPy one only where NumPy loads."""
+    for example in doctest.DocTestFinder().find(reference):
+        if example.examples and (numpy is not None or "numpy_contractions" not in example.name):
+            tests.addTest(doctest.DocTestCase(example))
     return tests
 
 
@@ -71,3 +78,66 @@ class IndexSumsTests(unittest.TestCase):
         )
         result = subprocess.run([sys.executable, "-EBS", "-c", script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+    def test_an_equation_this_reference_does_not_hold_is_refused_by_name(self):
+        case = load_case("odd")
+        case["stages"][0]["path"][0]["inputs"] = ["G"]
+        with self.assertRaisesRegex(ValueError, r"no equation in this reference for \('V', \('G',\)\)"):
+            index_sums(case)
+
+
+class FirstMismatchTests(unittest.TestCase):
+    def test_the_first_value_outside_the_declared_tolerance_is_named(self):
+        exact = [{"V": {"values": [Fraction(1, 2), Fraction(3, 4)]}, "Y": {"values": [Fraction(-7)]}}]
+        same = [{"V": {"values": [0.5, 0.75]}, "Y": {"values": [-7.0]}}]
+        self.assertIsNone(first_mismatch(exact, same, {"atol": 0, "rtol": 0}))
+        near = [{"V": {"values": [0.5 + 1e-13, 0.75]}, "Y": {"values": [-7.0]}}]
+        self.assertEqual(first_mismatch(exact, near, {"atol": 0, "rtol": 0}),
+                         Mismatch(stage=0, tensor="V", index=0, expected=Fraction(1, 2), actual=0.5 + 1e-13))
+        self.assertIsNone(first_mismatch(exact, near, {"atol": 1e-12, "rtol": 0}))
+
+    def test_the_relative_tolerance_scales_with_the_exact_value(self):
+        # |actual - expected| <= atol + rtol |expected|: an error of 4e-12 around 2 passes once rtol|expected| reaches 4e-12.
+        exact, actual = [{"K": {"values": [Fraction(2)]}}], [{"K": {"values": [2 + 4e-12]}}]
+        self.assertEqual(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 1e-12}).index, 0)
+        self.assertIsNone(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 2e-12}))
+
+    def test_a_missing_tensor_or_a_different_length_is_reported_before_any_value(self):
+        exact = [{"V": {"values": [Fraction(1, 2), Fraction(3, 4)]}}]
+        for given, mismatch in [
+            ([{}], Mismatch(stage=0, tensor="V", index=None, expected="derived", actual="not derived")),
+            ([{"V": {"values": [0.5]}}], Mismatch(stage=0, tensor="V", index=None, expected=2, actual=1)),
+            ([], Mismatch(stage=0, tensor=None, index=None, expected="derived", actual="not derived")),
+        ]:
+            with self.subTest(given=given):
+                self.assertEqual(first_mismatch(exact, given, {"atol": 0, "rtol": 0}), mismatch)
+
+
+@unittest.skipUnless(numpy is not None, "NumPy is not installed; the generator and the NumPy reference need it")
+class NumPyContractionsTests(unittest.TestCase):
+    def test_numpy_contractions_agree_with_index_sums_on_every_sequential_case(self):
+        compared = set()
+        for fixture in (*INTEGER_FIXTURES, "rounding"):
+            for route in ROUTES:
+                for iterations in ((1, 2) if route in ("full", "raw") else (1,)):
+                    with self.subTest(fixture=fixture, route=route, iterations=iterations):
+                        case = load_case(fixture, route, iterations=iterations)
+                        exact, contracted = index_sums(case), numpy_contractions(case)
+                        self.assertIsNone(first_mismatch(exact, contracted, case["arithmetic"]))
+                        compared.update(name for stage in exact for name in stage)
+        # G, V, J, H, K and Y are compared each on its own, with the raw intermediates and the Fock matrix.
+        self.assertLessEqual({"G", "V", "J", "H", "K2", "K", "Y", "Vb", "W", "U", "F"}, compared)
+
+    def test_the_declared_tolerances_hold_numpy_to_the_exact_sums_on_rounding_data(self):
+        case = load_case("rounding")
+        exact, contracted = index_sums(case), numpy_contractions(case)
+        self.assertIsNone(first_mismatch(exact, contracted, case["arithmetic"]))
+        # Without a tolerance NumPy's rounding shows against the exact sums, so the data is not exact.
+        self.assertEqual(first_mismatch(exact, contracted, {"atol": 0, "rtol": 0}).stage, 0)
+
+    def test_an_expression_this_reference_does_not_hold_is_refused_by_name(self):
+        case = load_case("odd")
+        case["stages"][0]["path"][4]["expression"] = "0.25 * K2"
+        with self.assertRaisesRegex(ValueError, r"no NumPy reading for the expression '0.25 \* K2'"):
+            numpy_contractions(case)

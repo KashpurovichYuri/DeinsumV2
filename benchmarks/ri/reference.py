@@ -1,13 +1,15 @@
-"""Check the dense RI equations on the published cases by exact index sums.
+"""Check the dense RI equations on the published cases: exact index sums, NumPy, and their comparison.
 
 ``index_sums`` evaluates Eqs. 6-10 of the RI paper as hand-written index loops in exact rational
-arithmetic, so every published fixture is exact and the standard library suffices. It imports
-neither NumPy nor the installed package. The equations follow Kashpurovich, Oleynichenko and
-Stegailov (2026).
+arithmetic, so every published fixture is exact and the standard library suffices.
+``numpy_contractions`` runs each case's declared subscripts and is the second reference.
+``first_mismatch`` applies a case's declared tolerance to two such records. Neither imports the
+installed package. The equations follow Kashpurovich, Oleynichenko and Stegailov (2026).
 """
 
 from fractions import Fraction
-from itertools import product
+from itertools import product, zip_longest
+from typing import NamedTuple
 
 
 def index_sums(case):
@@ -39,6 +41,84 @@ def index_sums(case):
             inputs[identity] = known[name]
         stages.append(sums)
     return stages
+
+
+def numpy_contractions(case):
+    """Run each stage's declared subscripts and labelled expressions with NumPy; return one record per stage.
+
+    The record has the form ``index_sums`` gives, with NumPy's values in place of exact ones.
+
+    >>> from benchmarks.ri.cases import load_case
+    >>> numpy_contractions(load_case("unit"))[0]["Y"]["values"]
+    [1.5]
+    """
+    import numpy as np  # the one reader here that needs NumPy
+
+    available = {identity: (tensor["axes"], np.array(tensor["values"], dtype=np.float64).reshape(tensor["shape"]))
+                 for identity, tensor in case["inputs"].items()}
+    stages = []
+    for stage in case["stages"]:
+        known = {name: available[identity] for name, identity in stage["inputs"].items()}
+        sums = {}
+        for op in stage["path"]:
+            operands = [known[name][1] for name in op["inputs"]]
+            if "einsum" in op:
+                axes = op["einsum"].split("->")[1]
+                result = np.einsum(op["einsum"], *operands)
+            elif op.get("expression") in EXPRESSIONS:
+                axes = known[op["inputs"][0]][0]
+                result = EXPRESSIONS[op["expression"]](*operands)
+            else:
+                raise ValueError(f"no NumPy reading for the expression {op.get('expression')!r}")
+            known[op["output"]] = axes, result
+            sums[op["output"]] = {"axes": axes, "shape": list(result.shape), "values": result.ravel().tolist()}
+        for name, identity in stage["outputs"].items():  # what a later stage may enter with
+            available[identity] = known[name]
+        stages.append(sums)
+    return stages
+
+
+EXPRESSIONS = {"0.5 * K2": lambda K2: 0.5 * K2, "J - K": lambda J, K: J - K, "h + Y": lambda h, Y: h + Y}
+
+
+class Mismatch(NamedTuple):
+    """Name where two records part: the stage and tensor, the value's flat index, or what one record lacks."""
+    stage: int
+    tensor: str | None
+    index: int | None
+    expected: object
+    actual: object
+
+
+def first_mismatch(expected, actual, arithmetic):
+    """Return the first value where ``actual`` leaves the declared tolerance around ``expected``, or None.
+
+    Both are records of stages, as ``index_sums`` and ``numpy_contractions`` give them. A value agrees
+    when ``|actual - expected| <= atol + rtol |expected|``. A stage or tensor that one record lacks
+    is reported before any value, with no index.
+
+    >>> exact = [{"V": {"values": [Fraction(1, 2)]}}]
+    >>> first_mismatch(exact, [{"V": {"values": [0.5]}}], {"atol": 0, "rtol": 0}) is None
+    True
+    >>> first_mismatch(exact, [{"V": {"values": [0.500000000002]}}], {"atol": 1e-12, "rtol": 0})
+    Mismatch(stage=0, tensor='V', index=0, expected=Fraction(1, 2), actual=0.500000000002)
+    >>> first_mismatch(exact, [{"V": {"values": [0.500000000002]}}], {"atol": 1e-11, "rtol": 0}) is None
+    True
+    """
+    atol, rtol = Fraction(arithmetic["atol"]), Fraction(arithmetic["rtol"])
+    for stage, (wanted, given) in enumerate(zip_longest(expected, actual)):
+        if wanted is None or given is None:
+            return Mismatch(stage, None, None, "derived", "not derived")
+        for name, tensor in wanted.items():
+            if name not in given:
+                return Mismatch(stage, name, None, "derived", "not derived")
+            values = given[name]["values"]
+            for index, (target, value) in enumerate(zip_longest(tensor["values"], values)):
+                if target is None or value is None:
+                    return Mismatch(stage, name, None, len(tensor["values"]), len(values))
+                if abs(Fraction(value) - target) > atol + rtol * abs(target):
+                    return Mismatch(stage, name, index, target, value)
+    return None
 
 
 def _transform(B, L, extents):
