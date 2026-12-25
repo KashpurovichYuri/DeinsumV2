@@ -46,11 +46,12 @@ retain their ticket paths under the aliases RI-01 through RI-08.
   (or `fusion`, `mttkrp`) and `python -m unittest discover -s tests -v`.
 - [`benchmarks/`](benchmarks/) holds versioned benchmark cases as plain data
   outside the installed package: a manifest of the requested paths and
-  contracts, the fixtures, and the generator that reproduces them. The pilot,
-  the package's tests and the isolated captures read one revision through the
-  standard library and import none of the others. Change a case's meaning or
-  inputs only under a new revision; numerical references and measurements
-  belong to their tickets.
+  contracts, the fixtures, the generator that reproduces them, and the
+  reference that evaluates the equations on them. The pilot, the package's
+  tests and the isolated captures read one revision through the standard
+  library and import none of the others. Change a case's meaning or inputs
+  only under a new revision; numerical results and measurements are recorded
+  in their tickets.
 - [`repro/upstream-soap/`](repro/upstream-soap/) reproduces the pinned upstream
   analysis on a remote server. It stays outside the installed package and needs its
   own environment; its solver is a seam with an open default.
