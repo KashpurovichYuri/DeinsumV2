@@ -5,7 +5,7 @@ versioned [case descriptions](../../specs/09-analysis-and-ri.md#benchmark-contra
 
 **Blocked by:** None.
 
-**Status:** implemented at `b569133` on `ri_tjk_pilot` from `05b8357be19114c704e383df3cf647c14a092a2a`. Case revision [`dense-ri-v1`](../../../benchmarks/ri/manifest.json).
+**Status:** closed after the [review follow-up](#review-follow-up) at `a8d8803` on `ri_tjk_pilot` from `05b8357be19114c704e383df3cf647c14a092a2a`. Use [`dense-ri-v2`](../../../benchmarks/ri/manifest.json). The original `dense-ri-v1` cases are at `b569133`.
 
 - [x] Start `ri_tjk_pilot` from a recorded base. Make case definitions consumable from all three tracks without importing the planner or either optional environment into the other.
 - [x] Specify actual input identities, axes, scalar format, deterministic fixtures, policies, output set, stage entry and exit, distribution and charged placement. Distinguish T, supplied-G iteration, setup plus R iterations, raw route, diagnostic pair and optional h.
@@ -46,7 +46,7 @@ from benchmarks.ri.cases import compulsory_words, load_case, require_match
 pilot = load_case("eight", "iteration")
 with tempfile.TemporaryDirectory() as isolated:
     for name in ("cases.py", "manifest.json", "fixtures.json"):
-        blob = subprocess.check_output(["git", "show", f"b569133:benchmarks/ri/{name}"])
+        blob = subprocess.check_output(["git", "show", f"a8d8803:benchmarks/ri/{name}"])
         (Path(isolated) / name).write_bytes(blob)
     script = 'import cases, json; print(json.dumps(cases.load_case("eight")))'
     capture = json.loads(subprocess.check_output([sys.executable, "-EBS", "-c", script], cwd=isolated))
@@ -67,10 +67,22 @@ The scalar fixture gives `H = −1`, so `K2 = 1`, `K = 1/2` and `h = 1`. At `(3,
 
 ## Verification
 
-Local review of `git diff 05b8357...b569133`. Both independent review sessions hit their usage limit before returning findings.
+Initial local review of `git diff 05b8357...b569133` (`dense-ri-v1`). The independent reviews subsequently covered the implementation and its verification record through `300fae6`.
 
 All 295 tests passed with `PYTHONPATH=src python -B -m unittest discover -s tests -v`. The eight case tests and reader doctests also passed with site packages disabled, as did both Markdown examples. `mypy --check-untyped-defs --explicit-package-bases benchmarks/ri tests/test_ri_cases.py` passed with mypy 2.5.0.
 
 **Standards.** The three operations have executable examples and the tests use their public results. The reader needs only the standard library. The reader guide now distinguishes the case extents `[n,a,o]` from the tensor shape `[n,n,a]` when reshaping `G`.
 
 **Spec.** All 126 published cases matched isolated reads: six fixtures, each with 13 routes, two additional repeated cases and six auxiliary placements. All 78 distinct pairs of the 13 single-rank routes at `eight` were rejected. The four floor formulas above were checked on every fixture. The case revision covers `R=1,2` for `full` and `raw`. The distributions are requested placements; [09/10](10-virtual-ranks.md) checks execution and communication.
+
+## Review follow-up
+
+Independent reviews covered `git diff 05b8357...300fae6`. The corrections are in `300fae6..a8d8803`.
+
+**Standards.** The [tests](../../../tests/test_ri_cases.py) now compare observable names without relying on dictionary order. They check direct sums with `atol + rtol |expected|`, zero for exact fixtures. Both design suggestions were adopted: one mapping resolves stage entry and exit identities, and contraction result subscripts define the storage axes. Changing the raw `H` result from `imp` to `mpi` in an isolated manifest now causes the reader to reject the conflict with transformed `H`.
+
+**Spec.** A single raw iteration had listed `B,L,X` as retained even though no stage followed it. `invariant` still identifies those inputs; `retain` now follows actual reuse across stages. For `raw` it is empty at `R=1` and lists `B,L,X` at `R=2`. For `full` it lists `G` at either count because transformation precedes iteration.
+
+**Revision check.** All 126 `dense-ri-v2` cases matched isolated reads and rejected their archived `dense-ri-v1` counterparts. Apart from the revision field, only `retain` changed, on the six single-stage raw cases. The fixture values and all four floor formulas agree with the archive. All 78 unlike route pairs at `eight` were rejected.
+
+All 296 tests passed with the full discovery command above. The nine benchmark tests passed with site packages disabled on Python 3.10 and 3.12. In a temporary copy, reversing the multi-output lists preserved the checks. At `rounding`'s first `G` value (`−0.2`), changing the supplied value by `1.1e-12` passed and `1.3e-12` failed at `G[0]`, bracketing the declared `1.2e-12` tolerance. The reader doctests, both Markdown examples, fixture regeneration and mypy also passed.
