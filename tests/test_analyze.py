@@ -10,7 +10,8 @@ from deinsum import (
     candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
-from tests.declarations import fan_out, ritj
+from papers.notes.control_declarations import four_axis, ritj
+from tests.declarations import fan_out
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -505,9 +506,7 @@ class AnalyzeIoTests(unittest.TestCase):
     def test_a_full_inner_side_preserves_the_cheaper_outer_partition(self):
         # At S=64 the four reduction sides tie at two. Holding the full 2×4 output box for all 64 steps needs
         # 80 words. Releasing it after each j fits in 48; omitting this order used to cost 344 instead of 296.
-        p = Program(dict(i=2, j=2, k=2, h=2, m=8, l=4), (
-            Statement(Access("v", "jhl"), Access("w", "kml"), Access("x", "jkhml"), ""),
-            Statement(Access("t", "ijkhm"), Access("x", "jkhml"), Access("u", "il"), "jkhm")), ("u",))
+        p = four_axis()
         rng = Random(42)
 
         def signed(*shape):
@@ -611,12 +610,14 @@ class AnalyzeIoTests(unittest.TestCase):
         # the selection attains them. At five no legal order can, and the family's best moves sixteen without computing twice.
         program = gemm(2, 2, 2)
         inputs = {"A": [[1, -2], [3, 4]], "B": [[5, -6], [7, 8]]}
-        for capacity, cost in ((5, (16, 4, 8)), (6, (12, 6, 8))):
+        for capacity, reads, peak in ((5, 12, 4), (6, 8, 6)):
             with self.subTest(capacity=capacity):
                 report = analyze_io(program, capacity)
                 self.assertEqual((report.lower_bound, report.certificate.claimed), (12, "compulsory floor"))
                 run = replay(program, inputs, capacity, report.candidate_trace(), report.recomputation)
-                self.assertEqual((run.outputs, run.cost), ({"C": [[-9, -22], [43, 14]]}, cost))
+                self.assertEqual(run.outputs, {"C": [[-9, -22], [43, 14]]})
+                # Only the four final stores: the extra loads at five words cannot be reloaded partial sums.
+                self.assertEqual((run.reads, run.writes, run.peak, run.updates), (reads, 4, peak, 8))
 
     def test_a_cut_and_its_compute_once_proof_depend_on_the_permission_for_that_product(self):
         # A permission about another tensor leaves the count about x covering every trace under the rule.

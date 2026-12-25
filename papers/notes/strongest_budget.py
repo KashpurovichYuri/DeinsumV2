@@ -16,9 +16,14 @@ from math import ceil, comb, exp, log
 from time import perf_counter
 
 from deinsum import (
-    BOX_SIDE, Access, BoxOrder, Program, Statement, WorkCap, analyze_io, least_cost, mttkrp, optimal_cover, phase_bound,
-    phase_bounds, recompute_x_in_box, replay, tile_constants,
+    BOX_SIDE, BoxOrder, WorkCap, analyze_io, least_cost, mttkrp, optimal_cover, phase_bound, phase_bounds, recompute_x_in_box,
+    replay, tile_constants,
 )
+
+if __package__:
+    from .control_declarations import ritj
+else:  # Running the file directly puts the notes directory on the import path.
+    from control_declarations import ritj
 
 HALF = WorkCap.from_weights((Fraction(1, 2),) * 3)
 SQUARE = WorkCap.from_weights((Fraction(1), Fraction(1, 2)))
@@ -121,9 +126,7 @@ def bijection_table():
     """Check Part C: a statement in bijection with one operand exceeds its floor only at three words, by the stated condition."""
     print("Part C. RI-TJ: V[p] = sum_ij E[p,i,j] D[i,j], then J[i,j] = sum_p E[p,i,j] V[p]")
     for p, n in [(2, 32), (4, 8), (5, 4), (5, 5), (8, 2), (8, 8), (17, 8), (32, 8), (32, 32)]:
-        program = Program({"p": p, "i": n, "j": n}, (
-            Statement(Access("E", "pij"), Access("D", "ij"), Access("V", "p"), "ij"),
-            Statement(Access("E", "pij"), Access("V", "p"), Access("J", "ij"), "p")), ("J",))
+        program = ritj(p, n)
         W = p * n * n
         floor = p * n * n + 2 * n * n
         predicted = max(floor, 3 * (ceil(Fraction(W, 2)) - 1) - p)

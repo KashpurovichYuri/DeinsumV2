@@ -11,7 +11,7 @@ from deinsum import (
     group_counts, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds,
     recompute_x_in_box, replay, schedule_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
-from tests.declarations import ritj
+from papers.notes.control_declarations import ritj
 
 
 class ProjectionBudgetTests(unittest.TestCase):

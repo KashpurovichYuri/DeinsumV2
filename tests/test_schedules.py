@@ -7,7 +7,8 @@ from deinsum import (
     Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
 )
-from tests.declarations import fan_out, ritj
+from papers.notes.control_declarations import ritj
+from tests.declarations import fan_out
 
 
 def points(trace):

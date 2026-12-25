@@ -69,9 +69,9 @@ class MttkrpTest(unittest.TestCase):
         data, expected = example(2, 2, 2, 2)
         result = min_capacity_at_compulsory_traffic(p)
         self.assertEqual((result.capacity, result.legal_orders), (11, 619518072549376))
-        for trace in [emit_moves_for_grouped_updates(p, [result.order]), schedule_in_statement_order(p)]:
-            run = replay(p, data, 11, trace)
-            self.assertEqual((run.outputs, run.reads, run.writes, run.peak), (expected, 16, 4, 11))
+        for trace in [emit_moves_for_grouped_updates(p, [result.order], recomputation=False), schedule_in_statement_order(p)]:
+            run = replay(p, data, 11, trace, recomputation=False)
+            self.assertEqual(run, Replay(expected, 16, 4, 11, 24))
         run = replay(p, data, 10, schedule_in_statement_order(p, release_between_statements=True))
         self.assertEqual((run.reads, run.writes, run.peak), (24, 12, 10))
 
@@ -96,9 +96,8 @@ class MttkrpTest(unittest.TestCase):
         program = mttkrp(2, 2, 2, 2)
         data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]],
                 "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
-        run = replay(program, data, 10, one_extra_read_witness(program))
-        self.assertEqual((run.reads, run.writes, run.peak), (17, 4, 10))
-        self.assertEqual(run.outputs, {"u": [[58, 39], [67, 49]]})
+        run = replay(program, data, 10, one_extra_read_witness(program), recomputation=False)
+        self.assertEqual(run, Replay({"u": [[58, 39], [67, 49]]}, 17, 4, 10, 24))
 
 
 class RecomputeBoxTest(unittest.TestCase):

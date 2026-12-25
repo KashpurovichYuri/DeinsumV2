@@ -6,7 +6,7 @@ new methods and schedules can be compared. [Spec 09](../../specs/09-analysis-and
 
 **Blocked by:** [09/01](01-streaming-axis.md), [09/02](02-proof-controls.md).
 
-**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`.
+**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`. The [follow-up](#review-follow-up) covers `03358fd...a8cc096`, including the closure records.
 
 - [x] Pin the revision and environments. Reproduce the [README examples and suite](../../../README.md#run-the-examples), optional HiGHS checks and [full scans and replay tables](../../../papers/notes/strongest_budget.py) with `--all`. Explain deltas from `8cc2d2d` rather than editing old evidence.
 - [x] Preserve independent order counts, strict tiny witnesses, `8⁴,S=8` MTTKRP's 1,551 / 2,498 / conditional 3,212 at `X=19` for the last, 3,072 continuous reference and 5,248 replay. Include GEMM, fusion and RI-TJ on the same terms as the closure table.
@@ -35,7 +35,7 @@ One module owns each responsibility, and the public interactions below, the name
 | Schedule | `schedules.py`, `kernels/` | `candidate_orders`, `StatementOrder`, `BoxOrder`, `BoxSequence`, `box_updates`, `makes_once`, `emit_moves_for_grouped_updates`, `least_cost`; `Report.candidate()`, `candidate_trace()`; the hand schedules | `tests/test_schedules.py`, `test_gemm.py`, `test_fusion.py`, `test_mttkrp.py` |
 | Replay | `replay.py` | `replay`, `Replay` | `tests/test_replay.py` |
 | Tiny search | `exact.py` | `min_capacity_at_compulsory_traffic`, `legal_orders`, `live_counts`, `peak_histogram` | `tests/test_exact.py`; `tests/test_fusion_orders.py`, whose histogram counts fusion's orders without the package's dependencies |
-| Commands and notes | `__main__.py`, `papers/notes/` | `python -m deinsum gemm`, `fusion`, `mttkrp`; `strongest_budget.py`, `product_projections.py`, `sequential_controls.py` | `tests/test_cli.py`, `tests/test_readme.py`, each program's own checks |
+| Commands and notes | `__main__.py`, `papers/notes/` | `python -m deinsum gemm`, `fusion`, `mttkrp`; `strongest_budget.py`, `product_projections.py`, `sequential_controls.py` | `tests/test_cli.py`, `tests/test_readme.py`, `tests/test_sequential_controls.py`, each program's own checks |
 
 ### Where a second proof joins
 
@@ -61,51 +61,46 @@ It leaves `candidate_orders`, `replay`, `CoverProposer` and `Program` alone, as 
 
 ## Controls
 
-[`papers/notes/sequential_controls.py`](../../../papers/notes/sequential_controls.py) derives 85 quantities of twelve controls through the public interface and compares each with its frozen value. Run it after an editable install; it takes about three minutes, or names controls to derive those alone. Each control is one declaration at one capacity. “Either” marks a control measured under the default rule and under the strict rule; where they differ, the bound is given under each. GEMM has no intermediate, so its two rules are the same empty mapping, and it is measured once. A replay is without values.
+[`papers/notes/sequential_controls.py`](../../../papers/notes/sequential_controls.py) compares **106 quantities across twelve controls**. Run it after an editable install, or pass quoted control names to check a subset. Each control is one declaration at one capacity `S` in scalar words. “Either” means the default and strict rules were measured separately. GEMM has no intermediates and is measured once.
 
-| Control | `S` | Rule | Applicable lower bound | Family's selection | Independent comparison |
-|---|---:|---|---|---|---|
-| GEMM `2³` | 5 | either | floor, 12 | 16 transfers in 4 words, 8 updates | |
-| GEMM `2³` | 6 | either | floor, 12 | 12 transfers in 6 words, 8 updates | 12 by the hand order at the exhaustive threshold of six words; 2,520 legal orders, 400 peaking at six |
-| GEMM `8³` | 8 | either | 374 at `X=19`, phase count of `C` | 576 transfers, peak 7, 512 updates | 368 at the reference budget `X=24`; the kernel tiler moves the same 576 at peak 8 |
-| Fusion `2³` | 6 | either | floor, 14 | 14 transfers, peak 6, 12 updates | 14 at the threshold of six words; 3,516 of 92,400 orders attain it; the hand schedule moves 14 at seven words |
-| MTTKRP `2⁴` | 10 | either | floor, 20 | 24 transfers, peak 10, 24 updates | 21 by the retained witness; the family misses by three |
-| MTTKRP `2⁴` | 11 | either | floor, 20 | 20 transfers, peak 11, 24 updates | 20 by the searched order at the threshold of eleven words |
-| MTTKRP `8⁴` | 8 | default | 1,551 at `X=19`, mixed count of `u` | 5,248 transfers, peak 7, 4,608 updates | conditional 3,212 at `X=19`, carried and claimed under no rule; continuous fused term 3,072; hand `4×1` order 5,312 with `x` permitted |
-| MTTKRP `8⁴` | 8 | `x` made once | 2,498 at `X=22`, phase count of `u` | 5,248 transfers, peak 7, 4,608 updates | hand `2×2` order 5,248 under every rule |
-| Dense RI-TJ, eight and eight | 3 | either | floor, 640 by default; 757 at `X=6` with `V` made once | 2,120 transfers, peak 3, 1,024 updates | |
-| Same | 4 | either | floor, 640 | 1,608 transfers, peak 4, 1,024 updates | with `V` made once the strongest term sits at `X=11`, below the floor |
-| MTTKRP `(8,2,8,8)` | 64 | either | floor, 272 | 464 transfers, peak 46, 1,152 updates | the cut order moves 896 in 46 words, 1,280 updates, under permission for `x`; the uncut supplied box moves 464 with `x` made once; the closure package's cut, `j` by two, moves 352 at peak 102 at any capacity and does not fit |
-| Four-axis reduction, `(2,2,2,2,8,4)` | 64 | either | floor, 216 | 296 transfers, peak 48, 768 updates, `j` in blocks of one | |
-| GEMM `1³` | 1 | either | | `Infeasible` | a phase holds one update at `X=3`; `A[0,0]`, `B[0,0]` and `C[0,0]` cannot coexist |
+Both schedule columns give **(transfers, peak words, executed updates)**. The materialized baseline is `report.fallback`: finish each statement in order, store its live results and release its words, under `recomputation=False`. It is independent of the family winner. A miss gives only the peak needed by that order. The program replays fitting schedules without numerical inputs.
 
-The compulsory floors of the two large controls are 192 and 704. The stopping rule's budgets and evaluation counts are [note 5's](../../../papers/notes/strongest_budget.py) and are not repeated here.
+| Control | `S` | Rule | Applicable lower bound | Strict materialized | Family's selection | Independent comparison |
+|---|---:|---|---|---|---|---|
+| GEMM `2³` | 5 | either | floor, 12 | miss, peak 6 | (16, 4, 8) | 12 reads and four final writes |
+| GEMM `2³` | 6 | either | floor, 12 | (12, 6, 8) | (12, 6, 8) | Strict search and hand order both attain 12; 400 of 2,520 strict orders peak at six |
+| GEMM `8³` | 8 | either | 374 at `X=19`, phase count of `C` | miss, peak 73 | (576, 7, 512) | 368 at reference budget `X=24`; the kernel tiler moves 576 at peak 8 |
+| Fusion `2³` | 6 | either | floor, 14 | (22, 4, 12) | (14, 6, 12) | 3,516 of 92,400 strict orders attain the threshold of six words; the hand schedule moves 14 at `S=7` |
+| MTTKRP `2⁴` | 10 | either | floor, 20 | (36, 10, 24) | (24, 10, 24) | Strict hand witness (21, 10, 24); the family misses the optimum by three |
+| MTTKRP `2⁴` | 11 | either | floor, 20 | (36, 10, 24) | (20, 11, 24) | Strict searched order attains 20 at the threshold of eleven words |
+| MTTKRP `8⁴` | 8 | default | 1,551 at `X=19`, mixed count of `u` | miss, peak 521 | (5248, 7, 4608) | 3,212 requires phase locality at `X=19`; continuous fused term 3,072; hand `4×1` order 5,312 with `x` permitted |
+| MTTKRP `8⁴` | 8 | `x` made once | 2,498 at `X=22`, phase count of `u` | miss, peak 521 | (5248, 7, 4608) | Hand `2×2` order 5,248 under every rule |
+| Dense RI-TJ, eight AOs and eight auxiliaries | 3 | either | 640 by default; 757 at `X=6` with `V` made once | miss, peak 66 | (2120, 3, 1024) | `V` in single-auxiliary boxes, then `J` in `1×1` AO boxes |
+| Same | 4 | either | floor, 640 | miss, peak 66 | (1608, 4, 1024) | `V` by two, then `J` in `1×2` boxes; strict strongest term below the floor at `X=11` |
+| MTTKRP `(8,2,8,8)` | 64 | either | floor, 272 | miss, peak 137 | (464, 46, 1152) | `k` by four with `x` permitted: (896, 46, 1280); uncut, compute-once: (464, 46, 1152). Closure cut: miss, peak 102 |
+| Four-axis reduction `(2,2,2,2,8,4)` | 64 | either | floor, 216 | miss, peak 258 | (296, 48, 768) | `j` in blocks of one |
+| GEMM `1³` | 1 | either | | miss, peak 3 | `Infeasible` | A phase holds one update at `X=3`; `A[0,0]`, `B[0,0]` and `C[0,0]` cannot coexist |
 
-**Retained by the reference alone.** These eleven quantities could change without any test failing: none is asserted, itself or by an equivalent statement.
+**Tiny optima.** The [prefix search](../../../src/deinsum/exact.py) counts strict orders. The reference replays its witness at the threshold with recomputation disabled. The [GEMM](../../../tests/test_gemm.py) and [fusion](../../../tests/test_fusion_orders.py) counts have independent enumeration checks. Fusion's threshold also applies under permission because `each_intermediate_feeds_one_consumer` holds on this declaration. The `619,518,072,549,376` orders of tiny MTTKRP are strict only. Each `x` has two readers: [separate exhaustion under permission](../../../tests/test_exact.py) rules out 20 transfers at ten words. Integrality and the [strict witnesses](../../../tests/test_mttkrp.py) therefore give optima of 21 and 20 under both rules at ten and eleven words respectively.
 
-- GEMM `8³` at eight words: the name of the claim, and the kernel tiler's updates. Its traffic and peak are asserted.
-- MTTKRP `8⁴` at eight words: the selection under the default rule and under the strict rule. The hand `2×2` order's cost is asserted, and selecting at that size is slow, so [09/01](01-streaming-axis.md) evidenced a selection by a cheaper legal witness.
-- Dense RI-TJ: the strongest term's budget under the strict rule at three words, and under either rule at four.
-- MTTKRP `(8,2,8,8)` at 64 words: the bound under the strict rule, the selection under either rule, and the closure package's cut.
-
-Every other quantity a test asserts, with or without signed data. The reference repeats those on purpose: the freeze is one table, and the suite does not run this program. The RI-TJ declaration is written here a third time, beside the tests' and note 5's; [09/04](04-benchmark.md) makes the cases shareable.
+**What to rerun.** The suite checks signed outputs and [how the comparison reports changes](../../../tests/test_sequential_controls.py). Run the reference itself for the whole table, including large-family selections and the budgets of applicable terms below the floor. The compulsory floors of GEMM `8³` and MTTKRP `8⁴` are 192 and 704. [Note 5](../../../papers/notes/strongest_budget.py) checks the stopping rule against full scans. The notes and tests share [the RI-TJ and four-axis declarations](../../../papers/notes/control_declarations.py).
 
 ### Deltas from the closure table
 
-The same program, run unchanged against the package at `8cc2d2d` (a `git archive` copy on `PYTHONPATH`), exits nonzero and names three of the 85 quantities. All three come from [09/01](01-streaming-axis.md); the other 82 match.
+The current program, run unchanged against the package at `8cc2d2d` (a `git archive` copy on `PYTHONPATH`), names four differences; 102 of 106 match. Each row below accounts for two differences, one per rule. The original freeze saw three because its short-extent tile kept only the last rule's cut. All changes come from [09/01](01-streaming-axis.md).
 
 | Quantity | At `8cc2d2d` | Frozen |
 |---|---|---|
-| Pair tile's reduction cut, MTTKRP `(8,2,8,8)`, 64 words | `j` by two: the whole extent, hence one block, the uncut box's own trace at peak 102, which does not fit | `k` by four |
+| Pair tile's reduction cut, MTTKRP `(8,2,8,8)`, 64 words, either rule | `j` by two: the whole extent, hence one block, the uncut box's own trace at peak 102, which does not fit | `k` by four |
 | Four-axis reduction, selected order's cut, either rule | `k` by two | `j` by one |
 
-Both four-axis orders move 296 transfers in 48 words. A cost alone would not show the change, so the cut is frozen as well.
+Both four-axis orders move 296 transfers in 48 words. A cost alone would not show the change, so the cut is frozen as well. The short-extent closure cut is replayed separately with `x` permitted at **`S=400`** (`program.total_words`): 352 transfers, peak 102, 1,280 updates. It has no traffic cost at `S=64`.
 
 Three further changes leave no frozen quantity moved:
 
 - **Evaluation counts.** `Stop.evaluated` counts only budgets at which a traffic term was computed ([09/02](02-proof-controls.md)). Its small probes moved; the note's published rows did not. `strongest_budget.py --all` prints the same tables from both packages.
 - **Explanations.** A group's explanation compares each term with the floor, states its applicability under the report's rule and keeps repeated projections distinct ([09/02](02-proof-controls.md)).
-- **The suite.** 262 tests became 284. [09/01](01-streaming-axis.md) added five tests and one docstring example, [09/02](02-proof-controls.md) fourteen tests, and this ticket's review follow-up two.
+- **The suite.** 262 tests became 284 at `f211290`. [09/01](01-streaming-axis.md) added five tests and one docstring example, [09/02](02-proof-controls.md) fourteen tests, and this ticket's initial review follow-up two.
 
 Every number of the [closure table](../08-analyze-io/04-shared-products.md#verification) is unchanged.
 
@@ -123,15 +118,29 @@ Implementation `858ba32`; follow-ups from the reviews `005d49f`, `a574d53` and `
 | [Pinned environment](../../../repro/upstream-soap/README.md), Python 3.10.22 with SymPy 1.9, NetworkX 2.8.8, NumPy 1.23.5 and opt_einsum 3.4.0, DaCe at its pin and unmodified, from `repro/upstream-soap`: `python -m unittest discover -s . -t . -p 'test_*.py'` | All **73** passed, including the live pinned checkout and the reference comparisons, which read the package's source by path. |
 | That interpreter, which has SciPy 1.14.1, from the repository root: `PYTHONPATH=src python -m unittest tests.test_solvers -v` | **3** passed, the HiGHS adapter among them. |
 
+### Review follow-up
+
+The independent review of `03358fd...a8cc096` reproduced 85 matches at the original freeze and the three differences at `8cc2d2d`. Two probes then changed a quantity without changing the comparison: `6145/2` became `3072`, and a default-only `j:2` cut disappeared when the strict report supplied `k:4`.
+
+**Standards.** The closure cut's miss and larger-capacity replay now have separate names. The strict search and its witnesses are labelled by rule. The [GEMM test](../../../tests/test_analyze.py) distinguishes 12 reads and four writes from a spill schedule with ten reads and six writes at the same cost. [MTTKRP](../../../tests/test_mttkrp.py) checks strict legality and 24 updates: duplicating the first product had preserved outputs, reads, writes and peak. The earlier list of quantities retained by the reference alone missed that case. The notes share declarations with the tests, preserve exact rational endpoints and count matches in the same pass that finds changes. The counts in the commit messages of `a574d53`, `f211290` and `a8cc096` remain part of the pinned history.
+
+**Spec.** The [table](#controls) now records the materialized baseline, the selected RI-TJ shapes and the short-extent tile under each rule. The reference reports `NoFit` or `Infeasible` in place of a selection cost and continues checking the other controls. It still rejects an illegal trace. The [comparison tests](../../../tests/test_sequential_controls.py) reproduce both silent changes and the loss of a fitting family. A removed quantity, including one in a removed control, counts as a difference in the summary.
+
+The added 21 quantities are twelve materialized outcomes, two additional searched witnesses, the single-consumer premise for fusion, four RI-TJ box sequences, the closure cut's miss at 64 words and the second rule's short-extent cut.
+
+**Verification after review.** Python 3.12.9, SciPy 1.18.0, NumPy 2.2.3, `PYTHONPATH=src` with the package at `a8cc096`. The reference and shared declarations have Git blob prefixes `bf6465f` and `f08a680` respectively. All **287 tests** passed. The full scans and replay tables matched the pre-refinement run apart from timings. The reference matched **106 of 106**; the same files against `8cc2d2d` exited 1 with **102 of 106** and exactly the [four cut differences](#deltas-from-the-closure-table).
+
 Repeat the controls, or compare another revision with them:
 
 ```sh
 python -m pip install -e .
 python -m unittest discover -s tests -v
 python papers/notes/strongest_budget.py --all
-python papers/notes/sequential_controls.py          # name controls to derive those alone
-git archive <revision> src/deinsum | tar -x -C <directory>
-PYTHONPATH=<directory>/src python papers/notes/sequential_controls.py
+python papers/notes/sequential_controls.py
+python papers/notes/sequential_controls.py 'MTTKRP 2^4 at S=10'
+archive=$(mktemp -d)
+git archive 8cc2d2d src/deinsum | tar -x -C "$archive"
+PYTHONPATH="$archive/src" python papers/notes/sequential_controls.py
 ```
 
 A quantity the program names has moved. Explain it in the ticket that caused it, and only then change `FROZEN`.
@@ -158,10 +167,10 @@ The range is `399d862...f211290`. Its first part, `90b13a3...fad88fe`, is [09/01
 | Finding | Closed by |
 |---|---|
 | “Both measured” was false for five rows marked “either” | `a574d53`: fusion and the short-extent control are measured under both rules; GEMM's two rules are the same empty mapping, and the record says so |
-| “Each quantity has a named test” was false for seven | `a574d53`: tests now assert the bounds 272 and 216 beside the streaming replays, and the tiny GEMM family at five and six words with signed data. The quantities the reference alone retains are [named](#controls) |
+| “Each quantity has a named test” was false for seven | `a574d53`: tests now assert the bounds 272 and 216 beside the streaming replays, and the tiny GEMM family at five and six words with signed data. See the [follow-up](#review-follow-up) for coverage of the hand witness |
 | The first and third boxes were ticked with no revision, environment or range recorded | this section |
 | The record overstated the code in four places | [Responsibilities](#responsibilities): the bounds functions never see the rule; the kernels' command functions import more; `claim` never reads `phase_local`; `supply_counts` and `resolve_rule` are not exported |
-| Quantities at another capacity or under a loose label | `a574d53`: the two supplied boxes replay at 64 words, the fusion hand schedule names its capacity, and the budget is named for the strongest applicable term. One order is replayed at any capacity, the closure package's cut, because it does not fit 64; `f211290` puts that in its quantity's name |
+| Quantities at another capacity or under a loose label | `a574d53`: the two supplied boxes replay at 64 words, the fusion hand schedule names its capacity, and the budget is named for the strongest applicable term. The closure cut's measurement at 400 words is distinguished from its miss at 64 in the [follow-up](#review-follow-up) |
 | Two numbers in the prose were retained by nothing | `a574d53` freezes the closure package's cut at 352 transfers and peak 102; the suite count is corrected |
 
 **Standards, second round, `03358fd...005d49f`.** Eight findings and eight judgement calls, closed in `a574d53` and `f211290` except where named:
@@ -173,7 +182,7 @@ The range is `399d862...f211290`. Its first part, `90b13a3...fad88fe`, is [09/01
 | “Budget of the claim” beside a claim of the floor | “budget of the strongest applicable term” |
 | `claimed` re-implements the certificate's cross-group maximum | `a574d53`: it checks the name against `certificate.claimed`; [the record](#where-a-second-proof-joins) says what it does and leaves a field on `Certificate` to 09/14 |
 | The same default-and-strict loop three times | `a574d53`: `RULES` and `under_both_rules`; `f211290`: one helper for a bound, its claim, the strongest term's budget and the selection |
-| The RI-TJ declaration is a third copy | left for [09/04](04-benchmark.md), as the record says |
+| The RI-TJ declaration is a third copy | deferred at closure; shared in the [follow-up](#review-follow-up) |
 | A frozen control dropped from the program was never reported, and the summary could miscount | `a574d53`: a full run reports it; the summary counts matches among derived quantities |
 | The status stayed “ready-for-agent” | set at closure |
 
@@ -183,9 +192,8 @@ The range is `399d862...f211290`. Its first part, `90b13a3...fad88fe`, is [09/01
 |---|---|
 | The tiny GEMM control still spanned two capacities, against “one declaration at one capacity” | `f211290`: split at the threshold |
 | “Either” said the two rules give the same figures; RI-TJ at three words gives 640 and 757 | the record says where they differ |
-| The list of quantities retained by the reference alone mixed two criteria, and miscounted | `f211290` adds the assertions that were cheap, fusion under the strict rule and RI-TJ at four words under the default; the record states one criterion and lists the eleven that remain |
-| The hand order that needs permission, and the order replayed at any capacity, did not say so in their quantities | `f211290` |
+| The list of quantities retained by the reference alone mixed two criteria, and miscounted | `f211290` added assertions for fusion under the strict rule and RI-TJ at four words under the default; the [follow-up](#review-follow-up) corrects the coverage claim |
+| The hand order that needs permission and the order replayed at a larger capacity did not say so in their quantities | `f211290`, with the latter capacity made explicit in the [follow-up](#review-follow-up) |
 | “Both reviewers re-ran the mutations”, true of one | corrected above |
 | The reviewed range left the roadmap commit and 09/01's records commit in neither part | corrected above |
 | The subject of the second follow-up promised both rules for every control, its body named a review round by ordinal, and “each side” meant below and at | the message was reworded without a change of tree, so that commit is `a574d53` |
-
