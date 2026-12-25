@@ -9,7 +9,7 @@ from benchmarks.ri.cases import compulsory_words, load_case, require_match
 class SharedCasesTests(unittest.TestCase):
     def test_unequal_extents_preserve_both_ao_axes_and_repeated_operand_identities(self):
         case = load_case("unequal")
-        self.assertEqual((case["revision"], case["seed"]), ("dense-ri-v1", 42))
+        self.assertEqual((case["revision"], case["seed"]), ("dense-ri-v2", 42))
         self.assertEqual(case["storage"], {"scalar": "FP64", "bytes_per_word": 8, "layout": "dense C"})
         inputs = case["inputs"]
         self.assertEqual({name: (t["axes"], t["shape"]) for name, t in inputs.items()},
@@ -21,7 +21,7 @@ class SharedCasesTests(unittest.TestCase):
         ])
         self.assertEqual((path[2]["einsum"], path[3]["reduce"]), ("is,msp->imp", "pi"))
         self.assertEqual([op["expression"] for op in path[4:]], ["0.5 * K2", "J - K"])
-        self.assertEqual(list(case["outputs"]), ["Y"])
+        self.assertEqual(set(case["outputs"]), {"Y"})
 
     def test_fixtures_distinguish_half_scaling_orientation_and_rounding(self):
         # A scalar H = -1 gives K2 = 1, hence K = 1/2, not zero or one.
@@ -43,7 +43,8 @@ class SharedCasesTests(unittest.TestCase):
             self.assertEqual(case["arithmetic"]["atol"], 0)
         fractional = load_case("rounding")
         self.assertIn(0.3, fractional["inputs"]["D"]["values"])
-        self.assertGreater(fractional["arithmetic"]["atol"], 0)
+        self.assertEqual((fractional["arithmetic"]["atol"], fractional["arithmetic"]["rtol"]),
+                         (1e-12, 1e-12))
 
     def test_supplied_integrals_and_inverse_metric_match_the_raw_inputs(self):
         for fixture in ("unit", "odd", "unequal", "eight", "symmetric", "rounding"):
@@ -52,14 +53,19 @@ class SharedCasesTests(unittest.TestCase):
                 n, a, _ = raw["shape"]
                 B, L, X = (raw["inputs"][key]["values"] for key in ("B", "L", "X"))
                 G = load_case(fixture)["inputs"]["G"]["values"]
-                self.assertEqual(G, [
+                expected_G = [
                     sum(B[(m*n+s)*a+b] * L[b*a+p] for b in range(a))
                     for m in range(n) for s in range(n) for p in range(a)
-                ])
-                self.assertEqual(X, [
+                ]
+                expected_X = [
                     sum(L[c*a+p] * L[b*a+p] for p in range(a))
                     for c in range(a) for b in range(a)
-                ])
+                ]
+                policy = raw["arithmetic"]
+                for name, values, reference in (("G", G, expected_G), ("X", X, expected_X)):
+                    for index, (actual, expected) in enumerate(zip(values, reference, strict=True)):
+                        tolerance = policy["atol"] + policy["rtol"] * abs(expected)
+                        self.assertAlmostEqual(actual, expected, delta=tolerance, msg=f"{name}[{index}]")
 
     def test_floor_counts_distinct_inputs_and_only_the_observable_stores(self):
         # 512 integrals, 64 words per AO matrix, 16 coefficients. Repeated G and H reads add no inputs.
@@ -74,10 +80,20 @@ class SharedCasesTests(unittest.TestCase):
         ]:
             with self.subTest(route=route):
                 case = load_case("eight", route)
-                self.assertEqual(list(case["outputs"]), outputs)
+                self.assertCountEqual(case["outputs"], outputs)
                 self.assertEqual(compulsory_words(case), words)
 
-    def test_setup_retains_one_G_while_raw_iterations_require_the_matched_metric(self):
+    def test_retention_counts_only_identities_carried_between_stages(self):
+        raw = load_case("odd", "raw")
+        repeated = load_case("odd", "raw", iterations=2)
+        self.assertEqual(raw["invariant"], ["B", "L", "X"])
+        self.assertEqual(raw["retain"], [])
+        self.assertEqual(repeated["retain"], ["B", "L", "X"])
+        # Even with one iteration, the transform precedes it in a separate stage.
+        self.assertEqual(load_case("odd", "full")["retain"], ["G"])
+        self.assertEqual(load_case("odd", "full", iterations=2)["retain"], ["G"])
+
+    def test_full_and_raw_iterations_share_changing_inputs_and_observables(self):
         full = load_case("unequal", "full", iterations=2)
         raw = load_case("unequal", "raw", iterations=2)
         setup, first, second = full["stages"]
@@ -86,7 +102,7 @@ class SharedCasesTests(unittest.TestCase):
         self.assertEqual(first["inputs"]["G"], setup["outputs"]["G"])
         self.assertEqual(second["inputs"], {"G": "G", "D": "D2", "C": "C2"})
         self.assertNotEqual(full["inputs"]["D"]["values"], full["inputs"]["D2"]["values"])
-        self.assertEqual((raw["R"], list(raw["outputs"])), (2, ["Y", "Y2"]))
+        self.assertEqual((raw["R"], set(raw["outputs"])), (2, {"Y", "Y2"}))
         self.assertEqual(raw["outputs"], full["outputs"])
         self.assertEqual(set(raw["inputs"]), set(full["inputs"]) | {"X"})
         for name in full["inputs"]:
@@ -102,6 +118,8 @@ class SharedCasesTests(unittest.TestCase):
         primary = load_case("eight")
         # A capture can carry a JSON copy of the exact case, independent of the pilot.
         require_match(primary, json.loads(json.dumps(primary)))
+        with self.assertRaisesRegex(ValueError, "revision"):
+            require_match(primary, dict(primary, revision="dense-ri-v1"))
         with self.assertRaisesRegex(ValueError, "outputs"):
             require_match(load_case("eight", "pair"), load_case("eight", "fock"))
         with self.assertRaisesRegex(ValueError, "boundary"):

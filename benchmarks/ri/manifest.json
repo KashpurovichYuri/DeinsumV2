@@ -1,5 +1,5 @@
 {
-  "revision": "dense-ri-v1",
+  "revision": "dense-ri-v2",
   "seed": 42,
   "storage": {"scalar": "FP64", "bytes_per_word": 8, "layout": "dense C"},
   "recomputation": false,
@@ -18,8 +18,8 @@
     "charged": {"initial": "rank 0", "replicated": [], "redistribution": "charge scatter of G and replication of D,C"}
   },
   "repeat": {
-    "full": {"setup": "transform", "body": "iteration", "retain": ["G"], "invariant": ["B", "L"]},
-    "raw": {"body": "raw", "retain": ["B", "L", "X"], "invariant": ["B", "L", "X"]}
+    "full": {"setup": "transform", "body": "iteration", "invariant": ["B", "L"]},
+    "raw": {"body": "raw", "invariant": ["B", "L", "X"]}
   },
   "second_iteration": {"D": "D2", "C": "C2", "Y": "Y2"},
   "fixtures": {
@@ -35,9 +35,8 @@
     "rounding": {"atol": 1e-12, "rtol": 1e-12}
   },
   "axes": {
-    "B": "mnb", "L": "bp", "X": "cb", "G": "mnp", "D": "rs", "C": "is", "h": "mn",
-    "V": "p", "J": "mn", "H": "imp", "K2": "mn", "K": "mn", "Y": "mn", "F": "mn",
-    "Vb": "b", "W": "c", "U": "imb"
+    "B": "mnb", "L": "bp", "X": "cb", "D": "rs", "C": "is", "h": "mn",
+    "K": "mn", "Y": "mn", "F": "mn"
   },
   "operations": {
     "G":  {"output": "G",  "inputs": ["B", "L"],  "einsum": "mnb,bp->mnp", "reduce": "b"},

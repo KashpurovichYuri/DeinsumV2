@@ -21,17 +21,18 @@ def load_case(fixture, route="iteration", *, iterations=1, ranks=1, placement="s
     """
     manifest = json.loads((HERE / "manifest.json").read_text())
     data = json.loads((HERE / "fixtures.json").read_text())
-    if manifest["revision"] != "dense-ri-v1" or manifest["revision"] != data["revision"]:
+    if manifest["revision"] != "dense-ri-v2" or manifest["revision"] != data["revision"]:
         raise ValueError("unsupported or mismatched RI revision")
     if fixture not in manifest["fixtures"] or route not in (manifest["stages"].keys() | manifest["repeat"].keys()):
         raise ValueError(f"unknown RI fixture or route: {fixture!r}, {route!r}")
     spec = manifest["fixtures"][fixture]
     n, a, o = spec["shape"]
     extents = dict(m=n, n=n, r=n, s=n, b=a, c=a, p=a, i=o)
+    storage_axes = _storage_axes(manifest)
 
     def tensor(name):
         """Describe a tensor's axes and shape in storage order."""
-        axes = manifest["axes"][name]
+        axes = storage_axes[name]
         return {"axes": axes, "shape": [extents[axis] for axis in axes]}
 
     repeat = manifest["repeat"].get(route, {})
@@ -41,22 +42,25 @@ def load_case(fixture, route="iteration", *, iterations=1, ranks=1, placement="s
     names.extend([repeat.get("body", route)] * iterations)
     values = data["fixtures"][fixture]
     stages, inputs, outputs = [], {}, {}
+    retained = set()
     for index, name in enumerate(names):
         stage = manifest["stages"][name]
         # A local path uses the same symbols each time; only its entry and exit identities change.
         rename = manifest["second_iteration"] if iterations == 2 and index == len(names) - 1 else {}
-        entry = {key: rename.get(key, key) for key in stage["inputs"]}
-        exit_ids = {key: rename.get(key, key) for key in stage["outputs"]}
+        entry = _identities(stage["inputs"], rename)
+        exit_ids = _identities(stage["outputs"], rename)
         for key, identity in entry.items():
-            if identity not in inputs and identity not in outputs:
-                inputs[identity] = dict(tensor(key), values=values[identity])
-                if len(values[identity]) != prod(inputs[identity]["shape"]):
-                    raise ValueError(f"{identity} values do not fill its declared shape")
+            if identity in inputs or identity in outputs:
+                retained.add(identity)
+                continue
+            inputs[identity] = dict(tensor(key), values=values[identity])
+            if len(values[identity]) != prod(inputs[identity]["shape"]):
+                raise ValueError(f"{identity} values do not fill its declared shape")
         for key, identity in exit_ids.items():
             outputs[identity] = tensor(key)
         path = [deepcopy(manifest["operations"][op]) for op in stage["path"]]
         stages.append(dict(name=name, inputs=entry, outputs=exit_ids, path=path))
-    for identity in repeat.get("retain", []):
+    for identity in retained:
         outputs.pop(identity, None)  # G crosses the stage boundary but is not a full-route observable.
     tolerance = manifest["tolerances"]["rounding" if spec["kind"] == "rounding" else "exact"]
     distribution = _distribution(manifest, route, a, ranks, placement)
@@ -65,10 +69,28 @@ def load_case(fixture, route="iteration", *, iterations=1, ranks=1, placement="s
         "revision": manifest["revision"], "seed": manifest["seed"], "storage": manifest["storage"],
         "fixture": fixture, "shape": spec["shape"], "kind": spec["kind"], "boundary": route,
         "distribution": distribution, "R": 0 if route == "transform" else iterations,
-        "retain": repeat.get("retain", []), "invariant": repeat.get("invariant", []),
+        "retain": sorted(retained), "invariant": repeat.get("invariant", []),
         "arithmetic": dict(tolerance, reassociation=reassociation), "recomputation": manifest["recomputation"],
         "inputs": inputs, "outputs": outputs, "stages": stages,
     }
+
+
+def _storage_axes(manifest):
+    """Derive contraction layouts from result subscripts, including G when supplied."""
+    axes = manifest["axes"].copy()
+    for op in manifest["operations"].values():
+        if "einsum" in op:
+            name = op["output"]
+            _, result = op["einsum"].split("->")
+            if name in axes and axes[name] != result:
+                raise ValueError(f"conflicting RI storage axes for {name}: {axes[name]} and {result}")
+            axes[name] = result
+    return axes
+
+
+def _identities(names, rename):
+    """Map stage-local tensor names to their identities in this iteration."""
+    return {name: rename.get(name, name) for name in names}
 
 
 def _distribution(manifest, route, auxiliaries, ranks, placement):

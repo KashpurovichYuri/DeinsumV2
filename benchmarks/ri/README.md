@@ -1,4 +1,4 @@
-# Dense RI cases · `dense-ri-v1`
+# Dense RI cases · `dense-ri-v2`
 
 Use the same inputs and accounting for the pilot, package and isolated
 upstream runs. The [manifest](manifest.json) names the requested path and
@@ -39,6 +39,10 @@ identities are distinct even when equal in value. Convert each flat input
 **once** to FP64 in C order and use that tensor's `shape`. For example,
 `case["inputs"]["G"]["shape"]` is `[n,n,a]` and `G[m,s,P]` is at
 `(m*n+s)*a+P`. Use that same array in every operand slot that names `G`.
+The result subscripts after `->` give each contraction's storage axes,
+including those of supplied `G`. Raw and transformed paths must agree on
+the axes of a shared result name. The manifest's `axes` table covers only
+tensors without a defining contraction.
 
 | Route | Entry → observable exit | Charge |
 |---|---|---|
@@ -54,8 +58,13 @@ identities are distinct even when equal in value. Convert each flat input
 
 `full` and `raw` support one or two iterations in this revision. The second
 uses `D2,C2` and produces `Y2`. Charge each stage separately with empty fast
-memory and final stores to slow memory. `retain` lists slow-memory data
-crossing stages. Changing `B` or `L` invalidates `G` and requires new setup;
+memory and final stores to slow memory. `invariant` names inputs assumed
+fixed across iterations. `retain` names data used again in a later stage:
+`full` carries `G` from T even for one iteration, while `raw` carries
+`B,L,X` only for two iterations. This corrects `dense-ri-v1`, which listed
+those three inputs as retained even for a single raw stage.
+
+Changing `B` or `L` invalidates `G` and requires new setup;
 changing `L` also requires a matching `X`. Generating integrals, factoring
 the metric and preparing `X` are outside the measured stages. Input values
 for supplied `G` are fixture data, not a free transform on `full`.
