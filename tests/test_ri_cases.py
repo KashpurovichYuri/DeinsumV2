@@ -13,6 +13,11 @@ from benchmarks.ri.cases import compulsory_words, load_case, require_match
 
 README = Path(__file__).resolve().parent.parent / "benchmarks" / "ri" / "README.md"
 
+
+def python_block(heading):
+    """Extract the first Python code block that follows a heading of the reader guide."""
+    return README.read_text().split(heading, 1)[1].split("```python", 1)[1].split("```", 1)[0]
+
 # The operations as Eqs. 8-10 and 6-7 print them, in the order each path requests them.
 TRANSFORM = [{"output": "G", "inputs": ["B", "L"], "einsum": "mnb,bp->mnp", "reduce": "b"}]
 COULOMB = [{"output": "V", "inputs": ["D", "G"], "einsum": "rs,rsp->p", "reduce": "rs"},
@@ -341,6 +346,8 @@ class SharedCasesTests(unittest.TestCase):
         self.assertEqual((sorted(case["outputs"]), case["retain"]), (["F", "J"], ["J", "K"]))
         self.assertEqual(sorted(case["inputs"]), ["C", "D", "G", "h"])
 
-    def test_readme_block_runs_as_printed(self):
-        block = README.read_text().split("```python", 1)[1].split("```", 1)[0]
-        exec(compile(block, str(README), "exec"), {})
+    def test_intro_block_runs_as_printed(self):
+        exec(compile(python_block("# Dense RI cases"), str(README), "exec"), {})
+
+    def test_reference_block_runs_as_printed(self):
+        exec(compile(python_block("## Reference values"), str(README), "exec"), {})

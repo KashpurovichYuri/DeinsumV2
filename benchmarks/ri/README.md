@@ -96,6 +96,35 @@ output. `supplied` starts there for inputs;
 separately. These cases permit regrouping for partial sums. They specify
 placement, not a collective or a communication count.
 
+## Reference values
+
+[reference.py](reference.py) evaluates the paper's equations on a case as written
+index loops, exactly for every fixture, with NumPy as a second opinion. It imports
+neither NumPy nor the installed package.
+
+```python
+from fractions import Fraction
+
+from benchmarks.ri.cases import load_case
+from benchmarks.ri.reference import index_sums
+
+sums, = index_sums(load_case("odd", "fock"))
+Y = sums["Y"]  # axes "mn": every exact value of the one observable, in C order
+assert Y["shape"] == [3, 3] and Y["values"][0] == Fraction(-179, 2)
+```
+
+`index_sums(case)` returns one record per stage, each mapping the tensors the
+stage's path names to their axes, shape and exact values. With
+`exchange="printed"` the second exchange factor of Eqs. 7 and 10 reads its
+integral with the AO indices exchanged, as the paper prints it; the shared
+reading is the default, and the two agree only on data symmetric in its AO
+indices. `numpy_contractions(case)` returns the same record from the case's
+declared subscripts and needs NumPy. `first_mismatch(expected, actual,
+arithmetic)` names the first value outside `atol + rtol |expected|`, or returns
+`None`. The [tests](../../tests/test_ri_reference.py) compare the two
+references; [09/05](../../.scratch/tickets/09-analysis-and-ri/05-reference.md)
+records the outcome.
+
 ## Reproducing the fixtures
 
 `unit`, `odd`, `unequal` and `eight` have shapes `(1,1,1)`, `(3,5,2)`,

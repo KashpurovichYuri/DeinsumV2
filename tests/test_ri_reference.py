@@ -86,6 +86,34 @@ class IndexSumsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"no equation in this reference for \('V', \('G',\)\)"):
             index_sums(case)
 
+    def test_the_exchange_as_printed_differs_from_the_shared_factor_only_on_nonsymmetric_data(self):
+        # Eqs. 7 and 10 print the second exchange factor with the integral's AO indices exchanged. The
+        # contract reads one integral the same way in both factors; the two agree when it is AO-symmetric.
+        for route in ("iteration", "raw"):
+            for fixture, equal in (("symmetric", True), ("odd", False)):
+                with self.subTest(route=route, fixture=fixture):
+                    case = load_case(fixture, route)
+                    shared, printed = index_sums(case), index_sums(case, exchange="printed")
+                    # Nothing before the exchange sum reads the second factor's orientation.
+                    self.assertEqual({name: tensor["values"] for name, tensor in printed[0].items()
+                                      if name not in ("K2", "K", "Y") and (route == "iteration" or name in ("Vb", "W", "U"))},
+                                     {name: tensor["values"] for name, tensor in shared[0].items()
+                                      if name not in ("K2", "K", "Y") and (route == "iteration" or name in ("Vb", "W", "U"))})
+                    self.assertEqual(printed[0]["K2"]["values"] == shared[0]["K2"]["values"], equal)
+        # On the nonsymmetric fixture the printed reading gives K2[0,0] = -8 where the shared factor gives 219.
+        self.assertEqual([index_sums(load_case("odd"), exchange="printed")[0]["K2"]["values"][0],
+                          index_sums(load_case("odd"))[0]["K2"]["values"][0]], [-8, 219])
+        with self.assertRaisesRegex(ValueError, "unknown exchange reading 'transposed'"):
+            index_sums(load_case("odd"), exchange="transposed")
+
+    def test_raw_routes_agree_with_transformed_when_the_metric_is_the_supplied_X(self):
+        # With G = B L and X = L Lᵀ, Eq. 6 gives Eq. 9 and Eq. 7 gives Eq. 10, exactly.
+        for fixture in (*INTEGER_FIXTURES, "rounding"):
+            with self.subTest(fixture=fixture):
+                raw, transformed = index_sums(load_case(fixture, "raw")), index_sums(load_case(fixture))
+                self.assertEqual([raw[0][name]["values"] for name in ("J", "K2", "K", "Y")],
+                                 [transformed[0][name]["values"] for name in ("J", "K2", "K", "Y")])
+
 
 class FirstMismatchTests(unittest.TestCase):
     def test_the_first_value_outside_the_declared_tolerance_is_named(self):
@@ -102,6 +130,8 @@ class FirstMismatchTests(unittest.TestCase):
         exact, actual = [{"K": {"values": [Fraction(2)]}}], [{"K": {"values": [2 + 4e-12]}}]
         self.assertEqual(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 1e-12}).index, 0)
         self.assertIsNone(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 2e-12}))
+        # The boundary is inside: an error equal to atol + rtol|expected| agrees.
+        self.assertIsNone(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [1.5]}}], {"atol": 0, "rtol": 0.5}))
 
     def test_a_missing_tensor_or_a_different_length_is_reported_before_any_value(self):
         exact = [{"V": {"values": [Fraction(1, 2), Fraction(3, 4)]}}]

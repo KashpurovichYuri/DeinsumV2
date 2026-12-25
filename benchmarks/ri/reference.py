@@ -12,16 +12,22 @@ from itertools import product, zip_longest
 from typing import NamedTuple
 
 
-def index_sums(case):
+def index_sums(case, *, exchange="shared"):
     """Sum each stage's equations by explicit index loops in exact arithmetic; return one record per stage.
 
-    A record maps each tensor the stage's path names to its axes, shape and flat exact values.
+    A record maps each tensor the stage's path names to its axes, shape and flat exact values. With
+    ``exchange="printed"`` the second exchange factor of Eqs. 7 and 10 reads its integral with the two
+    AO indices exchanged, as the paper prints it; the two readings agree only when that integral is
+    symmetric in its AO indices.
 
     >>> from benchmarks.ri.cases import load_case
     >>> sums, = index_sums(load_case("unit", "fock"))
     >>> [str(sums[name]["values"][0]) for name in ("V", "J", "H", "K2", "K", "Y", "F")]
     ['-2', '2', '-1', '1', '1/2', '3/2', '5/2']
     """
+    if exchange not in READINGS:
+        raise ValueError(f"unknown exchange reading {exchange!r}; this reference gives {READINGS}")
+    printed = exchange == "printed"
     extents, inputs = {}, {}
     for identity, tensor in case["inputs"].items():
         for axis, extent in zip(tensor["axes"], tensor["shape"]):
@@ -30,12 +36,20 @@ def index_sums(case):
     stages = []
     for stage in case["stages"]:
         known = {name: inputs[identity] for name, identity in stage["inputs"].items()}
+        second = {}  # the as-printed second exchange factor of each tensor computed so far
         sums = {}
         for op in stage["path"]:
             key = op["output"], tuple(op["inputs"])
             if key not in EQUATIONS:
                 raise ValueError(f"no equation in this reference for {key}")
-            sums[op["output"]] = tensor = EQUATIONS[key](*[known[name] for name in op["inputs"]], extents)
+            operands = [known[name] for name in op["inputs"]]
+            if printed and key in READS_INTEGRAL:
+                second[op["output"]] = _read(EQUATIONS[key](*operands, extents, transposed=True))
+            if printed and key == SQUARE:
+                operands[1] = second["H"]
+            sums[op["output"]] = tensor = EQUATIONS[key](*operands, extents)
+            if printed and key == RAW_FACTOR:
+                second["H"] = _read(EQUATIONS[key](second["U"], known["L"], extents))
             known[op["output"]] = _read(tensor)
         for name, identity in stage["outputs"].items():  # what a later stage may enter with
             inputs[identity] = known[name]
@@ -136,9 +150,16 @@ def _coulomb(G, V, extents):
     return _tensor("mn", extents, lambda m, n: sum(G(m=m, n=n, p=p) * V(p=p) for p in range(extents["p"])))
 
 
-def _exchange_factor(C, G, extents):
-    """Give H by Eq. 10 with one integral for both exchange reads: the contract's dense extension."""
-    return _tensor("imp", extents, lambda i, m, p: sum(C(i=i, s=s) * G(m=m, n=s, p=p) for s in range(extents["s"])))
+def _exchange_factor(C, G, extents, transposed=False):
+    """Give H by Eq. 10 with one integral for both exchange reads, the contract's dense extension.
+
+    ``transposed`` reads the integral as G[s,m,P], the orientation of the paper's second factor.
+    """
+    def value(i, m, p):
+        """Sum over the AO index the coefficient carries."""
+        integral = (lambda s: G(m=s, n=m, p=p)) if transposed else (lambda s: G(m=m, n=s, p=p))
+        return sum(C(i=i, s=s) * integral(s) for s in range(extents["s"]))
+    return _tensor("imp", extents, value)
 
 
 def _raw_metric(D, B, extents):
@@ -156,9 +177,16 @@ def _raw_coulomb(B, W, extents):
     return _tensor("mn", extents, lambda m, n: sum(B(m=m, n=n, b=c) * W(c=c) for c in range(extents["c"])))
 
 
-def _raw_exchange_factor(C, B, extents):
-    """Give U by Eq. 7 with one integral for both exchange reads: the contract's dense extension."""
-    return _tensor("imb", extents, lambda i, m, b: sum(C(i=i, s=s) * B(m=m, n=s, b=b) for s in range(extents["s"])))
+def _raw_exchange_factor(C, B, extents, transposed=False):
+    """Give U by Eq. 7 with one integral for both exchange reads, the contract's dense extension.
+
+    ``transposed`` reads the integral as B[s,m,b], the orientation of the paper's second factor.
+    """
+    def value(i, m, b):
+        """Sum over the AO index the coefficient carries."""
+        integral = (lambda s: B(m=s, n=m, b=b)) if transposed else (lambda s: B(m=m, n=s, b=b))
+        return sum(C(i=i, s=s) * integral(s) for s in range(extents["s"]))
+    return _tensor("imb", extents, value)
 
 
 def _transform_factor(U, L, extents):
@@ -194,6 +222,9 @@ EQUATIONS = {
     ("K2", ("H", "H")): _matrix_square, ("K", ("K2",)): _halve, ("Y", ("J", "K")): _subtract,
     ("F", ("h", "Y")): _add,
 }
+READS_INTEGRAL = {("H", ("C", "G")), ("U", ("C", "B"))}  # where the exchange readings exchange the AO indices
+SQUARE, RAW_FACTOR = ("K2", ("H", "H")), ("H", ("U", "L"))  # where the as-printed second factor is used, and continues
+READINGS = ("shared", "printed")
 
 
 def _tensor(axes, extents, value):
