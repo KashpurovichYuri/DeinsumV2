@@ -40,9 +40,11 @@ identities are distinct even when equal in value. Convert each flat input
 `case["inputs"]["G"]["shape"]` is `[n,n,a]` and `G[m,s,P]` is at
 `(m*n+s)*a+P`. Use that same array in every operand slot that names `G`.
 The result subscripts after `->` give each contraction's storage axes,
-including those of supplied `G`. Raw and transformed paths must agree on
-the axes of a shared result name. The manifest's `axes` table covers only
-tensors without a defining contraction.
+including those of supplied `G`. The reader refuses two operations that
+give one result different subscripts, on any route and even where the
+extents coincide. It does not compare an operand's subscripts or a layout
+that only one definition gives. The manifest's `axes` table covers only
+tensors without a defining contraction, and nothing checks those rows.
 
 | Route | Entry → observable exit | Charge |
 |---|---|---|
@@ -59,10 +61,13 @@ tensors without a defining contraction.
 `full` and `raw` support one or two iterations in this revision. The second
 uses `D2,C2` and produces `Y2`. Charge each stage separately with empty fast
 memory and final stores to slow memory. `invariant` names inputs assumed
-fixed across iterations. `retain` names data used again in a later stage:
-`full` carries `G` from T even for one iteration, while `raw` carries
-`B,L,X` only for two iterations. This corrects `dense-ri-v1`, which listed
-those three inputs as retained even for a single raw stage.
+fixed across iterations. `retain` names data kept in slow memory because a
+later stage reads it, not an intermediate kept in fast memory as the
+glossary's *retain* does: `full` carries `G` from T even for one iteration,
+while `raw` carries `B,L,X` only for two iterations. Carried data leaves the
+route's observables unless the last stage stores it too. This corrects
+`dense-ri-v1`, which listed those three inputs as retained even for a single
+raw stage.
 
 Changing `B` or `L` invalidates `G` and requires new setup;
 changing `L` also requires a matching `X`. Generating integrals, factoring
@@ -70,8 +75,12 @@ the metric and preparing `X` are outside the measured stages. Input values
 for supplied `G` are fixture data, not a free transform on `full`.
 
 `compulsory_words` checks the published case and counts required input reads
-and output stores only for one sequential stage. It proves neither
-attainability nor the memory needed.
+and output stores only for one sequential stage on one rank. It proves
+neither attainability nor the memory needed. Equal floors, as the diagnostic
+pair and the full Fock build have, imply neither equal liveness nor equal
+thresholds, and a one-output run does not promise one local accumulator.
+Until stage 11 declares coefficients and a signed result, compare the
+installed package only on the declarations it can express.
 `S=8` is a comparison capacity in scalar words per rank; `M=null` means
 no RAM limit was specified. The default has one rank, supplied inputs,
 ordered reductions and no recomputation. `reduce` lists the reduction
@@ -80,8 +89,9 @@ The shared `H` uses `G[m,s,P]` even on nonsymmetric data. Only the `K` step
 applies the half factor. Expressions are labels, not executable code.
 
 For `iteration`, `ranks=2,3,4` selects the auxiliary split: each half-open
-`G_slices[r]` is a range of `P`, possibly empty. Each rank needs complete
-`D,C` and must receive the full output. `supplied` starts there for inputs;
+`G_slices[r]` is a range of `P`, possibly empty, and the earlier ranks take
+the remainder. Each rank needs complete `D,C` and must receive the full
+output. `supplied` starts there for inputs;
 `charged` starts all inputs at rank zero and charges scatter and replication
 separately. These cases permit regrouping for partial sums. They specify
 placement, not a collective or a communication count.
@@ -94,8 +104,11 @@ The generator draws `B` in `[-1,1]`, then `D,C,h,D2,C2` in `[-3,3]`;
 an all-zero `h` gets `h[0,0]=1`. Unit lower bidiagonal `L` has subdiagonal
 `−1`, keeping `G=B L` and `X=L Lᵀ` in range. `symmetric` mirrors the
 upper AO triangles of the odd fixture before transformation. `rounding`
-divides its nonsymmetric draws by ten before transformation. Compare exact
-cases with zero tolerance and the latter with
+divides its nonsymmetric draws by ten before transformation. `odd` is the
+nonsymmetric orientation discriminator, `symmetric` its physically symmetric
+control, `unit` the odd unscaled exchange sum with a nonzero `h`, and
+`rounding` the nonexact data. Compare exact cases with zero tolerance and
+the latter with
 `|actual − expected| ≤ atol + rtol |expected|`, both tolerances `1e-12`.
 Tolerance for a numerical check does not grant reassociation.
 

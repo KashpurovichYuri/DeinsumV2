@@ -60,8 +60,10 @@ def load_case(fixture, route="iteration", *, iterations=1, ranks=1, placement="s
             outputs[identity] = tensor(key)
         path = [deepcopy(manifest["operations"][op]) for op in stage["path"]]
         stages.append(dict(name=name, inputs=entry, outputs=exit_ids, path=path))
-    for identity in retained:
-        outputs.pop(identity, None)  # G crosses the stage boundary but is not a full-route observable.
+    final = set(stages[-1]["outputs"].values())
+    for identity in retained - final:
+        # Carried to a later stage: not an observable unless the last stage stores it too.
+        outputs.pop(identity, None)
     tolerance = manifest["tolerances"]["rounding" if spec["kind"] == "rounding" else "exact"]
     distribution = _distribution(manifest, route, a, ranks, placement)
     reassociation = manifest["reassociation"]["local" if ranks == 1 else "auxiliary"]
@@ -76,7 +78,11 @@ def load_case(fixture, route="iteration", *, iterations=1, ranks=1, placement="s
 
 
 def _storage_axes(manifest):
-    """Derive contraction layouts from result subscripts, including G when supplied."""
+    """Derive each contraction's storage axes from its result subscripts and refuse a second definition that differs.
+
+    This compares result subscripts only, across every route: an operand's subscripts and a layout that
+    one definition gives are not compared.
+    """
     axes = manifest["axes"].copy()
     for op in manifest["operations"].values():
         if "einsum" in op:
@@ -115,8 +121,9 @@ def compulsory_words(case):
     """
     _require_published(case)
     distribution = case["distribution"]
-    if distribution["p"] != 1 or distribution["fast_entry"] != "empty" or len(case["stages"]) != 1:
-        raise ValueError("the floor requires one sequential stage with empty fast memory")
+    # The published distribution fixes fast memory empty at entry; the check above holds the record to it.
+    if distribution["p"] != 1 or len(case["stages"]) != 1:
+        raise ValueError("the floor requires one sequential stage on one rank")
     return sum(prod(tensor["shape"]) for side in ("inputs", "outputs") for tensor in case[side].values())
 
 
