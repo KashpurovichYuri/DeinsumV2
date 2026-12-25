@@ -133,6 +133,14 @@ class FirstMismatchTests(unittest.TestCase):
         # The boundary is inside: an error equal to atol + rtol|expected| agrees.
         self.assertIsNone(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [1.5]}}], {"atol": 0, "rtol": 0.5}))
 
+    def test_a_value_that_is_not_a_finite_number_is_a_mismatch(self):
+        # An implementation that produced NaN or infinity has left the tolerance, whatever the exact value.
+        exact = [{"V": {"values": [Fraction(1, 2)]}}]
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                self.assertEqual(first_mismatch(exact, [{"V": {"values": [value]}}], {"atol": 1e-12, "rtol": 1e-12}),
+                                 Mismatch(stage=0, tensor="V", index=0, expected=Fraction(1, 2), actual=value))
+
     def test_a_missing_tensor_or_a_different_length_is_reported_before_any_value(self):
         exact = [{"V": {"values": [Fraction(1, 2), Fraction(3, 4)]}}]
         for given, mismatch in [

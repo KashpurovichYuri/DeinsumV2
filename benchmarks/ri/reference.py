@@ -18,7 +18,8 @@ def index_sums(case, *, exchange="shared"):
     A record maps each tensor the stage's path names to its axes, shape and flat exact values. With
     ``exchange="printed"`` the second exchange factor of Eqs. 7 and 10 reads its integral with the two
     AO indices exchanged, as the paper prints it; the two readings agree only when that integral is
-    symmetric in its AO indices.
+    symmetric in its AO indices. A case split over several ranks gives the sums of the whole problem;
+    its slices and placement are not used.
 
     >>> from benchmarks.ri.cases import load_case
     >>> sums, = index_sums(load_case("unit", "fock"))
@@ -60,7 +61,8 @@ def index_sums(case, *, exchange="shared"):
 def numpy_contractions(case):
     """Run each stage's declared subscripts and labelled expressions with NumPy; return one record per stage.
 
-    The record has the form ``index_sums`` gives, with NumPy's values in place of exact ones.
+    The record has the form ``index_sums`` gives, with NumPy's values in place of exact ones. As
+    there, a case split over several ranks gives the values of the whole problem.
 
     >>> from benchmarks.ri.cases import load_case
     >>> numpy_contractions(load_case("unit"))[0]["Y"]["values"]
@@ -130,7 +132,11 @@ def first_mismatch(expected, actual, arithmetic):
             for index, (target, value) in enumerate(zip_longest(tensor["values"], values)):
                 if target is None or value is None:
                     return Mismatch(stage, name, None, len(tensor["values"]), len(values))
-                if abs(Fraction(value) - target) > atol + rtol * abs(target):
+                try:
+                    outside = abs(Fraction(value) - target) > atol + rtol * abs(target)
+                except (ValueError, OverflowError):  # NaN or infinity has no distance from the exact value
+                    outside = True
+                if outside:
                     return Mismatch(stage, name, index, target, value)
     return None
 
