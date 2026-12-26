@@ -79,7 +79,6 @@ class IndexSumsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-EBS", "-c", script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-
     def test_an_equation_this_reference_does_not_hold_is_refused_by_name(self):
         case = load_case("odd")
         case["stages"][0]["path"][0]["inputs"] = ["G"]
@@ -95,14 +94,17 @@ class IndexSumsTests(unittest.TestCase):
                     case = load_case(fixture, route)
                     shared, printed = index_sums(case), index_sums(case, exchange="printed")
                     # Nothing before the exchange sum reads the second factor's orientation.
-                    self.assertEqual({name: tensor["values"] for name, tensor in printed[0].items()
-                                      if name not in ("K2", "K", "Y") and (route == "iteration" or name in ("Vb", "W", "U"))},
-                                     {name: tensor["values"] for name, tensor in shared[0].items()
-                                      if name not in ("K2", "K", "Y") and (route == "iteration" or name in ("Vb", "W", "U"))})
+                    before = [name for name in shared[0] if name not in ("K2", "K", "Y")
+                              and (route == "iteration" or name in ("Vb", "W", "U"))]
+                    self.assertEqual([printed[0][name]["values"] for name in before],
+                                     [shared[0][name]["values"] for name in before])
                     self.assertEqual(printed[0]["K2"]["values"] == shared[0]["K2"]["values"], equal)
-        # On the nonsymmetric fixture the printed reading gives K2[0,0] = -8 where the shared factor gives 219.
-        self.assertEqual([index_sums(load_case("odd"), exchange="printed")[0]["K2"]["values"][0],
-                          index_sums(load_case("odd"))[0]["K2"]["values"][0]], [-8, 219])
+        # On the nonsymmetric fixture the printed reading gives K2[0,0] = -8 where the shared factor gives 219,
+        # and off the diagonal K2[0,1] = -169 and K2[1,0] = 26: which factor comes first is visible.
+        printed, shared = index_sums(load_case("odd"), exchange="printed"), index_sums(load_case("odd"))
+        self.assertEqual([printed[0]["K2"]["values"][index] for index in (0, 1, 3)],
+                         [-8, -169, 26])
+        self.assertEqual(shared[0]["K2"]["values"][0], 219)
         with self.assertRaisesRegex(ValueError, "unknown exchange reading 'transposed'"):
             index_sums(load_case("odd"), exchange="transposed")
 
@@ -132,6 +134,10 @@ class FirstMismatchTests(unittest.TestCase):
         self.assertIsNone(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 2e-12}))
         # The boundary is inside: an error equal to atol + rtol|expected| agrees.
         self.assertIsNone(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [1.5]}}], {"atol": 0, "rtol": 0.5}))
+        # The relative part scales with the exact value, not with the value under test, and the two keep their roles.
+        wider = [{"K": {"values": [Fraction(4)]}}]
+        self.assertEqual(first_mismatch(wider, [{"K": {"values": [4 + 7e-12]}}], {"atol": 2e-12, "rtol": 1e-12}).index, 0)
+        self.assertEqual(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [2.5]}}], {"atol": 0, "rtol": 1}).index, 0)
 
     def test_a_value_that_is_not_a_finite_number_is_a_mismatch(self):
         # An implementation that produced NaN or infinity has left the tolerance, whatever the exact value.
@@ -163,16 +169,33 @@ class NumPyContractionsTests(unittest.TestCase):
                         case = load_case(fixture, route, iterations=iterations)
                         exact, contracted = index_sums(case), numpy_contractions(case)
                         self.assertIsNone(first_mismatch(exact, contracted, case["arithmetic"]))
+                        self.assertEqual([(name, tensor["axes"], tensor["shape"]) for stage in exact for name, tensor in stage.items()],
+                                         [(name, tensor["axes"], tensor["shape"]) for stage in contracted for name, tensor in stage.items()])
                         compared.update(name for stage in exact for name in stage)
         # G, V, J, H, K and Y are compared each on its own, with the raw intermediates and the Fock matrix.
         self.assertLessEqual({"G", "V", "J", "H", "K2", "K", "Y", "Vb", "W", "U", "F"}, compared)
 
-    def test_the_declared_tolerances_hold_numpy_to_the_exact_sums_on_rounding_data(self):
+    def test_without_a_tolerance_numpy_rounding_shows_against_the_exact_sums(self):
+        # The declared tolerance covers NumPy's rounding on this fixture. With none, the sums are no longer equal
+        # and the first disagreement is located.
         case = load_case("rounding")
-        exact, contracted = index_sums(case), numpy_contractions(case)
-        self.assertIsNone(first_mismatch(exact, contracted, case["arithmetic"]))
-        # Without a tolerance NumPy's rounding shows against the exact sums, so the data is not exact.
-        self.assertEqual(first_mismatch(exact, contracted, {"atol": 0, "rtol": 0}).stage, 0)
+        mismatch = first_mismatch(index_sums(case), numpy_contractions(case), {"atol": 0, "rtol": 0})
+        self.assertEqual((mismatch.stage, mismatch.tensor, mismatch.index, float(mismatch.expected)), (0, "V", 0, -0.08))
+
+    def test_a_case_split_over_ranks_gives_the_values_of_the_whole_problem(self):
+        # Slices and placement are not the reference's to execute: the record is the one-rank one.
+        for placement in ("supplied", "charged"):
+            with self.subTest(placement=placement):
+                split = load_case("odd", ranks=3, placement=placement)
+                self.assertEqual(index_sums(split), index_sums(load_case("odd")))
+                self.assertEqual(numpy_contractions(split), numpy_contractions(load_case("odd")))
+
+    def test_the_supplied_inverse_metric_is_read_by_its_declared_axes(self):
+        # Every fixture supplies X = L Lᵀ, symmetric, so none can tell X[c,b] from X[b,c].
+        case = load_case("odd", "raw")
+        X = case["inputs"]["X"]
+        X["values"] = [value + 1 for value in range(len(X["values"]))]
+        self.assertIsNone(first_mismatch(index_sums(case), numpy_contractions(case), case["arithmetic"]))
 
     def test_an_expression_this_reference_does_not_hold_is_refused_by_name(self):
         case = load_case("odd")

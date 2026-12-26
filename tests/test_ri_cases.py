@@ -322,6 +322,7 @@ class SharedCasesTests(unittest.TestCase):
         for refusal, message, request in [
             ("a second iteration of another route", "second iteration", lambda: load_case("odd", "TJ", iterations=2)),
             ("a third iteration", "second iteration", lambda: load_case("odd", "full", iterations=3)),
+            ("no iteration", "second iteration", lambda: load_case("odd", "full", iterations=0)),
             ("a boolean iteration count", "second iteration", lambda: load_case("odd", "full", iterations=True)),
             ("a fifth rank", "one to four ranks", lambda: load_case("odd", ranks=5)),
             ("no rank at all", "one to four ranks", lambda: load_case("odd", ranks=0)),
@@ -360,6 +361,8 @@ class SharedCasesTests(unittest.TestCase):
                  reading, "conflicting RI storage axes for H: mpi and imp"),
                 ("values short of a shape",
                  [("fixtures.json", lambda data: data["fixtures"]["odd"]["D"].pop())], reading, "D values do not fill"),
+                ("a value beyond a shape",
+                 [("fixtures.json", lambda data: data["fixtures"]["odd"]["D"].append(0))], reading, "D values do not fill"),
                 ("fast memory not empty at entry",
                  [("manifest.json", lambda data: data["local"].update(fast_entry="dirty"))],
                  floor, "one sequential stage with empty fast memory"),

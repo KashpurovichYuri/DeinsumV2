@@ -58,12 +58,15 @@ class SequentialControlsTests(unittest.TestCase):
 
     def test_every_replay_under_the_strict_rule_is_labelled_strict(self):
         measured = controls.gemm_two_at()
-        self.assertEqual(measured, controls.FROZEN["GEMM 2^3 at S=6"])
         self.assertEqual([key for key in measured if key.endswith("(traffic, peak, updates)")], [
             "strict searched order (traffic, peak, updates)",
             "strict hand order (traffic, peak, updates)",
             "selected order (traffic, peak, updates)",
         ])
+
+    def test_the_relabelled_control_matches_its_frozen_values(self):
+        # A value moved in the measurement or in the table is seen here, not only by the reference's own run.
+        self.assertEqual(controls.gemm_two_at(), controls.FROZEN["GEMM 2^3 at S=6"])
 
     def test_a_control_no_longer_derived_still_counts_toward_the_frozen_total(self):
         # The reference keeps one control while its frozen table keeps them all: the summary must say so.

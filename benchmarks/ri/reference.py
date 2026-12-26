@@ -3,8 +3,9 @@
 ``index_sums`` evaluates Eqs. 6-10 of the RI paper as hand-written index loops in exact rational
 arithmetic, so every published fixture is exact and the standard library suffices.
 ``numpy_contractions`` runs each case's declared subscripts and is the second reference.
-``first_mismatch`` applies a case's declared tolerance to two such records. Neither imports the
-installed package. The equations follow Kashpurovich, Oleynichenko and Stegailov (2026).
+``first_mismatch`` applies a case's declared tolerance to two such records. None imports the
+installed package, and only ``numpy_contractions`` imports NumPy, when it is called. The equations
+follow Kashpurovich, Oleynichenko and Stegailov (2026).
 """
 
 from fractions import Fraction
@@ -98,7 +99,11 @@ EXPRESSIONS = {"0.5 * K2": lambda K2: 0.5 * K2, "J - K": lambda J, K: J - K, "h 
 
 
 class Mismatch(NamedTuple):
-    """Name where two records part: the stage and tensor, the value's flat index, or what one record lacks."""
+    """Name where two records part.
+
+    The stage and tensor are always given. With an index, ``expected`` and ``actual`` are the two values;
+    without one, they are what one record lacks, or the two lengths of a tensor.
+    """
     stage: int
     tensor: str | None
     index: int | None
@@ -111,7 +116,8 @@ def first_mismatch(expected, actual, arithmetic):
 
     Both are records of stages, as ``index_sums`` and ``numpy_contractions`` give them. A value agrees
     when ``|actual - expected| <= atol + rtol |expected|``. A stage or tensor that one record lacks
-    is reported before any value, with no index.
+    is reported before any value, with no index. Only values are compared: a tensor's ``axes`` and
+    ``shape`` are not, nor is a tensor that only ``actual`` has.
 
     >>> exact = [{"V": {"values": [Fraction(1, 2)]}}]
     >>> first_mismatch(exact, [{"V": {"values": [0.5]}}], {"atol": 0, "rtol": 0}) is None
@@ -174,7 +180,7 @@ def _raw_metric(D, B, extents):
 
 
 def _fitted_metric(X, Vb, extents):
-    """Give W by Eq. 6: the supplied inverse metric applied to V."""
+    """Give W by Eq. 6: the supplied inverse metric applied to Vb, the raw metric's vector."""
     return _tensor("c", extents, lambda c: sum(X(c=c, b=b) * Vb(b=b) for b in range(extents["b"])))
 
 
@@ -201,7 +207,11 @@ def _transform_factor(U, L, extents):
 
 
 def _matrix_square(H, H_again, extents):
-    """Give the unscaled exchange sum K2 = 2K, auxiliary outermost and occupied innermost as declared."""
+    """Give the unscaled exchange sum K2 = 2K.
+
+    The loops follow the declared order, auxiliary outermost and occupied innermost. Exact sums do not
+    depend on it, and no reference in this module checks a reduction order.
+    """
     return _tensor("mn", extents, lambda m, n: sum(H(i=i, m=m, p=p) * H_again(i=i, m=n, p=p) for p in range(extents["p"]) for i in range(extents["i"])))
 
 
