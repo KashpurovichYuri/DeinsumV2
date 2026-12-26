@@ -39,7 +39,7 @@ fundamentals.
   tile from the cover; `bounds.py` implements phase bounds, for one statement or
   a group of them, each with the traces it covers; `exact.py` searches tiny
   scalar orders.
-- [`kernels/`](src/deinsum/kernels/) holds the three declarations, specialized
+- [`kernels/`](src/deinsum/kernels/) holds the worked declarations, specialized
   loop orders and retained witnesses. They use the shared `Program`, `Point`,
   `Word`, `Move` and replay result. Put a rule in the shared package when its
   assumptions can be stated and checked without recognizing a kernel by name.
