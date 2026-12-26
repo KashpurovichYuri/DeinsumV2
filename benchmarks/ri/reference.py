@@ -4,8 +4,9 @@
 arithmetic, so every published fixture is exact and the standard library suffices.
 ``numpy_contractions`` runs each case's declared subscripts and is the second reference.
 ``first_mismatch`` applies a case's declared tolerance to two such records. None imports the
-installed package, and only ``numpy_contractions`` imports NumPy, when it is called. The equations
-follow Kashpurovich, Oleynichenko and Stegailov (2026).
+installed package, and only ``numpy_contractions`` imports NumPy, when it is called. No reference
+here checks a declared reduction order: exact sums do not depend on it, and NumPy chooses its own.
+The equations follow Kashpurovich, Oleynichenko and Stegailov (2026).
 """
 
 from fractions import Fraction

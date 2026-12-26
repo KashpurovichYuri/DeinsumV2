@@ -191,11 +191,17 @@ class NumPyContractionsTests(unittest.TestCase):
                 self.assertEqual(numpy_contractions(split), numpy_contractions(load_case("odd")))
 
     def test_the_supplied_inverse_metric_is_read_by_its_declared_axes(self):
-        # Every fixture supplies X = L Lᵀ, symmetric, so none can tell X[c,b] from X[b,c].
+        # Every fixture supplies X = L Lᵀ, symmetric, so none can tell X[c,b] from X[b,c]. Put a nonsymmetric
+        # X[c,b] = 1 + 5c + b in its place, in memory only. The references must still agree under the declared
+        # axes, and by Eq. 6 W[c] - W[0] is then 5c times the sum of V, which a transposed reading does not give.
         case = load_case("odd", "raw")
         X = case["inputs"]["X"]
         X["values"] = [value + 1 for value in range(len(X["values"]))]
         self.assertIsNone(first_mismatch(index_sums(case), numpy_contractions(case), case["arithmetic"]))
+        sums, = index_sums(case)
+        W, V = sums["W"]["values"], sums["Vb"]["values"]
+        self.assertNotEqual(sum(V), 0)
+        self.assertEqual([W[c] - W[0] for c in range(1, len(W))], [5 * c * sum(V) for c in range(1, len(W))])
 
     def test_an_expression_this_reference_does_not_hold_is_refused_by_name(self):
         case = load_case("odd")
