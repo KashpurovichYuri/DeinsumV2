@@ -115,8 +115,8 @@ Y = sums["Y"]  # axes "mn": every exact value of the one observable, in C order
 assert Y["shape"] == [3, 3] and Y["values"][0] == Fraction(-179, 2)
 ```
 
-`index_sums(case)` returns one record per stage, each mapping the tensors the
-stage's path names to their axes, shape and exact values. A case split over
+`index_sums(case)` returns one record per stage, each mapping the tensors its
+path computes to their axes, shape and exact values. A case split over
 several ranks gives the values of the whole problem. With `exchange="printed"`
 the second exchange factor of Eqs. 7 and 10 reads its integral with the AO
 indices exchanged, as the paper prints it; the record's own `H` stays the

@@ -336,7 +336,7 @@ class SharedCasesTests(unittest.TestCase):
             with self.subTest(refusal=refusal), self.assertRaisesRegex(ValueError, message):
                 request()
 
-    def test_reader_refuses_changed_data_or_values_short_of_a_shape(self):
+    def test_reader_refuses_changed_data_or_values_that_do_not_fill_a_shape(self):
         def older(data):
             """Stamp a file with the revision this reader no longer publishes."""
             data.update(revision="dense-ri-v1")

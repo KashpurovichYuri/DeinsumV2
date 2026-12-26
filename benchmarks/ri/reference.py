@@ -102,8 +102,9 @@ EXPRESSIONS = {"0.5 * K2": lambda K2: 0.5 * K2, "J - K": lambda J, K: J - K, "h 
 class Mismatch(NamedTuple):
     """Name where two records part.
 
-    The stage and tensor are always given. With an index, ``expected`` and ``actual`` are the two values;
-    without one, they are what one record lacks, or the two lengths of a tensor.
+    The stage is always given, and the tensor unless a whole stage is missing. With an index,
+    ``expected`` and ``actual`` are the two values; without one, they are what one record lacks, or
+    the two lengths of a tensor.
     """
     stage: int
     tensor: str | None
@@ -113,7 +114,7 @@ class Mismatch(NamedTuple):
 
 
 def first_mismatch(expected, actual, arithmetic):
-    """Return the first value where ``actual`` leaves the declared tolerance around ``expected``, or None.
+    """Return the first mismatch, naming where ``actual`` leaves the declared tolerance around ``expected``, or None.
 
     Both are records of stages, as ``index_sums`` and ``numpy_contractions`` give them. A value agrees
     when ``|actual - expected| <= atol + rtol |expected|``. A stage or tensor that one record lacks

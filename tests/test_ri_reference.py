@@ -79,6 +79,13 @@ class IndexSumsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-EBS", "-c", script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_index_sums_of_a_split_case_are_the_sums_of_the_whole_problem(self):
+        # Slices and placement are not the reference's to execute: the record is the one-rank one.
+        for placement in ("supplied", "charged"):
+            with self.subTest(placement=placement):
+                split = load_case("odd", ranks=3, placement=placement)
+                self.assertEqual(index_sums(split), index_sums(load_case("odd")))
+
     def test_an_equation_this_reference_does_not_hold_is_refused_by_name(self):
         case = load_case("odd")
         case["stages"][0]["path"][0]["inputs"] = ["G"]
@@ -128,16 +135,22 @@ class FirstMismatchTests(unittest.TestCase):
         self.assertIsNone(first_mismatch(exact, near, {"atol": 1e-12, "rtol": 0}))
 
     def test_the_relative_tolerance_scales_with_the_exact_value(self):
-        # |actual - expected| <= atol + rtol |expected|: an error of 4e-12 around 2 passes once rtol|expected| reaches 4e-12.
+        # |actual - expected| <= atol + rtol |expected|: an error of 4e-12 around 2 passes once atol + rtol|expected|
+        # reaches 4e-12.
         exact, actual = [{"K": {"values": [Fraction(2)]}}], [{"K": {"values": [2 + 4e-12]}}]
         self.assertEqual(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 1e-12}).index, 0)
         self.assertIsNone(first_mismatch(exact, actual, {"atol": 1e-12, "rtol": 2e-12}))
-        # The boundary is inside: an error equal to atol + rtol|expected| agrees.
+
+    def test_a_value_exactly_at_the_tolerance_agrees(self):
+        # The boundary is inside: an error equal to atol + rtol|expected| is not a mismatch.
         self.assertIsNone(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [1.5]}}], {"atol": 0, "rtol": 0.5}))
-        # The relative part scales with the exact value, not with the value under test, and the two keep their roles.
-        wider = [{"K": {"values": [Fraction(4)]}}]
-        self.assertEqual(first_mismatch(wider, [{"K": {"values": [4 + 7e-12]}}], {"atol": 2e-12, "rtol": 1e-12}).index, 0)
-        self.assertEqual(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [2.5]}}], {"atol": 0, "rtol": 1}).index, 0)
+
+    def test_the_relative_and_absolute_tolerances_keep_their_roles(self):
+        # The relative part scales with the exact value, not with the value under test, and the two are not exchanged.
+        self.assertEqual(first_mismatch([{"K": {"values": [Fraction(4)]}}], [{"K": {"values": [4 + 7e-12]}}],
+                                        {"atol": 2e-12, "rtol": 1e-12}).index, 0)
+        self.assertEqual(first_mismatch([{"K": {"values": [Fraction(1)]}}], [{"K": {"values": [2.5]}}],
+                                        {"atol": 0, "rtol": 1}).index, 0)
 
     def test_a_value_that_is_not_a_finite_number_is_a_mismatch(self):
         # An implementation that produced NaN or infinity has left the tolerance, whatever the exact value.
@@ -182,12 +195,11 @@ class NumPyContractionsTests(unittest.TestCase):
         mismatch = first_mismatch(index_sums(case), numpy_contractions(case), {"atol": 0, "rtol": 0})
         self.assertEqual((mismatch.stage, mismatch.tensor, mismatch.index, float(mismatch.expected)), (0, "V", 0, -0.08))
 
-    def test_a_case_split_over_ranks_gives_the_values_of_the_whole_problem(self):
+    def test_numpy_contractions_of_a_split_case_are_those_of_the_whole_problem(self):
         # Slices and placement are not the reference's to execute: the record is the one-rank one.
         for placement in ("supplied", "charged"):
             with self.subTest(placement=placement):
                 split = load_case("odd", ranks=3, placement=placement)
-                self.assertEqual(index_sums(split), index_sums(load_case("odd")))
                 self.assertEqual(numpy_contractions(split), numpy_contractions(load_case("odd")))
 
     def test_the_supplied_inverse_metric_is_read_by_its_declared_axes(self):
