@@ -1,0 +1,199 @@
+# 13 · Declare general statements: domains, offsets, several operands, in-place versions
+
+**Status:** approved on 2026-12-26, after the user's questions on validation, the Table 2
+rows and the interface; from the [engine plan](../plans/soap-engine.md)'s A3 and the
+[SOAP restatement](../../papers/notes/soap-restatement.md)'s §4, §5.7 and §8.1. It takes the
+roadmap's [stage 13](../plans/09-20.md#13--domains-and-accesses), whose criteria it keeps, and
+comes before the solver (A4) and the projections (A5).
+[Roadmap](../plans/09-20.md) · [reading of the pin's statement model](../tickets/09-analysis-and-ri/09-dace-decisions.md).
+
+**Tickets:** [01 — Declare the chain controls](../tickets/13-domains-and-accesses/01-declare-the-chain-controls.md) ·
+[02 — Sources as versions and the in-place start](../tickets/13-domains-and-accesses/02-sources-as-versions.md) ·
+[03 — Components with offsets and several operands](../tickets/13-domains-and-accesses/03-components-and-operands.md) ·
+[04 — Domain rules](../tickets/13-domains-and-accesses/04-domain-rules.md) ·
+[05 — Same-statement reads](../tickets/13-domains-and-accesses/05-same-statement-reads.md) ·
+[06 — Declare every Table 2 row and document](../tickets/13-domains-and-accesses/06-declare-the-rows-and-document.md).
+
+## Problem statement
+
+A declaration today is a product of extents, a binary multiply–accumulate with one access per
+operand and no offsets, a result that starts at zero and belongs to one statement, and reads of
+the completed elements of *earlier* statements only. SOAP's definition (§3, properties 1–8) and
+the rows of its Table 2 have none of those restrictions: TRMM reduces over `k ≤ i`, LU and
+Cholesky update a triangle or a trailing square in place and read elements their own statement
+completed, SYMM reads four operands, the paper's first example is a stencil with four offset
+accesses to two arrays, and a convolution reads a translated window. For such a program the
+engine can state nothing today, and it cannot say where the pin's or the paper's assumptions
+differ from its own.
+
+The restatement settles what a declaration must carry (§8.1): a domain rule per axis, an extent
+or a bound in the outer variables; shapes stated once; a list of components per array, each a
+coordinate selection plus an integer offset; a list of operands with a function the I/O analysis
+never inspects; which version of an array a read names; the reduction order, kept; a work count
+for a non-rectangular domain; and the update's words over all components.
+
+## Solution and user stories
+
+`Program` stays the one declaration and keeps every query it answers today. It accepts a general
+statement form beside the binary `Statement`, which is unchanged. Everything downstream reads the
+same queries, so `replay`, the statement-order schedule, the symbolic graph and `analyze_io` work
+on a general declaration without new interfaces. One rule, **versions**, ties them together and
+is the same rule for a GEMM, a stencil and LU (see Implementation decisions).
+
+1. As a researcher, I declare LU in place, a time-stepping stencil, a convolution or SYMM through
+   the same `Program` as a GEMM, and I write no new schedule format, graph or replay to use them.
+2. As a researcher, I state each loop's domain as a rule, an extent or a bound in the loops around
+   it, so a triangle (`k ≤ i`), a trailing square (`i, j > k`) or a window (`i < N − P + 1`) is
+   declared, not enumerated.
+3. As a researcher, I offset an access by constants (`A[i−1,t]`, `I[i+a,j+b]`) and give a
+   statement any number of operands with the function it applies, where units and order matter to
+   the arithmetic and never to the I/O analysis.
+4. As a researcher, I declare that a result starts from its array's current value, so an update in
+   place costs its first read, and that a statement reads values its own earlier updates produced,
+   as a stencil or LU does.
+5. As a reader, I ask any declaration for its points in loop order, each point's addresses, the
+   update whose value each read sees, its position in its address's chain of versions, its work
+   and its widest update, and get the same kind of answer for the general form as for a GEMM.
+6. As a schedule author, I take the statement-order schedule of a general declaration and replay
+   it, with and without values; replay checks each access's version and the capacity exactly as
+   for a GEMM, and a trace that runs an update before the update whose value it reads, or that
+   overwrites a value a later reader still needs, is refused at that access.
+7. As a researcher, I ask `analyze_io` for a general declaration and get its compulsory traffic,
+   always a bound, and a reason naming the first feature whose capacity term is not derived yet:
+   never an exception, never a number nothing certifies.
+8. As a reviewer, I can refuse a declaration that is not a loop nest, whose access leaves its
+   array, whose same-statement read follows its producer in the declared loop order, or whose
+   offsets, bounds or start are not what the rules allow, and the refusal names the rule.
+9. As a reviewer, I can check every count, address and source of a small general declaration
+   against plain loops written from the paper's own nest, including a diagonal, an empty domain
+   and an uneven split.
+10. As a comparer with the paper, I find every row of its Table 2 declared once under `kernels/`,
+    with the term the paper gives it and the stage that is to derive it (below).
+11. As a comparer with the pin, I see in the declaration's data what the pin's statement graph
+    would need, an access map with offsets per array and a range per scope, and where it stops,
+    as the reading of its rules records.
+12. As a user of the published declarations, `gemm`, `fusion` and `mttkrp` build the same programs
+    as before, and every existing count, schedule and replayed cost is unchanged.
+
+## Public interface
+
+| Operation or result | Contract |
+|---|---|
+| `Access(name, axes, offsets=(0, …))` | A component of an access function vector: the coordinate selection it is today plus one integer offset per tensor dimension, added to the selected coordinate. |
+| `Statement(left, right, output, reduction)` | Unchanged: `output += left · right` over a rectangular domain, reduced in `reduction`'s order. |
+| `IndexedStatement(output, operands, reduction, …)` *(name and spelling provisional until its ticket reacts to it)* | The paper's statement: one output access, any number of operand components in order, the reduction axes in order; an optional pure `function(previous, *operands)` that numerical replay applies and the I/O analysis never inspects, without which numerical replay refuses and value-free replay counts; `start`, `zero` as today or `value`, the address's version before any of this statement's updates, which an address of a program input then has; a loop order and a domain rule per axis, defaulting to today's rectangular domain. |
+| domain rule | Per axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant. An axis's rule may name the axes around it and the extents, never itself or an inner axis; otherwise the declaration is refused as not a loop nest. Without a rule an axis runs from zero to its extent. |
+| `Program(extents, statements, outputs)` | Accepts either statement form and binds extents as today. It refuses a non-integral offset, an offset of the wrong arity, a bound outside the rule above, an access that leaves its array at any point of the domain, `start="value"` on an array that is neither a program input nor produced earlier, and a same-statement read whose producer does not precede its reader in the declared loop order. Each check is decided on the declaration's affine structure or its bounds, never by visiting updates; the ticket states each check's cost. |
+| `program.points`, `program.words`, `program.sources`, `program.producer`, `program.reduction_step` | Points in the loop order over the ruled domain; addresses with offsets; `sources(point)` in operand order, each the update whose value the read sees, a `Point` of this or an earlier statement, or a `Word` of a program input when the version is the address's first, or the free zero at the first step of a fresh result; the position of an update in its address's chain of versions, any length including none; the update producing an address at a position. |
+| `program.work_of`, `program.widest_update`, `program.compulsory`, `program.total_words`, `program.incidence`, `program.address_groups` | Work is the number of points of the ruled domain, counted without visiting updates; the widest update is over all components; compulsory traffic counts each input read once and each output stored once, an array that is both as both; incidence has a row per component. |
+| `schedule_in_statement_order(program)`, `replay(program, inputs, capacity, trace, recomputation=…)` | Unchanged in interface. Statement order is legal for every accepted declaration: it is the canonical order. Replay applies the version rule below, checks the rule and the capacity as today, and computes outputs with the declared function in exact arithmetic. |
+| `analyze_io(program, capacity, recomputation, solver)` | For a general statement: the compulsory floor, with a reason naming the first feature whose capacity term is not derived (offsets, several operands, a ruled domain, an in-place start or a same-statement dependence), and no candidate beyond statement order; never an exception and never a term without a certificate. |
+| `symbolic_graph(program)` | One edge per component with its offsets; a statement that reads its own output array gets a self-edge per reading component. |
+
+The spelling of the domain rule and of the general statement is its ticket's to settle and
+record; the contract above is what it must express.
+
+## Implementation decisions
+
+- **Versions are the rule.** The canonical order of a program is statement order, each statement
+  in its declared loop order. Each address has a version 0, its input value if its array is a
+  program input and otherwise the free zero, and one more for each update that writes it, in
+  canonical order. Each read names the version at its own canonical position, and `sources`
+  returns the update that produced it. A trace is legal when every access sees that version and
+  no update overwrites a version while a reader of it in canonical order is still to run;
+  recomputation under a rule makes an update again without changing its version, as today. This
+  is the rule replay applies now, stated once: an accumulator's versions are its steps, an
+  intermediate's readers see its last version, a stencil's and LU's reads see earlier updates of
+  the same statement, and an in-place first step reads version 0.
+- **A multi-statement program changes the canonical order, nothing else.** Statements that must
+  interleave, LU's division between two steps of its update, share a loop; a declared joint order
+  (statements inside a shared outer loop, in statement order per iteration) makes `sources` name
+  an update of another statement at a version that is not its last. That is the multi-statement
+  generalization (A6, A7, the paper's subgraph statement) and is out of scope here; this
+  milestone keeps versions, sources, legality and counting so that it adds only the order.
+- **One declaration, deeper.** No new module or interface for consumers: the general form lives
+  behind the queries `Program` already answers, and each consumer reads the declaration through
+  them. A consumer that still reads `left` and `right` directly keeps doing so for the binary
+  form and refuses the general one with a reason until its own milestone moves it to the queries.
+- **The class proved for is stated in the declaration.** Accesses are coordinate selections plus
+  integer offsets after one fixed permutation of coordinates, the class the paper's proofs cover
+  (restatement §4.2); a non-injective or general affine access is refused and belongs to A5's
+  §5.3 rule.
+- **Two conventions the paper leaves open are decided here.** An access translated outside its
+  array does not name a vertex: the declaration is refused, where the paper counts it
+  (restatement §5.6). An accumulator starts at zero without a read, or at its address's current
+  version with one read at its first step; the paper's CDAG gives the first version an input
+  vertex, which the restatement shows to be the same budget (§1, change 1).
+- **A same-statement read's producer precedes it.** The difference of the two updates'
+  coordinates at the first axis where they differ settles that on the affine structure; a read
+  whose producer follows it is refused.
+- **The loop order is the statement's own.** Axes in the declared order; today's order, the
+  program's extent order restricted to the statement, stays the default. Reductions keep their
+  order under the ordered contract; the restatement finds SOAP's class does the same (§2.3), and
+  the (J,K)-tiled MTTKRP order is an order of a differently declared nest.
+- **Work and chains without visiting updates.** Work sums the innermost extent over the outer
+  coordinates; a version's position follows from the affine bounds; where an inverse cannot be
+  given the declaration is refused, and the refusal says so.
+- **The pin's statement model is replaced, with its record kept.** Its merged ranges and largest
+  member's work, its loop-derived SSA dimension and its `free_parameter` return are documented in
+  [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) and not reproduced.
+
+## The controls: SOAP's Table 2
+
+Every row is declared once under `kernels/` with the paper's own nest. This milestone makes each
+declaration right, by the checks below, and has `analyze_io` answer its compulsory floor and name
+the feature it lacks; the terms are the acceptance of the solver (A4) and the projections (A5),
+each with a schedule that attains it up to the stated constant or a stated gap, which is
+achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
+
+| Row | Statement | Needs from this milestone | Paper's leading term | Gap on record |
+|---|---|---|---|---|
+| gemm | `C[i,j] += A[i,k]·B[k,j]` | nothing; the control | `2N³/√S` | none |
+| 2mm, 3mm | two and three GEMMs in a chain | nothing; chains | `4N³/√S`, `6N³/√S` | sums of per-GEMM bounds; the joint-cap derivation is A8's |
+| syrk | `C[i,j] += A[i,k]·A[j,k]` | nothing | `MN²/√S` | none |
+| symm | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]` | several operands, the function | `2M²N/√S` | none |
+| trmm | `C[i,j] += A[i,k]·B[k,j]`, `k ≤ i` | a ruled domain on a reduction | `M²N/√S` | none |
+| lu | `A[i,j] -= A[i,k]·A[k,j]`, `i, j > k`, in place | a ruled domain, `value` start, same-statement reads | `2N³/(3√S)` | the paper's §5.1 split and §5.2 version (A5) |
+| cholesky | `A[i,j] -= A[i,k]·A[k,j]`, `k < j ≤ i`, in place | as LU | `N³/(3√S)` | as LU |
+| stencil, Example 1 | `A[i,t+1] = (A[i−1,t]+A[i,t]+A[i+1,t])/3 + B[i]`, `t ≥ 1`, `t ≤ i < N−t` | offsets, operands, the function, a ruled domain, same-statement reads | the stencil rows | no bound from §4 alone, nothing limiting a box's time extent; the fixed-boundary form violates (9), so extent caps are needed for truth (A4) |
+| direct convolution | `O[…] += I[…+a,…+b,…+c]·K[a,b,c]` over a window | offsets, a window domain | `ρ_min = √S/2` | `ρ_max = S/2` does not follow from the paper's stated bound, which gives `4S/9` |
+
+## Testing decisions
+
+- **The declaration is the test surface.** Each control is declared through `Program` and asked
+  the queries above; no test reaches past the declaration into how a domain or a version is kept.
+- **Enumeration is the independent reference.** For each control at small extents, plain loops
+  written from the paper's own nest give the points, their addresses, the update whose value each
+  read sees, each address's chain of versions and the work, and the declaration's answers are
+  compared with them element for element. For LU at `N = 5`: thirty points, and the read of
+  `A[i,k]` at `(k,i,j)` sees the update `(k−1,i,k)` for `k ≥ 1` and the input word for `k = 0`.
+- **Ordered replay against hand references.** Statement order replays legally on every control,
+  with values, and the outputs equal a plain-loop reference: an in-place LU and Cholesky without
+  pivoting, Example 1's stencil, a direct convolution, SYMM, a triangular sum; reads, writes and
+  peak equal hand counts. Value-free replay counts the same. A trace that runs an update before
+  the update whose value it reads is refused at that update, and so is one that overwrites a value
+  a later reader still needs.
+- **Refusals, one case per rule:** an offset that leaves its array (the stencil at a fixed
+  boundary, which Example 1's domain avoids); a bound naming an inner or its own axis; `value` on
+  an array that is neither an input nor produced earlier; a same-statement read whose producer
+  follows it. Each names its rule.
+- **Boundaries of the domain:** the diagonal of a triangular reduction, an outer coordinate whose
+  inner domain is empty (a chain of no updates: the address keeps version 0 and is still stored if
+  it is an output), an uneven split `j < i + w`, and a window `i < N − P + 1`.
+- **The analysis answers or names what it lacks.** `analyze_io` on every Table 2 row returns the
+  compulsory floor and a reason naming the first feature it lacks; it never raises and never
+  returns a capacity term. A4 and A5 replace that assertion row by row.
+- **Nothing changes for the binary form.** Every existing test, count, schedule and replayed cost
+  passes unchanged; the three module commands print the same numbers.
+- **Retained witnesses.** The controls are declared once under `kernels/` beside `gemm`, `fusion`
+  and `mttkrp`, and the enumeration cross-check is a program under `papers/notes/` that prints the
+  counts it checks.
+
+## Out of scope
+
+A capacity term or tile for a general statement (A4), the three projections as transformations
+(A5), a joint order for statements that interleave, statement groups and the multi-statement
+theory (A6, A7), any permission to reorder a reduction (deferred with the contract),
+non-injective or piecewise-affine accesses and an `islpy` adapter (stage 13's later criteria),
+symmetry and packed layouts (14), repeated programs (15), sparse and data-dependent accesses, and
+distributed execution.

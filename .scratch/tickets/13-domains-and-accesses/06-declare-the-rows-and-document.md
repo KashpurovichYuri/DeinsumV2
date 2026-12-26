@@ -1,0 +1,18 @@
+# 06: Declare every Table 2 row and document
+
+**What to build:** Have every row of SOAP's Table 2 declared once under `kernels/`, with the
+enumeration cross-check kept as a runnable program, the model documented for a user declaring a
+general statement, and the analysis fixed to "floor plus reason" on each row until the solver
+and the projections derive its term.
+
+**Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md#the-controls-soaps-table-2).
+
+**Blocked by:** [05 — Same-statement reads](05-same-statement-reads.md).
+
+**Status:** ready-for-agent
+
+- [ ] `kernels/` declares each Table 2 row once, on the paper's own nest: `gemm`, `two_mm`, `three_mm`, `syrk`, `symm`, `trmm`, `lu`, `cholesky`, the stencil of Example 1 and the direct convolution, beside `fusion`, `mttkrp`, `chain` and `ri_tk`. The spec's table names each declaration.
+- [ ] One test runs `analyze_io` on every row at a stated capacity: gemm, the chains and syrk return the certified term they already have, which is at least the floor and at most the replayed statement-order traffic; every other row returns the compulsory floor and a reason naming the feature it lacks, and never an exception or an uncertified term. The solver (A4) and the projections (A5) replace that assertion row by row.
+- [ ] A program under `papers/notes/` declares each control at small extents and prints the counts the tests check against plain loops written from the paper's nests: points, addresses, each read's producing update, each address's chain of versions and work, for every row including a diagonal, an empty domain and an uneven split.
+- [ ] The README gains a section that declares LU's update statement and the stencil in the settled spelling and replays them, states that an access leaving its array, a bound naming an inner axis, an in-place start without a value to start from and a same-statement read whose producer follows it are refused, and names the shape an offset access needs. `GLOSSARY.md` gains version, canonical order, domain rule and component, and the README's declaration section names every published declaration.
+- [ ] The three module commands print the same numbers, and every existing test passes.

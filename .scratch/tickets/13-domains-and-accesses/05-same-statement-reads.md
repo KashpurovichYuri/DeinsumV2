@@ -1,0 +1,20 @@
+# 05: Same-statement reads
+
+**What to build:** Let a statement read values its own earlier updates produced, as a stencil in
+time or an in-place factorization does: each read names the producing update, which the declared
+loop order puts before its reader, and replay refuses a trace that runs a reader first. The
+paper's first example and the update statements of its LU and Cholesky rows declare and replay
+through the same `Program` as a GEMM.
+
+**Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the decisions on a read's version and on a same-statement read's producer.
+
+**Blocked by:** [04 — Domain rules](04-domain-rules.md), which needs [02 — Sources as versions and the in-place start](02-sources-as-versions.md).
+
+**Status:** ready-for-agent
+
+- [ ] A read whose address this statement also writes names the update that produced the version at the reader's canonical position. The producer must precede its reader in the declared loop order, which the difference of their coordinates at the first axis where they differ settles on the affine structure, without visiting updates; a read whose producer follows it is refused, naming the two. Control of the refusal: a stencil reading `A[i,t+2]` while it writes `A[i,t+1]`.
+- [ ] Control, Example 1: `A[i,t+1] = (A[i−1,t] + A[i,t] + A[i+1,t])/3 + B[i]` for `t ≥ 1` and `t ≤ i < N − t`, in exact rationals. `sources` names the update `(t−1, i±1)` and `(t−1, i)` for each read and the input word for `t = 1`; at `N = 5`, `T = 3` the points are `(1,1),(1,2),(1,3),(2,2)`, compared with the paper's nest. Statement order replays with values against a plain-loop reference, counts stated in the test.
+- [ ] Control, in place: the LU row's update `A[i,j] -= A[i,k]·A[k,j]` for `k < i` and `k < j`, with `start="value"`, thirty points at `N = 5`; the read of `A[i,k]` at `(k,i,j)` names the update `(k−1,i,k)` for `k ≥ 1` and the input word for `k = 0`; and the Cholesky row's, `k < j ≤ i`, twenty points at `N = 5`. Each replays in statement order against a plain-loop reference of exactly that computation, counts stated in the test. A trace with `k` innermost is refused at its first update whose source is not yet produced.
+- [ ] `analyze_io` on each returns the compulsory floor and a reason naming the same-statement dependence for the capacity term.
+- [ ] The ticket records that the paper's LU and Cholesky rows are their update statements: the factorizations with their divisions interleaved between steps need a joint order of two statements and are the multi-statement milestone's controls.
+- [ ] Every existing test passes unchanged; the three module commands print the same numbers.
