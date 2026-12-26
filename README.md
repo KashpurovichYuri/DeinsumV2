@@ -24,7 +24,7 @@ python -m unittest discover -s tests -v
 
 ## Use your own declaration
 
-Order each access's labels by tensor dimension. Each label selects a statement iteration coordinate; accesses to the same tensor must agree on its ordered shape. For example, `A[i,k]` and `A[k,j]` can read one square matrix. Give each statement its reduction axes in the required order. A result starts at zero and costs no read; `Statement(..., start="value")` starts each of its addresses from the array's current value instead, which makes the array a program input the statement updates in place, its first step reading one word, and an earlier statement that reads the array a reader whose reads the updates wait for. Inputs and outputs use the tensor's declared dimension order. A scalar has shape `()` and is returned as a number.
+Order each access's labels by tensor dimension. Each label selects a statement iteration coordinate; accesses to the same tensor must agree on its ordered shape. For example, `A[i,k]` and `A[k,j]` can read one square matrix. Give each statement its reduction axes in the required order. A result starts at zero and costs no read. A statement whose output array is a program input updates it in place: name the array in `inputs` beside `outputs`, and each address's first step reads its current value, one word, which makes an earlier statement reading the array a reader whose reads the updates wait for. Inputs and outputs use the tensor's declared dimension order. A scalar has shape `()` and is returned as a number.
 
 ```python
 from deinsum import Access, Program, Statement, replay, schedule_in_statement_order

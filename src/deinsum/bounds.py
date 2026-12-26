@@ -531,7 +531,9 @@ def _supply_classes(
     the correspondence, each dimension of the producer's output paired with
     the axis of the consumer's read that selects it. An update whose product
     was made earlier charges the consumer's own accesses, which need no
-    mapping. ``None`` comes back without the structure the counts need.
+    mapping. ``None`` comes back without the structure the counts need: an
+    array a statement updates in place is no product, since its reader reads
+    the array's input value, not anything the statement made.
     """
     read = [access for access in (consumer.left, consumer.right) if access.name in program.statements]
     if len(read) != 1 or consumer.output.name not in program.outputs:
@@ -540,7 +542,7 @@ def _supply_classes(
     maker = program.statements[product.name]
     factors = (maker.left, maker.right)
     direct = consumer.right if product == consumer.left else consumer.left
-    if maker.reduction or any(factor.name not in program.inputs for factor in factors):
+    if product.name in program.inputs or maker.reduction or any(factor.name not in program.inputs for factor in factors):
         return None
 
     # Dimension h of the read selects dimension h of the producer's output,

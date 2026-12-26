@@ -50,21 +50,23 @@ Two of the ticket's sentences needed a decision, recorded here for the review:
   the refusal can only arise for a `start` that spells neither `zero` nor `value`, which is refused
   naming the rule. "Or produced by an earlier statement" would need two statements writing one
   array, which the declaration refuses and which the multi-statement milestone reserves.
-- *Statement order of an in-place statement.* The emitter never loads a first-step accumulator, so
-  `schedule_in_statement_order` replays the reader-before-update control only because `A` is still
-  resident from the earlier read, and replays no statement order of the rank-1 control alone;
-  `analyze_io(...).candidate()` raises for the same reason, as any illegal generated order does.
-  The rank-1 control's witness is therefore a hand-written trace of the statement order. Loading
-  the accumulator at a first step that reads it, in `emit_moves_for_grouped_updates` and in the
-  emitter's `"fresh"` classification of a first step, is a change to `schedules.py` this ticket was
-  told not to make; the spec's "statement order is legal for every accepted declaration" wants it.
+- *Statement order of an in-place statement.* Resolved by the follow-up below. At the first
+  implementation the emitter loaded no first-step accumulator, so `schedule_in_statement_order`
+  replayed the reader-before-update control only because `A` was still resident from the earlier
+  read, and replayed no statement order of the rank-1 control alone; `analyze_io(...).candidate()`
+  raised for the same reason, as any illegal generated order does. The rank-1 control's witness was
+  therefore a hand-written trace of the statement order. Loading the accumulator at a first step
+  that reads it, in `emit_moves_for_grouped_updates` and in the emitter's `"fresh"` classification of
+  a first step, was a change to `schedules.py` this ticket was told not to make; the spec's
+  "statement order is legal for every accepted declaration" wants it.
 
-Also left for later tickets, since they own the code: `supply_counts` in `bounds.py` takes the
-in-place statement for a product its earlier reader consumes, because it asks only which statement
-writes the array; the count stays sound and below the floor, but the reader's explanation carries a
-"Mixed supply of A" paragraph that does not describe the declaration. An in-place statement with a
-reduction replays and analyzes as the rank-1 one does, with the family's boxes offered beside the
-statement orders; none of them replays until the emitter loads the accumulator.
+Also left for later tickets at the first implementation, since they own the code, and both resolved
+by the follow-up below: `supply_counts` in `bounds.py` took the in-place statement for a product its
+earlier reader consumed, because it asked only which statement writes the array; the count stayed
+sound and below the floor, but the reader's explanation carried a "Mixed supply of A" paragraph that
+did not describe the declaration. An in-place statement with a reduction replayed and analyzed as
+the rank-1 one did, with the family's boxes offered beside the statement orders, and none of them
+replayed until the emitter loaded the accumulator.
 
 ## Follow-up: no keyword for an update in place, and an emitted statement order
 
@@ -73,7 +75,44 @@ it writes exactly when that address is among the operands it reads. The position
 does, so an update in place is simply a statement whose output array is a program input, and no
 keyword declares it. The decisions and checks above stand; these remain.
 
-- [ ] `Statement` has no `start`: a statement whose output array is a program input updates it in place, its first step reading the address's input value, and every other statement's output is a fresh result as before. Docstrings, tests and the README say so; a `start` argument is refused as unknown.
-- [ ] The emitter loads a first-step accumulator when the statement's output array is an input, so the statement-order trace replays the rank-1 control on its own, with and without the release between statements, with hand counts stated; `analyze_io(...).candidate()` and `.fallback` answer for an in-place declaration instead of raising.
-- [ ] The reader's explanation no longer carries the "Mixed supply" sentence that `supply_counts` derives from the writer alone; the count stays sound.
-- [ ] Every existing test passes; the three module commands print the same numbers.
+- [x] `Statement` has no `start`: a statement whose output array is a program input updates it in place, its first step reading the address's input value, and every other statement's output is a fresh result as before. An array a statement writes is a program input when `Program(..., inputs=...)` names it, the spelling recorded below. Docstrings, tests and the README say so; a `start` argument is refused as unknown.
+- [x] The emitter loads a first-step accumulator when the statement's output array is an input, so the statement-order trace replays the rank-1 control on its own, with and without the release between statements, with hand counts stated; `analyze_io(...).candidate()` and `.fallback` answer for an in-place declaration instead of raising.
+- [x] The reader's explanation no longer carries the "Mixed supply" sentence that `supply_counts` derives from the writer alone; the count stays sound.
+- [x] Every existing test passes; the three module commands print the same numbers.
+
+### Follow-up verification
+
+Done on 2026-12-27. `PYTHONPATH=src python3 -m unittest discover -s tests`: 372 tests, all passing,
+from 371 before; `tests/test_analyze.py` gains one test method, the in-place tests of
+`test_model.py` and `test_replay.py` are rewritten in place, and the doctests keep their count.
+Every other test passes unchanged and the three module commands print the same output.
+
+A spelling had to be settled, and the user should confirm or rename it. With `start` gone, no rule
+on `(extents, statements, outputs)` can tell `A += u·v` on an input `A` from GEMM's fresh `C`: one
+statement, its output the program's only output, nothing reading it. So `Program` gains a
+keyword-only `inputs`, naming the arrays a statement writes whose values the program starts with;
+that statement updates them in place. An array no statement writes is an input whether or not
+named; an unknown or repeated name is refused; without `inputs`, a reader before the writer is
+still the forward read it always was. The spec's `Program` row does not yet name it.
+
+Counts derived by hand from the emitter, each stated in its test:
+
+- The rank-1 control alone, one group under either release setting: reads 8 (`u` 2, `v` 2, `A` 4),
+  writes 4, peak 4 first reached at the load of `A[0,1]` (`u[0]`, `v[0]`, `v[1]` and the `A` being
+  updated), 4 executed updates. The hand-written witness is replaced by this trace, whose counts
+  are what it had.
+- The reader before the update, released between statements: `y`'s group drops each `A` word clean
+  right after its read and `A`'s group loads it again at its first step, so reads 14 (`A` twice,
+  `w`, `u`, `v` once each), writes 6 (`y` 2, `A` 4), peak 4 first reached at the load of `w[1]`
+  before `y(0,1)`. The retained trace is unchanged at 10, 6 and 6.
+- An in-place array a later statement reads, emitted in one group: each `A` word stays dirty from
+  its update to that read and is dropped after it, never stored: reads 10, writes 2, peak 6 first
+  reached at the load of `A[1,0]` in `A`'s statement. Released, `A` is stored for the reader and
+  loaded back: reads 14, writes 6, peak 4.
+- `analyze_io`: the rank-1 control's fallback and candidate at four words are the same statement
+  order, 12 transfers at peak 4; at three words no generated order fits, a `NoFit` of two misses,
+  since the update itself needs three words. The reader's program at four words takes the released
+  order, 20 transfers at peak 4, as fallback and candidate, and at six the retained order, 16.
+  `supply_counts` no longer sees `A` as a product `y` consumes, so `y`'s explanation carries no
+  mixed supply while its own count stays. The feature is named "an update in place" in the
+  certificate and the explanations, as the spec words it.

@@ -13,11 +13,12 @@ def fan_out():
 
 def rank_one_in_place(n=2):
     """Declare A[i,j] += u[i]·v[j] in place on the input A, A the only output."""
-    return Program({"i": n, "j": n}, [Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")], ("A",))
+    update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+    return Program({"i": n, "j": n}, [update], ("A",), inputs=("A",))
 
 
 def read_then_update_in_place():
     """Declare y[i] = Σⱼ A[i,j]·w[j], then A[i,j] += u[i]·v[j] in place on the input A, both results stored."""
-    return Program({"i": 2, "j": 2}, (
-        Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j"),
-        rank_one_in_place().statements["A"]), ("y", "A"))
+    reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
+    update, = rank_one_in_place().statements.values()
+    return Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), inputs=("A",))

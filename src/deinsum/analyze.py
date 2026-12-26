@@ -522,22 +522,22 @@ def _analyze_group(
 def _underived(program: Program, group: Sequence[str]) -> str | None:
     """Name the first feature of a group whose capacity term is not derived, or ``None`` for a group without one.
 
-    A statement declared to start from its array's value, an in-place start,
-    is one: its first step reads a word instead of creating one, and no phase
-    count has been derived for that. Every group holding the statement has
-    the feature, alone or with other statements.
+    A statement updating a program input in place is one: its first step
+    reads a word instead of creating one, and no phase count has been derived
+    for that. Every group holding the statement has the feature, alone or
+    with other statements.
 
     >>> from deinsum import Access, Program, Statement, gemm
-    >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")
+    >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
     >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
-    >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"))
+    >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), inputs=("A",))
     >>> [_underived(p, group) for group in candidate_groups(p)]
-    [None, 'an in-place start (A)', 'an in-place start (A)']
+    [None, 'an update in place (A)', 'an update in place (A)']
     >>> print(_underived(gemm(2, 2, 2), ("C",)))
     None
     """
-    in_place = tuple(name for name in group if program.statements[name].start == "value")
-    return f"an in-place start ({_joined(in_place)})" if in_place else None
+    in_place = tuple(name for name in group if name in program.inputs)
+    return f"an update in place ({_joined(in_place)})" if in_place else None
 
 
 def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:

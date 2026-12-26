@@ -6,7 +6,7 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Scope, Statement, Word, analyze_io,
+    Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
     candidate_orders, fusion, gemm,
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
@@ -995,11 +995,11 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, run.outputs, run.traffic, run.peak), (12, {"score": 15}, 16, 4))
 
 
-class InPlaceStartTests(unittest.TestCase):
-    def test_an_in_place_declaration_claims_its_floor_counting_the_array_both_ways_and_names_the_start(self):
+class InPlaceUpdateTests(unittest.TestCase):
+    def test_an_in_place_declaration_claims_its_floor_counting_the_array_both_ways_and_names_the_update(self):
         # A[i,j] += u[i]·v[j] in place on the input A: the floor reads u 2, v 2 and A 4 and stores A 4, 12, so A is
-        # counted as an input and as an output. No capacity term is derived for an in-place start, so no phase count
-        # is taken and the floor is the bound, whatever the capacity.
+        # counted as an input and as an output. No capacity term is derived for an update in place, so no phase
+        # count is taken and the floor is the bound, whatever the capacity.
         for capacity in (3, 8):
             with self.subTest(capacity=capacity):
                 report = analyze_io(rank_one_in_place(), capacity)
@@ -1008,24 +1008,51 @@ class InPlaceStartTests(unittest.TestCase):
                 self.assertIn("Every legal trace reads each word of u, v and A at least once and stores each word of A at least "
                               "once: 12 transfers are compulsory.", report.certificate.explanation)
                 self.assertIn("regime: compulsory traffic", report.certificate.explanation)
-                self.assertIn("No capacity term is derived for an in-place start (A), so no phase count is taken of A.",
+                self.assertIn("No capacity term is derived for an update in place (A), so no phase count is taken of A.",
                               report.certificate.explanation)
                 self.assertNotIn("phase count of A", report.certificate.explanation)
                 (group,) = report.groups
                 self.assertEqual((group.statements, group.bound, group.tile), (("A",), None, None))
-                self.assertIn("Compulsory traffic only for A: an in-place start (A), whose capacity term is not derived, so no phase "
+                self.assertIn("Compulsory traffic only for A: an update in place (A), whose capacity term is not derived, so no phase "
                               "count is taken.", group.explanation)
 
     def test_a_group_holding_an_in_place_statement_is_not_counted_while_the_other_statements_are(self):
         # y[i] = Σⱼ A[i,j]·w[j], then A += u·v in place: the floor reads A 4, w 2, u 2 and v 2 and stores y 2 and A 4, 16.
-        # y alone is counted as before; A and y with A hold the in-place start and get no count.
+        # y alone is counted as before; A and y with A hold the update in place and get no count. A is no product
+        # y consumes but an input the later statement updates, so y's count is its own and its explanation names
+        # no mixed supply.
         report = analyze_io(read_then_update_in_place(), capacity=4)
         self.assertEqual([group.statements for group in report.groups], [("y",), ("A",), ("y", "A")])
         self.assertEqual([bool(proof.counts) for proof in report.certificate.groups], [True, False, False])
         self.assertEqual([group.tile for group in report.groups][1:], [None, None])
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (16, "compulsory floor", 16))
-        self.assertIn("No capacity term is derived for an in-place start (A), so no phase count is taken of A and y with A.",
+        self.assertIn("No capacity term is derived for an update in place (A), so no phase count is taken of A and y with A.",
                       report.certificate.explanation)
-        self.assertIn("Compulsory traffic only for y with A: an in-place start (A), whose capacity term is not derived, so no "
+        self.assertIn("Compulsory traffic only for y with A: an update in place (A), whose capacity term is not derived, so no "
                       "phase count is taken.", report.groups[2].explanation)
-        self.assertNotIn("in-place start", report.groups[0].explanation)
+        self.assertNotIn("update in place", report.groups[0].explanation)
+        self.assertIsNone(report.certificate.groups[0].mixed)
+        self.assertNotIn("Mixed supply", report.groups[0].explanation)
+        self.assertIn("A and w are inputs, loaded", report.groups[0].explanation)
+
+    def test_an_in_place_declaration_offers_its_fallback_and_candidate(self):
+        # One statement without a reduction: the family is the two statement orders, one group either way, so the
+        # fallback is the candidate, the emitted trace of reads 8, writes 4 and peak 4. At three words no generated
+        # order fits, each holding u[i] from its first to its last j; the update itself needs three words, so the
+        # outcome is a NoFit of two misses and not Infeasible.
+        report = analyze_io(rank_one_in_place(), capacity=4)
+        self.assertEqual((report.fallback.order.label, report.fallback.counted.traffic, report.fallback.counted.peak),
+                         ("statement order, store and release", 12, 4))
+        chosen = report.candidate()
+        self.assertEqual((chosen.order.label, chosen.counted), ("statement order, store and release", Replay(None, 8, 4, 4, 4)))
+        outcome = analyze_io(rank_one_in_place(), capacity=3).candidate()
+        self.assertEqual((isinstance(outcome, NoFit), [miss.counted.peak for miss in outcome.misses]), (True, [4, 4]))
+        # y then A += u·v: at four words the released statement order fits, A being read once by y and loaded again
+        # by its update, reads 14 and writes 6, 20, and it is the candidate; at six the retained order wins with the
+        # floor, 16, each A word staying from y's read to its update.
+        report = analyze_io(read_then_update_in_place(), capacity=4)
+        self.assertEqual((report.fallback.order.label, report.fallback.counted.traffic, report.fallback.counted.peak),
+                         ("statement order, store and release", 20, 4))
+        self.assertEqual(report.candidate().order.label, "statement order, store and release")
+        self.assertEqual(analyze_io(read_then_update_in_place(), capacity=6).candidate().counted.traffic, 16)
+        self.assertEqual(analyze_io(read_then_update_in_place(), capacity=6).candidate().order.label, "statement order, retain intermediates")

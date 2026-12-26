@@ -14,11 +14,17 @@ from .replay import Replay, Rule, Values, _replay_with_permissions, replay, reso
 Parameter = TypeVar("Parameter")
 
 
+def _reads_accumulator(program: Program, point: Point) -> bool:
+    """Tell whether an update reads its accumulator's current value: any step but the first, or the first step of a statement updating an input in place."""
+    return program.reduction_step(point) > 0 or program.words(point)[2].array in program.inputs
+
+
 def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[dict[Word, str | None]]:
     """Find how a word is first touched after the group in which it is released.
 
-    ``"read"`` is an operand or the accumulator of a later step, ``"fresh"``
-    the free zero of a first step and ``None`` no further touch.
+    ``"read"`` is an operand or the accumulator of a step that reads it,
+    ``"fresh"`` the free zero of a fresh result's first step and ``None`` no
+    further touch.
     """
     following: dict[Word, str | None] = {}
     after = []
@@ -27,7 +33,7 @@ def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[
         for point in reversed(group):
             left, right, dest = program.words(point)
             kinds = {left: "read", right: "read"}
-            kinds.setdefault(dest, "fresh" if program.reduction_step(point) == 0 else "read")
+            kinds.setdefault(dest, "read" if _reads_accumulator(program, point) else "fresh")
             for word, kind in kinds.items():
                 if word not in released:
                     released[word] = following.get(word)
@@ -51,6 +57,9 @@ def emit_moves_for_grouped_updates(
     first-group input preloads can increase peak. Permissions are fixed at
     the call; the groups are consumed when the returned trace is iterated.
     Replay independently checks the generated moves, order and capacity.
+    The first step of a statement updating a program input in place reads
+    its accumulator, the array's input value, so the emitter loads it there
+    unless an earlier read of the group left it resident.
 
     ``hold`` narrows residency inside a group with one span per tensor: a
     word of a named tensor is released after a use once its next use in the
@@ -75,6 +84,11 @@ def emit_moves_for_grouped_updates(
     [('load', 0), ('drop', 0), ('load', 1), ('drop', 1), ('load', 0), ('drop', 0), ('load', 1), ('drop', 1)]
     >>> v_moves(hold={"v": ""}) == v_moves()  # The empty span narrows nothing.
     True
+    >>> from deinsum import Access, Program, Statement
+    >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+    >>> p = Program({"i": 2, "j": 2}, [update], ("A",), inputs=("A",))
+    >>> replay(p, {"u": [1, 2], "v": [3, 4], "A": [[1, 1], [1, 1]]}, 4, emit_moves_for_grouped_updates(p, [p.points("A")]))
+    Replay(outputs={'A': [[4, 5], [7, 9]]}, reads=8, writes=4, peak=4, updates=4)
     """
     permitted = resolve_rule(program, recomputation)
     return _emit_groups(program, groups, preload, permitted, hold)
@@ -101,7 +115,7 @@ def _emit_groups(
         for position, point in enumerate(group):
             left, right, dest = program.words(point)
             needs = [left, right]
-            if point != program.producer(dest, 0):
+            if _reads_accumulator(program, point):
                 needs.append(dest)
             for w in needs:
                 if w not in resident:
@@ -147,7 +161,7 @@ def _uses_within(program: Program, groups: Sequence[Sequence[Point]], spans: Map
         for position, point in enumerate(group):
             left, right, dest = program.words(point)
             kinds = {left: "read", right: "read"}
-            kinds.setdefault(dest, "fresh" if program.reduction_step(point) == 0 else "read")
+            kinds.setdefault(dest, "read" if _reads_accumulator(program, point) else "fresh")
             for word, kind in kinds.items():
                 axes = spans.get(word.array)
                 if axes is not None:  # The empty span records no coordinates: every next use lies within it.
@@ -218,7 +232,9 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
     """Finish each statement in order, retaining live words unless release is requested.
 
     Each statement runs in its default legal loop order. A release stores dirty
-    words still needed later. Replay checks the resulting peak.
+    words still needed later. Replay checks the resulting peak. The order is
+    legal for every accepted declaration, an update in place included: its
+    first step loads the address it updates.
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
