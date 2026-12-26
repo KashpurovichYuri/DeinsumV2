@@ -148,9 +148,10 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
 
 | Row | Statement | Needs from this milestone | Paper's leading term | Gap on record |
 |---|---|---|---|---|
-| gemm | `C[i,j] += A[i,k]·B[k,j]` | nothing; the control | `2N³/√S` | none |
-| 2mm, 3mm | two and three GEMMs in a chain | nothing; chains | `4N³/√S`, `6N³/√S` | sums of per-GEMM bounds; the joint-cap derivation is A8's |
-| syrk | `C[i,j] += A[i,k]·A[j,k]` | nothing | `MN²/√S` | none |
+| gemm | [`gemm`](../../src/deinsum/kernels/gemm.py) declares `C[i,j] += A[i,k]·B[k,j]` | nothing; the control | `2N³/√S` | none |
+| 2mm | [`two_mm`](../../src/deinsum/kernels/controls.py) declares two GEMMs in a chain, `ij,jk->ik` then `ik,kl->il` | nothing; chains | `4N³/√S` | a sum of per-GEMM bounds; the joint-cap derivation is A8's |
+| 3mm | [`three_mm`](../../src/deinsum/kernels/controls.py) declares three, `ij,jk->ik`, `ik,kl->il`, `il,lm->im` | nothing; chains | `6N³/√S` | as 2mm |
+| syrk | [`syrk`](../../src/deinsum/kernels/controls.py) declares `C[i,j] += A[i,k]·A[j,k]`, the full square with `A` read through two accesses | nothing | `MN²/√S` | none |
 | symm | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]` | several operands, the function | `2M²N/√S` | none |
 | trmm | `C[i,j] += A[i,k]·B[k,j]`, `k ≤ i` | a ruled domain on a reduction | `M²N/√S` | none |
 | lu | `A[i,j] -= A[i,k]·A[k,j]`, `i, j > k`, in place | a ruled domain, `value` start, same-statement reads | `2N³/(3√S)` | the paper's §5.1 split and §5.2 version (A5) |
