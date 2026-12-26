@@ -1,10 +1,9 @@
-# 02: Sources as versions, and the in-place start
+# 02: Sources as versions, and the update in place
 
 **What to build:** Make `sources` name, for every value an update reads, the update that
 produced it, and make replay's legality one rule: each access sees its version, and no update
 overwrites a version while a reader of it in canonical order is still to run. With that rule,
-let a result start from its array's current value, so a statement can update a program input in
-place and its first step costs one read. Today's declarations behave exactly as before.
+let a statement update a program input in place, its first step costing one read. Today's declarations behave exactly as before.
 
 **Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the version rule and the two conventions.
 
@@ -66,3 +65,15 @@ writes the array; the count stays sound and below the floor, but the reader's ex
 "Mixed supply of A" paragraph that does not describe the declaration. An in-place statement with a
 reduction replays and analyzes as the rank-1 one does, with the family's boxes offered beside the
 statement orders; none of them replays until the emitter loads the accumulator.
+
+## Follow-up: no keyword for an update in place, and an emitted statement order
+
+Decided with the user on 2026-12-26 after the first implementation: a statement reads the address
+it writes exactly when that address is among the operands it reads. The positional form always
+does, so an update in place is simply a statement whose output array is a program input, and no
+keyword declares it. The decisions and checks above stand; these remain.
+
+- [ ] `Statement` has no `start`: a statement whose output array is a program input updates it in place, its first step reading the address's input value, and every other statement's output is a fresh result as before. Docstrings, tests and the README say so; a `start` argument is refused as unknown.
+- [ ] The emitter loads a first-step accumulator when the statement's output array is an input, so the statement-order trace replays the rank-1 control on its own, with and without the release between statements, with hand counts stated; `analyze_io(...).candidate()` and `.fallback` answer for an in-place declaration instead of raising.
+- [ ] The reader's explanation no longer carries the "Mixed supply" sentence that `supply_counts` derives from the writer alone; the count stays sound.
+- [ ] Every existing test passes; the three module commands print the same numbers.
