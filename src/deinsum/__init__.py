@@ -16,7 +16,7 @@ from .graphs import (
     AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
     symbolic_graph,
 )
-from .kernels.controls import chain, ri_tk, syrk, three_mm, two_mm
+from .kernels.controls import deinsum_chain, ri_tk, syrk, three_mm, two_mm
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
 from .kernels.gemm import gemm, tile_gemm_output
 from .kernels.mttkrp import (
@@ -38,8 +38,8 @@ __all__ = [
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
-    "chain", "consume_each_h",
-    "cover_counts", "cover_family", "cover_proposer",
+    "consume_each_h",
+    "cover_counts", "cover_family", "cover_proposer", "deinsum_chain",
     "dependency_excerpt",
     "emit_moves_for_grouped_updates", "fusion", "gemm", "group_counts", "least_cost", "legal_orders", "live_counts", "makes_once",
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
