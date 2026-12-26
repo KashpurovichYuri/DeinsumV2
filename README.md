@@ -37,7 +37,17 @@ assert run.outputs == {"answer": -7}
 assert (run.reads, run.writes, run.peak) == (4, 1, 3)
 ```
 
-Use `gemm`, `fusion` or `mttkrp` to obtain the published declarations. Each returns the same `Program` as above.
+Use `gemm`, `fusion`, `mttkrp`, `two_mm`, `three_mm`, `chain`, `ri_tk` or `syrk` to obtain the published declarations. Each returns the same `Program` as above. The last five are the chain controls, declared on the contraction paths the pinned reproduction took for them; each spells its statements as the einsum strings its records name, and the last statement's result is the only output.
+
+| Declaration | Statements | Parameters, each an extent |
+|---|---|---|
+| `two_mm` | `X = A·B` as `ij,jk->ik`, then `C = X·D` as `ik,kl->il` | `i, j, k, l` |
+| `three_mm` | `X = A·B`, `Y = X·D` and `C = Y·E` as `ij,jk->ik`, `ik,kl->il`, `il,lm->im` | `i, j, k, l, m` |
+| `chain` | Deinsum's §II chain: `X[j,k,a] = J[j,a]·K[k,a]` as `ja,ka->jka`, `Y = Σⱼₖ T·X` as `ijk,jka->ia`, `Z = Y·L` as `ia,al->il` | `i, j, k, a, l` |
+| `ri_tk` | the first RI variation: `B[i,m,p] = Σₛ C[i,s]·X[m,s,p]` as `is,msp->imp`, then `K[m,n] = Σᵢₚ B[i,m,p]·B′[i,n,p]` as `imp,inp->mn`, with `B′` a distinct input | `i, m, s, p, n` |
+| `syrk` | `C[i,j] = Σₖ A[i,k]·A[j,k]` as `ik,jk->ij`, with `A` of shape `n` by `m` | `m` is the extent of `k`; `n` of `i` and `j` |
+
+A statement runs in its default loop order, which a declaration fixes by the order it binds its extents in. The chain controls bind them so that every reducing statement nests its free axes outermost and its reduction innermost: the nest PolyBench writes for 2MM, 3MM and SYRK, so that statement order is the paper's program. `program.loop_order(name)` names it. Statement order taken as one group keeps each intermediate resident, so `two_mm(2, 3, 5, 7)` moves the compulsory 70 words at a peak of 42; released between statements it stores and reloads `X`, moving 90 words at a peak of 37. [Spec 13](.scratch/specs/13-domains-and-accesses.md#the-controls-soaps-table-2) lists the SOAP term each control is to reproduce.
 
 | Operation | Question answered | Scope |
 |---|---|---|
