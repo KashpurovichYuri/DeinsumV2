@@ -1,9 +1,11 @@
 """Derive SOAP-style domains, ordered addresses and value sources from statements.
 
 Axis names are single letters. Each result is fresh, initialized to zero, and
-updated once per point. Its free axes and ordered reduction axes together
-define a rectangular domain. Statements read external inputs or *completed
-elements* of earlier results. Only designated outputs require a final store.
+updated once per point, unless it is declared to start from its array's
+current value, which makes the array a program input the result updates in
+place. Its free axes and ordered reduction axes together define a rectangular
+domain. Statements read external inputs or *completed elements* of earlier
+results. Only designated outputs require a final store.
 
 >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
 >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
@@ -98,15 +100,24 @@ class Access:
 class Statement:
     """Declare output += left * right, reducing lexicographically on ``reduction``.
 
+    Each address of ``output`` starts at the free zero, or with
+    ``start="value"`` at the array's current value, which the address's first
+    step then reads: the array is a program input that the statement updates
+    in place, and an earlier statement reading it is a reader of that start
+    version, which the statement's updates wait for.
+
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
-    >>> dot.output.axes, dot.reduction
-    ('', 'k')
+    >>> dot.output.axes, dot.reduction, dot.start
+    ('', 'k', 'zero')
+    >>> Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value").start
+    'value'
     """
 
     left: Access
     right: Access
     output: Access
     reduction: str
+    start: Literal["zero", "value"] = "zero"
 
     @property
     def accesses(self) -> tuple[Access, Access, Access]:
@@ -118,7 +129,10 @@ class Program:
     """Bind statements to positive named extents without enumerating scalar updates.
 
     ``uses_per_word`` counts prescribed operand slots per address. An update
-    reading the same word on the left and right contributes two uses.
+    reading the same word on the left and right contributes two uses. An array
+    a statement updates in place is a program input: its version before the
+    statement's updates is read, and ``readers_of_start`` lists the earlier
+    statements that read it.
 
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
@@ -142,9 +156,12 @@ class Program:
         tensors = {}
         domains = {}
         reduction_lengths = {}
-        uses = Counter()
+        reads: dict[str, dict[str, int]] = defaultdict(dict)  # Per array, the reads each reader prescribes of every address.
+        start_readers = {}
         for s in statements:
             name = s.output.name
+            if s.start not in ("zero", "value"):
+                raise ValueError(f"invalid start {s.start!r} for {name}: a result starts at 'zero' or at the 'value' of its array")
             axes = s.output.axes + s.reduction
             if len(axes) != len(set(axes)) or not set(axes) <= self.extents.keys():
                 raise ValueError(f"invalid free or reduction axes for {name}")
@@ -152,7 +169,9 @@ class Program:
             reduction_lengths[name] = prod(self.extents[axis] for axis in s.reduction)
             volume = prod(self.extents[axis] for axis in axes)
             for a in (s.left, s.right):
-                if a.name in writers and a.name not in tensors:
+                # A reader before its producer is a forward read, unless the producer updates an input in
+                # place: the reader then reads the array's start version.
+                if a.name in writers and a.name not in tensors and writers[a.name].start != "value":
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
@@ -163,12 +182,17 @@ class Program:
                     raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
             for a in (s.left, s.right):
-                uses[a.name] += volume // tensors[a.name].size
+                reads[a.name][name] = reads[a.name].get(name, 0) + volume // tensors[a.name].size
+            if s.start == "value":
+                # The first step of each address reads the array's current version, an input's, so the reads the
+                # earlier statements prescribe of that version are the ones the statement's updates wait for.
+                start_readers[name] = tuple(reads.get(name, {}).items())
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
         self.tensors = MappingProxyType(tensors)
-        self.inputs = tuple(name for name in tensors if name not in writers)
-        self.uses_per_word = MappingProxyType(uses)
+        self.inputs = tuple(name for name in tensors if name not in writers or writers[name].start == "value")
+        self._start_readers = MappingProxyType(start_readers)
+        self.uses_per_word = MappingProxyType(Counter({array: sum(readers.values()) for array, readers in reads.items()}))
 
     @property
     def compulsory(self) -> int:
@@ -187,14 +211,17 @@ class Program:
 
     @property
     def intermediates(self) -> tuple[str, ...]:
-        """List the produced tensors that are not final outputs, in declaration order.
+        """List the produced tensors that are neither final outputs nor inputs, in declaration order.
+
+        An array a statement updates in place is an input, never an
+        intermediate: no rule permits it to be made again.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
         >>> Program({"i": 2, "j": 3, "k": 5}, [h, y], ("y",)).intermediates
         ('h',)
         """
-        return tuple(name for name in self.statements if name not in self.outputs)
+        return tuple(name for name in self.statements if name not in self.outputs and name not in self.inputs)
 
     @property
     def work(self) -> int:
@@ -354,11 +381,53 @@ class Program:
             raise ValueError(f"out-of-range word: {word}")
 
     def sources(self, point: Point) -> tuple[Word | Point, ...]:
-        """Return scalar value sources in operand order, including the free initial zero."""
+        """Return the value each access of an update reads: the operands in order, then the accumulator's.
+
+        A read of a produced tensor names the update whose value it sees, the
+        completed one or the previous step of its own chain; a read of an
+        input names its word. At the first step of a fresh result that word is
+        the free zero, and at the first step of a result starting from its
+        array's value it is the input the statement updates in place.
+
+        >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")
+        >>> Program({"i": 2, "j": 2}, [update], ("A",)).sources(Point("A", (1, 0)))
+        (Word(array='u', indices=(1,)), Word(array='v', indices=(0,)), Word(array='A', indices=(1, 0)))
+        """
         left, right, dest = self.words(point)
         step = self.reduction_step(point)
-        operands = tuple(self.producer(w) if w.array in self.statements else w for w in (left, right))
+        operands = tuple(self._read_source(word, point.statement) for word in (left, right))
         return (*operands, self.producer(dest, step - 1) if step else dest)
+
+    def _read_source(self, word: Word, reader: str) -> Word | Point:
+        """Name the value a read sees: an input's word, or the update that completed a produced tensor's element.
+
+        A statement declared before an in-place statement reads the array's
+        start version, the input, since the in-place updates come later in
+        canonical order.
+        """
+        if word.array not in self.statements or reader in dict(self._start_readers.get(word.array, ())):
+            return word
+        return self.producer(word)
+
+    def readers_of_start(self, name: str) -> tuple[tuple[str, int], ...]:
+        """List the earlier statements reading an in-place statement's start version, each with the reads it prescribes of every address.
+
+        An update of the statement overwrites that version, so it waits for
+        these reads. A statement starting at zero has no readers of a start
+        version.
+
+        >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
+        >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")
+        >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"))
+        >>> p.readers_of_start("A"), p.readers_of_start("y")
+        ((('y', 1),), ())
+        >>> p.readers_of_start("w")
+        Traceback (most recent call last):
+            ...
+        ValueError: unknown statement 'w'; the program declares ('y', 'A')
+        """
+        self.statement(name)
+        return self._start_readers.get(name, ())
 
     def array_edges(self) -> Iterator[tuple[Access, str]]:
         """Yield access-annotated SDG edges, including accumulator self-edges."""

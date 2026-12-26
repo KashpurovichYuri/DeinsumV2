@@ -3,10 +3,14 @@
 Inputs are nested sequences in tensor-axis order (a scalar for a rank-zero
 tensor). Results use the same order. Every produced word has a version in
 each slot it occupies: the number of ordered steps of its current pass that
-are complete there. A store copies value and version into the slow slot and a
-load restores both. The recomputation rule decides which intermediates may be
-discarded unsaved or made again. There is no implicit spilling. Without
-inputs the same engine checks dependencies and memory and only counts.
+are complete there, version 0 being the input value of an array a statement
+updates in place and the free zero for any other result. A store copies value
+and version into the slow slot and a load restores both. Each access must see
+the version it reads, and an update overwrites a version only once every
+reader of it in canonical order has run. The recomputation rule decides which
+intermediates may be discarded unsaved or made again. There is no implicit
+spilling. Without inputs the same engine checks dependencies and memory and
+only counts.
 """
 
 from collections import Counter
@@ -139,6 +143,7 @@ class _Engine:
         self.fast_version = {}
         self.reached = {}
         self.operand_uses: Counter[Word] = Counter()
+        self.read_by: Counter[tuple[Word, str]] = Counter()
         self.reads = self.writes = self.peak = self.updates = 0
         self.resident_at_peak: tuple[Word, ...] = ()
         self.peak_at: Point | Move | None = None
@@ -169,11 +174,12 @@ class _Engine:
                 raise ValueError(f"capacity {self.capacity} exceeded at {op}")
 
     def update(self, point: Point) -> None:
-        """Execute one multiply–accumulate once its accumulator and operands hold the right versions."""
+        """Execute one multiply–accumulate once each of its accesses sees the version it reads."""
         program = self.program
         left, right, dest = program.words(point)
         step = program.reduction_step(point)
         reached = self.reached.get(dest, 0)
+        sources = program.sources(point)
         # A permitted word restarts at step 0 or continues its resident pass; a protected
         # word must follow its chain, which only ever advances.
         if self._permitted(dest):
@@ -181,19 +187,38 @@ class _Engine:
                 raise ValueError(f"out-of-order update: {point}")
         elif step != reached:
             raise ValueError(f"out-of-order or repeated update: {point}")
-        for operand in (left, right):
+        for operand, source in zip((left, right), sources[:2], strict=True):
             if operand not in self.fast:
                 raise ValueError(f"nonresident operand: {point}")
-            if operand.array in program.statements:
-                if self.fast_version[operand] != program.reduction_lengths[operand.array]:
-                    raise ValueError(f"out-of-order read of unfinished {operand}: {point}")
-                # Ordered steps reach each prefix in turn. Only its first advance
-                # discharges these prescribed operand slots, even if they read one word twice.
-                if step == reached:
-                    self.operand_uses[operand] += 1
-        if step and dest not in self.fast:
-            raise ValueError(f"nonresident accumulator: {point}")
-        self.fast[dest] = (0 if step == 0 else self.fast[dest]) + self.fast[left] * self.fast[right]
+            # The read sees its version: an input's first, or the one its producing update
+            # completed. A lower one is unfinished; a higher one was overwritten meanwhile.
+            version = program.reduction_step(source) + 1 if isinstance(source, Point) else 0
+            found = self.fast_version.get(operand, 0)
+            if found < version:
+                raise ValueError(f"out-of-order read of unfinished {operand}: {point}")
+            if found > version:
+                raise ValueError(f"read of {operand} finds version {found}, not {version}: {point}")
+            # Ordered steps reach each prefix in turn. Only its first advance
+            # discharges these prescribed operand slots, even if they read one word twice.
+            if operand.array in program.statements and step == reached:
+                self.operand_uses[operand] += 1
+                self.read_by[operand, point.statement] += 1
+        if step == 0 and dest.array in program.inputs:
+            # The first step of an in-place statement overwrites the start version, an input's: no
+            # reader of this address's start version may still be to run.
+            pending = [reader for reader, count in program.readers_of_start(point.statement) if self.read_by[dest, reader] < count]
+            if pending:
+                raise ValueError(f"in-place update {point} overwrites {dest} before {' and '.join(pending)} read it")
+        if isinstance(sources[2], Point) or dest.array in program.inputs:
+            # The accumulator reads a value: the previous step's, or the input an in-place statement updates.
+            if dest not in self.fast:
+                raise ValueError(f"nonresident accumulator: {point}")
+            if self.fast_version.get(dest, 0) != step:
+                raise ValueError(f"out-of-order update: {point}")
+            previous = self.fast[dest]
+        else:
+            previous = 0  # The free zero a fresh result starts at, whatever slot holds its address.
+        self.fast[dest] = previous + self.fast[left] * self.fast[right]
         self.fast_version[dest] = step + 1
         self.updates += 1
         # An update invalidates the slow checkpoint of a protected word only: a permitted

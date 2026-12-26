@@ -8,6 +8,7 @@ from deinsum import (
     Access, Point, Program, Statement, Word, emit_moves_for_grouped_updates,
     fusion, gemm, mttkrp, replay, schedule_in_statement_order,
 )
+from tests.declarations import rank_one_in_place
 
 
 class DeclarationTests(unittest.TestCase):
@@ -123,3 +124,33 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(replay(p, inputs, 3, schedule_in_statement_order(p)), run)
         with self.assertRaisesRegex(ValueError, "out-of-order"):
             replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [p.points("s", traversal="ij")]))
+
+
+class InPlaceStartTests(unittest.TestCase):
+    def test_start_value_makes_the_output_an_input_whose_own_word_is_the_first_steps_source(self):
+        # A[i,j] += u[i]·v[j] in place: each address has one step, which reads A's input value, so the
+        # accumulator's source is the output's own word and A is both an input and the output. The floor
+        # reads A once and stores it once: u 2 + v 2 + A 4 + A 4.
+        p = rank_one_in_place()
+        self.assertEqual(p.statements["A"].start, "value")
+        self.assertEqual(p.sources(Point("A", (1, 0))), (Word("u", (1,)), Word("v", (0,)), Word("A", (1, 0))))
+        self.assertEqual((p.inputs, p.intermediates, p.outputs), (("u", "v", "A"), (), ("A",)))
+        self.assertEqual((p.compulsory, p.total_words), (12, 8))
+        self.assertEqual(p.readers_of_start("A"), ())
+        # A published declaration is unchanged: its result starts at the free zero and is no input.
+        self.assertEqual(gemm(2, 2, 2).statements["C"].start, "zero")
+        self.assertEqual(gemm(2, 2, 2).inputs, ("A", "B"))
+
+    def test_a_start_other_than_zero_or_value_is_refused_naming_the_rule(self):
+        update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="values")
+        with self.assertRaisesRegex(ValueError, "start.*zero.*value"):
+            Program({"i": 2, "j": 2}, [update], ("A",))
+
+    def test_an_in_place_statement_waits_for_the_earlier_statements_that_read_its_start(self):
+        # y[i] = sum_j A[i,j]·w[j], then A[i,j] += u[i]·v[j]: y reads each A address once before A is
+        # updated in place, so A's start version has one reader prescribing one read per address.
+        reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
+        p = Program({"i": 2, "j": 2}, [reader, rank_one_in_place().statements["A"]], ("y", "A"))
+        self.assertEqual(p.readers_of_start("A"), (("y", 1),))
+        self.assertEqual(p.sources(Point("y", (0, 1))), (Word("A", (0, 1)), Word("w", (1,)), Point("y", (0, 0))))
+        self.assertEqual((p.inputs, p.compulsory), (("A", "w", "u", "v"), 4 + 2 + 2 + 2 + 2 + 4))

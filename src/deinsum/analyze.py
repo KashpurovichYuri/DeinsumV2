@@ -490,9 +490,16 @@ class _Analyzed:
 def _analyze_group(
     program: Program, group: tuple[str, ...], capacity: int, solver, graph: SymbolicGraph, permitted: Set[str],
 ) -> _Analyzed:
-    """Count one candidate group's phases under its certified covers and derive its continuous reference."""
+    """Count one candidate group's phases under its certified covers and derive its continuous reference.
+
+    A group holding a feature whose capacity term is not derived (``_underived``)
+    is counted in no phase: the compulsory floor bounds it, its explanation
+    names the feature, and no tile or finite count is derived from its
+    reference.
+    """
     statements = tuple(program.statement(name) for name in group)
-    counts = group_counts(program, group, capacity, solver=solver) if capacity else ()
+    lacking = _underived(program, group)
+    counts = group_counts(program, group, capacity, solver=solver) if capacity and lacking is None else ()
     mixed = local = None
     if len(group) == 1 and counts:
         supplied = supply_counts(program, group[0], counts, capacity, solver=solver)
@@ -503,11 +510,34 @@ def _analyze_group(
     certificate = GroupCertificate(group, sum(program.work_of(statement.output.name) for statement in statements), marked,
                                    strongest.artificial if strongest else 0, strongest.scope if strongest else EVERY_TRACE, counts, mixed, local)
     reference, data = _reference(program, group, capacity, counts, graph, solver)
+    if lacking:
+        reference = replace(reference, count=None)
     covers = tuple(dict.fromkeys(part.cover for count in (*counts, mixed, local) if count for part in count.classes))
-    tile = _tile_order(program, group, graph, reference)
+    tile = None if lacking else _tile_order(program, group, graph, reference)
     described = Group(group, tuple(access for statement in statements for access in statement.accesses),
                       _explain(program, certificate, reference, data, graph, tile, permitted), covers, strongest, tile)
     return _Analyzed(described, certificate, reference)
+
+
+def _underived(program: Program, group: Sequence[str]) -> str | None:
+    """Name the first feature of a group whose capacity term is not derived, or ``None`` for a group without one.
+
+    A statement declared to start from its array's value, an in-place start,
+    is one: its first step reads a word instead of creating one, and no phase
+    count has been derived for that. Every group holding the statement has
+    the feature, alone or with other statements.
+
+    >>> from deinsum import Access, Program, Statement, gemm
+    >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")
+    >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
+    >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"))
+    >>> [_underived(p, group) for group in candidate_groups(p)]
+    [None, 'an in-place start (A)', 'an in-place start (A)']
+    >>> print(_underived(gemm(2, 2, 2), ("C",)))
+    None
+    """
+    in_place = tuple(name for name in group if program.statements[name].start == "value")
+    return f"an in-place start ({_joined(in_place)})" if in_place else None
 
 
 def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:
@@ -644,12 +674,19 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     claims = (group.claim(permitted) for group in groups)
     best = max((claim for claim in claims if claim is not None), key=lambda claim: claim[0].term, default=None)
     value, claimed = compulsory, "compulsory floor"
-    comparison = "No evaluated phase count covers every trace under this rule."
+    lacking = tuple((feature, group.statements) for group in groups for feature in (_underived(program, group.statements),) if feature)
+    said = []
     if best is not None:
         count, name = best
-        comparison = f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name})."
+        said.append(f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name}).")
         if count.term > compulsory:
             value, claimed = count.value, name
+    elif not lacking:
+        said.append("No evaluated phase count covers every trace under this rule.")
+    if lacking:
+        said.append(f"No capacity term is derived for {_joined(tuple(dict.fromkeys(feature for feature, _ in lacking)))}, "
+                    f"so no phase count is taken of {_names(group for _, group in lacking)}.")
+    comparison = " ".join(said)
     regime = "capacity-limited" if value > compulsory else "compulsory traffic"
     rule = describe_rule(program, permitted)
     repeats = [name for name, allowed in rule.items() if allowed]
@@ -722,7 +759,10 @@ def _reference(
     if not variables:
         return reference, data
     if len(group) == 1:
-        optimal = next((count.cover for count in counts if count.cover.optimal), None)
+        # The counts carry the optimal cover; a group counted in no phase, or one without a certified cover, is read
+        # through the proposer's own answer, which is None without one.
+        optimal = (next((count.cover for count in counts if count.cover.optimal), None) if counts
+                   else optimal_cover(program.incidence(group[0]), solver=solver))
         work = program.work_of(group[0])
     else:
         incidence = tuple(tuple(int(axis in access.axes) for axis in variables) for access in accesses)
@@ -737,7 +777,7 @@ def _reference(
         return replace(reference, branch=CONSTANT_INTENSITY, intensity=(low, high), leading_term=leading), data
     budget = cap.continuous_budget(capacity)
     at_budget = None
-    if len(group) == 1 and budget.denominator == 1 and cap.floor(int(budget)):
+    if counts and len(group) == 1 and budget.denominator == 1 and cap.floor(int(budget)):
         strongest = next(count for count in counts if count.cover == optimal)
         at_budget = phase_bound(capacity, work, (cap,), artificial=strongest.artificial, floor=strongest.compulsory, budget=int(budget),
                                 scope=strongest.scope, cover=optimal, classes=((accesses, optimal, ()),))
@@ -988,7 +1028,11 @@ def _explain(
     end = f"{_supplies(program, group, graph, permitted)} {sizes}{made} {FALLBACK}"
     if reference.branch is None:
         return f"No update fits zero words; no phase count or continuous reference is needed.{_data_text(reference, data)} {end}"
-    head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate, permitted)
+    lacking = _underived(program, group)
+    if lacking:
+        head = f"Compulsory traffic only for {_name(group)}: {lacking}, whose capacity term is not derived, so no phase count is taken."
+    else:
+        head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate, permitted)
     return f"{head}{_reference_text(program, reference, data, box, permitted)} {end}"
 
 

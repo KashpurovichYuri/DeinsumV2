@@ -11,7 +11,7 @@ from deinsum import (
     mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
 )
 from papers.notes.control_declarations import four_axis, ritj
-from tests.declarations import fan_out
+from tests.declarations import fan_out, rank_one_in_place, read_then_update_in_place
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -993,3 +993,39 @@ class AnalyzeIoTests(unittest.TestCase):
         report = analyze_io(transposed, capacity=5)
         run = replay(transposed, {"A": [[1, 4], [2, 0], [3, 1]], "v": [2, -1, 1], "w": [-1, 2]}, 5, report.candidate_trace())
         self.assertEqual((report.lower_bound, run.outputs, run.traffic, run.peak), (12, {"score": 15}, 16, 4))
+
+
+class InPlaceStartTests(unittest.TestCase):
+    def test_an_in_place_declaration_claims_its_floor_counting_the_array_both_ways_and_names_the_start(self):
+        # A[i,j] += u[i]·v[j] in place on the input A: the floor reads u 2, v 2 and A 4 and stores A 4, 12, so A is
+        # counted as an input and as an output. No capacity term is derived for an in-place start, so no phase count
+        # is taken and the floor is the bound, whatever the capacity.
+        for capacity in (3, 8):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(rank_one_in_place(), capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (12, "compulsory floor", 12))
+                self.assertEqual((report.certificate.input_words, report.certificate.output_words), (8, 4))
+                self.assertIn("Every legal trace reads each word of u, v and A at least once and stores each word of A at least "
+                              "once: 12 transfers are compulsory.", report.certificate.explanation)
+                self.assertIn("regime: compulsory traffic", report.certificate.explanation)
+                self.assertIn("No capacity term is derived for an in-place start (A), so no phase count is taken of A.",
+                              report.certificate.explanation)
+                self.assertNotIn("phase count of A", report.certificate.explanation)
+                (group,) = report.groups
+                self.assertEqual((group.statements, group.bound, group.tile), (("A",), None, None))
+                self.assertIn("Compulsory traffic only for A: an in-place start (A), whose capacity term is not derived, so no phase "
+                              "count is taken.", group.explanation)
+
+    def test_a_group_holding_an_in_place_statement_is_not_counted_while_the_other_statements_are(self):
+        # y[i] = Σⱼ A[i,j]·w[j], then A += u·v in place: the floor reads A 4, w 2, u 2 and v 2 and stores y 2 and A 4, 16.
+        # y alone is counted as before; A and y with A hold the in-place start and get no count.
+        report = analyze_io(read_then_update_in_place(), capacity=4)
+        self.assertEqual([group.statements for group in report.groups], [("y",), ("A",), ("y", "A")])
+        self.assertEqual([bool(proof.counts) for proof in report.certificate.groups], [True, False, False])
+        self.assertEqual([group.tile for group in report.groups][1:], [None, None])
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (16, "compulsory floor", 16))
+        self.assertIn("No capacity term is derived for an in-place start (A), so no phase count is taken of A and y with A.",
+                      report.certificate.explanation)
+        self.assertIn("Compulsory traffic only for y with A: an in-place start (A), whose capacity term is not derived, so no "
+                      "phase count is taken.", report.groups[2].explanation)
+        self.assertNotIn("in-place start", report.groups[0].explanation)

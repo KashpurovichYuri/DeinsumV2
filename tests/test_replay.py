@@ -5,7 +5,9 @@ import unittest
 
 from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
+    schedule_in_statement_order,
 )
+from tests.declarations import rank_one_in_place, read_then_update_in_place
 
 
 def move(action, array, *indices):
@@ -284,3 +286,124 @@ class IntermediateReplayTests(unittest.TestCase):
         stop = trace.index(order[1]) + 1
         with self.assertRaisesRegex(ValueError, "unsaved live"):
             replay(internal, data, 5, [*trace[:stop], Move("drop", Word("h", (0, 0)))], recomputation=False)
+
+
+RANK_ONE_DATA = {"A": [[1, 2], [3, 4]], "u": [5, -1], "v": [2, 3]}  # A + u⊗v = [[11, 17], [1, 1]].
+
+
+def rank_one_reference(A, u, v):
+    """Update A by the outer product of u and v with plain nested loops."""
+    return [[A[i][j] + u[i] * v[j] for j in range(len(v))] for i in range(len(u))]
+
+
+# Statement order of the rank-1 update: each u[i] stays from its first to its last j and each v[j]
+# from its first to its last i, so u and v are read once; each A[i,j] is loaded at its update and stored.
+RANK_ONE_ORDER = (
+    move("load", "v", 0), move("load", "v", 1),
+    move("load", "u", 0), move("load", "A", 0, 0), Point("A", (0, 0)), move("store", "A", 0, 0), move("drop", "A", 0, 0),
+    move("load", "A", 0, 1), Point("A", (0, 1)), move("store", "A", 0, 1), move("drop", "A", 0, 1), move("drop", "u", 0),
+    move("load", "u", 1), move("load", "A", 1, 0), Point("A", (1, 0)), move("store", "A", 1, 0), move("drop", "A", 1, 0),
+    move("load", "A", 1, 1), Point("A", (1, 1)), move("store", "A", 1, 1), move("drop", "A", 1, 1), move("drop", "u", 1),
+    move("drop", "v", 0), move("drop", "v", 1),
+)
+
+
+class InPlaceStartTest(unittest.TestCase):
+    def test_the_first_step_of_an_in_place_update_reads_the_address_and_the_result_is_stored(self):
+        # Reads: v 2, u 2 and A 4, each word once, 8. Writes: A 4. The peak is 4, first reached at the load of
+        # A[0,0]: u[0], v[0], v[1] and the A being updated, the most that first-to-last residency of u and v
+        # over a two by two needs.
+        run = replay(rank_one_in_place(), RANK_ONE_DATA, 4, RANK_ONE_ORDER)
+        self.assertEqual(run, Replay({"A": rank_one_reference(*RANK_ONE_DATA.values())}, reads=8, writes=4, peak=4, updates=4))
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         ((Word("A", (0, 0)), Word("u", (0,)), Word("v", (0,)), Word("v", (1,))), move("load", "A", 0, 0)))
+        self.assertEqual(replay(rank_one_in_place(), None, 4, RANK_ONE_ORDER), Replay(None, 8, 4, 4, 4))
+
+    def test_an_in_place_first_step_needs_its_accumulator_resident_and_cannot_repeat(self):
+        p, data = rank_one_in_place(), RANK_ONE_DATA
+        without_load = tuple(op for op in RANK_ONE_ORDER if op != move("load", "A", 0, 0))
+        with self.assertRaisesRegex(ValueError, "nonresident accumulator: Point\\(statement='A', indices=\\(0, 0\\)"):
+            replay(p, data, 4, without_load)
+        first = RANK_ONE_ORDER[:7]  # Up to the store of A[0,0].
+        with self.assertRaisesRegex(ValueError, "repeated update"):
+            replay(p, data, 4, (*first, Point("A", (0, 0))))
+        unstored = tuple(op for op in RANK_ONE_ORDER if op != move("store", "A", 1, 1))
+        with self.assertRaisesRegex(ValueError, "unsaved live word: Word\\(array='A', indices=\\(1, 1\\)"):
+            replay(p, data, 4, unstored)
+        with self.assertRaisesRegex(ValueError, "capacity 3 exceeded"):
+            replay(p, data, 3, RANK_ONE_ORDER)
+
+    def test_no_rule_permits_an_array_updated_in_place_to_be_made_again(self):
+        # A is an input and the output: the rule refuses to name it, as it refuses inputs and final outputs, and
+        # under every rule the trace costs the same.
+        p = rank_one_in_place()
+        for rule in ({"A": True}, {"A": False}):
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "recomputation rule names input 'A'"):
+                replay(p, RANK_ONE_DATA, 4, RANK_ONE_ORDER, recomputation=rule)
+        for rule in (True, False):
+            with self.subTest(rule=rule):
+                self.assertEqual(replay(p, RANK_ONE_DATA, 4, RANK_ONE_ORDER, recomputation=rule).outputs, {"A": [[11, 17], [1, 1]]})
+        # An in-place array a later statement reads is an input too, never an intermediate a rule may permit,
+        # and the later reader is no reader of its start version.
+        update, = p.statements.values()
+        internal = Program(p.extents, [update, Statement(Access("A", "ij"), Access("z", "j"), Access("s", "i"), "j")], ("s",))
+        self.assertEqual((internal.inputs, internal.intermediates, internal.readers_of_start("A")), (("u", "v", "A", "z"), (), ()))
+        self.assertEqual(replay(internal, {**RANK_ONE_DATA, "z": [1, 1]}, 4, (*RANK_ONE_ORDER, *[
+            move("load", "z", 0), move("load", "A", 0, 0), Point("s", (0, 0)), move("drop", "A", 0, 0),
+            move("load", "z", 1), move("load", "A", 0, 1), Point("s", (0, 1)), move("store", "s", 0), move("drop", "s", 0),
+            move("drop", "A", 0, 1), move("load", "A", 1, 0), Point("s", (1, 0)), move("drop", "A", 1, 0),
+            move("load", "A", 1, 1), Point("s", (1, 1)), move("store", "s", 1),
+            move("drop", "s", 1), move("drop", "z", 0), move("drop", "z", 1), move("drop", "A", 1, 1),
+        ]), recomputation=True).outputs, {"s": [28, 2]})  # (11 + 17)·1 and (1 + 1)·1: s reads the updated A.
+
+
+READ_THEN_UPDATE_DATA = {"A": [[1, 2], [3, 4]], "w": [5, -1], "u": [2, 3], "v": [7, -2]}  # y = [3, 11]; A + u⊗v = [[15, -2], [24, -2]].
+
+
+# An order interleaving the two statements: each A address is read by y and updated in place before the next
+# address, so an update waits for its own address's reader, not for the whole statement y.
+INTERLEAVED = (
+    move("load", "A", 0, 0), move("load", "w", 0), Point("y", (0, 0)),
+    move("load", "u", 0), move("load", "v", 0), Point("A", (0, 0)), move("store", "A", 0, 0), move("drop", "A", 0, 0), move("drop", "v", 0),
+    move("load", "A", 0, 1), move("load", "w", 1), Point("y", (0, 1)), move("store", "y", 0), move("drop", "y", 0), move("drop", "A", 0, 1),
+    move("load", "v", 1), move("load", "A", 0, 1), Point("A", (0, 1)), move("store", "A", 0, 1), move("drop", "A", 0, 1),
+    move("drop", "v", 1), move("drop", "u", 0),
+    move("load", "u", 1), move("load", "v", 0), move("load", "A", 1, 0), Point("y", (1, 0)), Point("A", (1, 0)),
+    move("store", "A", 1, 0), move("drop", "A", 1, 0), move("drop", "v", 0),
+    move("load", "v", 1), move("load", "A", 1, 1), Point("y", (1, 1)), move("store", "y", 1), move("drop", "y", 1),
+    Point("A", (1, 1)), move("store", "A", 1, 1), move("drop", "A", 1, 1), move("drop", "v", 1), move("drop", "w", 0), move("drop", "w", 1),
+    move("drop", "u", 1),
+)
+EARLY_UPDATE = (move("load", "u", 0), move("load", "v", 0), move("load", "A", 0, 0), Point("A", (0, 0)))
+
+
+class ReaderBeforeInPlaceUpdateTest(unittest.TestCase):
+    def test_statement_order_reads_a_then_updates_it_in_place_with_both_results_stored(self):
+        p = read_then_update_in_place()
+        # One group, so every word stays from its first to its last touch: each A[i,j] is loaded at y's read
+        # and kept until A's update of it. Reads: A 4, w 2, u 2, v 2, each once, 10, the floor with A counted
+        # once as an input. Writes: y 2 and A 4. The peak is 6, first reached at y(1,0): A[0,*], A[1,0],
+        # w[0], w[1] and y[1], w[0] being released right after that update.
+        run = replay(p, READ_THEN_UPDATE_DATA, 6, schedule_in_statement_order(p))
+        A, w, u, v = (READ_THEN_UPDATE_DATA[k] for k in "Awuv")
+        y = [sum(A[i][j] * w[j] for j in range(2)) for i in range(2)]
+        self.assertEqual(run, Replay({"y": y, "A": rank_one_reference(A, u, v)}, reads=10, writes=6, peak=6, updates=8))
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         (tuple(Word("A", (i, j)) for i, j in ((0, 0), (0, 1), (1, 0))) + (Word("w", (0,)), Word("w", (1,)), Word("y", (1,))),
+                          Point("y", (1, 0))))
+        self.assertEqual(replay(p, None, 6, schedule_in_statement_order(p)), Replay(None, 10, 6, 6, 8))
+        # Reads 13: A 4, w 2, u 2 and v 0 twice, v 1 twice; writes: y 2 and A 4. The peak is 6, at y(1,0), where
+        # w[0], w[1], u[1], v[0], A[1,0] and y[1] are resident, and again at y(1,1).
+        self.assertEqual(replay(p, READ_THEN_UPDATE_DATA, 6, INTERLEAVED), Replay({"y": y, "A": rank_one_reference(A, u, v)}, 13, 6, 6, 8))
+
+    def test_an_in_place_update_before_its_addresss_reader_is_refused_at_that_update(self):
+        for inputs in (READ_THEN_UPDATE_DATA, None):
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(
+                    ValueError, r"in-place update Point\(statement='A', indices=\(0, 0\)\) overwrites Word\(array='A', indices=\(0, 0\)\) "
+                               r"before y read it"):
+                replay(read_then_update_in_place(), inputs, 6, (*EARLY_UPDATE, *INTERLEAVED))
+        # The wait is for the address's own reader: y having read A[0,0] does not release A[0,1], whose reader y(0,1) is still to run.
+        other_address = (*INTERLEAVED[:3], move("load", "u", 0), move("load", "v", 1), move("load", "A", 0, 1), Point("A", (0, 1)))
+        with self.assertRaisesRegex(ValueError, r"in-place update Point\(statement='A', indices=\(0, 1\)\) overwrites "
+                                                r"Word\(array='A', indices=\(0, 1\)\) before y read it"):
+            replay(read_then_update_in_place(), READ_THEN_UPDATE_DATA, 6, other_address)
