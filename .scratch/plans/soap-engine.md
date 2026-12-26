@@ -3,7 +3,7 @@
 **Agreed plan, 2026-12-26.** Starting point: `main` after the RI pilot was
 fast-forwarded into it, with [09/01–09/05](../specs/09-analysis-and-ri.md)
 closed. This plan amends [09–20](09-20.md) from stage 09's remaining work
-onward: the RI pilot and the RI controls are parked, the
+onward: the RI pilot and the RI controls beyond RI-TK are parked, the
 [stage 10](../specs/10-native-soap.md) tickets are superseded, and stages 11
 and 12 are re-pointed. It is a map, not a spec: decisions are recorded, the
 work is listed as typed tickets, and what is still fog is listed as such.
@@ -12,19 +12,53 @@ a time. Ticket types: **research** reads code or papers to surface a fact,
 **grilling** settles a decision in conversation, **prototype** makes a small
 artifact to react to, **task** is work that must happen first.
 
-## Destination
+## Goal
 
-Given a statically analyzable loop-nest program, single or multi-statement,
-the package runs SOAP's pipeline natively in DaCe's shape: front end, SDG,
-subgraph enumeration, solve, tile and decomposition record. Each number
-either matches the pinned pipeline's record or names the difference. Each
-bound names its **execution contract** and carries a certificate. Each
-schedule replays.
+Fixed on 2026-12-26. The RI program, in variations to be chosen later, is
+what we want to analyse and work with. To get there, rebuild Deinsum's method
+as a native SOAP engine in DaCe's shape, extended to multi-statement programs,
+so that any statically analyzable loop-nest program gets an automatic and
+checkable I/O analysis: for a stated **execution contract**, a certified
+lower bound, a tile, a schedule that replays and a decomposition as data.
+Every number either matches the pinned DaCe/Deinsum pipeline or names the
+difference.
 
-The first controls are 2MM (`ij,jk,kl->il`), the chain Deinsum works through
-in its §II (`ijk,ja,ka,al->il`), RI-TK (`is,msp->imp` then `imp,inp->mn`),
-and, for the single-statement layers, GEMM, a stencil and LU from SOAP's
-Table 2.
+RI-TK (`is,msp->imp` then `imp,inp->mn`) is the first RI variation and a
+control for the engine. No bound for it is known to us: what the engine
+states for it is a result to derive under each contract, not a reference to
+check against. The other controls are 2MM (`ij,jk,kl->il`), the chain Deinsum
+works through in its §II (`ijk,ja,ka,al->il`), and, for the single-statement
+layers, GEMM, a stencil and LU from SOAP's Table 2.
+
+## What should be achieved
+
+1. **Fundamentals in our terms.** The single-statement theory and the
+   multi-statement generalization restated and proved for our model,
+   including where the pin's shortcuts (merged ranges, largest member's
+   work) are or are not bounds. Evidence: two notes with derivations, and
+   the exploratory questions below answered with source lines.
+2. **A general program model.** Statements with access offsets, n-ary
+   operations, in-place versions and parametric or triangular domains, plus
+   the three projections that bring a program into the SOAP class. Evidence:
+   LU, a stencil and a convolution analysed beside GEMM.
+3. **The engine.** Einsum text goes in; the pin's stages and names produce
+   records, tiles and a decomposition record. Evidence: for GEMM, fusion,
+   MTTKRP, 2MM, the §II chain and RI-TK, our records equal the pin's or
+   differ with a stated reason.
+4. **Two contracts, named on every result.** Ordered traces stay as they
+   are. SOAP's class, any order, gets schedules that replay can check.
+   Evidence: the same schedule rejected under one contract and accepted
+   under the other, and every existing count checked for both.
+5. **Known answers reproduced or explained, where they exist.** `2N³/√S`
+   for GEMM and `4N³/√S` and `6N³/√S` for 2MM and 3MM from SOAP's Table 2,
+   and `3N⁴/S^{2/3}` for MTTKRP from Deinsum's §IV-E, each under its
+   contract, each with a schedule that attains it up to the stated constant
+   or an explicit gap. For RI-TK the engine's statement under each contract
+   is itself a result; what the package's covers suggest is a starting point
+   to check.
+6. **The chains' distributed skeleton as data.** Grid per group, local
+   domain, ownership, reduction and redistribution points, with joint or
+   independent grids stated and what is costed stated.
 
 ## Decisions so far
 
@@ -51,13 +85,14 @@ Table 2.
 6. **Decomposition.** Recorded from the pin first, then implemented as data:
    grid, local domain, ownership, reduction sets and redistribution points.
    No MPI code and no communication replay in this plan.
-7. **RI parked.** RI waits for the fundamentals. Its tickets keep their
-   paths; see [Parked](#parked).
+7. **RI beyond RI-TK waits for the fundamentals.** The RI program is the
+   goal; its other variations wait, and their tickets keep their paths. See
+   [Parked](#parked).
 8. **Chains are controls, fundamentals come first.** Exploring how 2MM and
    RI-TK can be analysed through our framework, DaCe's or both is the work.
-   `4N³/√S` and about `3W/√S` for RI-TK, with `W = N_o·N_aux·N_AO²`, are
-   references to compare against. The contract or rule each statement needs
-   is an output, not a premise.
+   The known answers are those published for GEMM, 2MM, 3MM and MTTKRP, each
+   under its contract. RI-TK has none: its bounds are results to derive. The
+   contract or rule each statement needs is an output, not a premise.
 
 ## Notes
 
@@ -104,7 +139,7 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | How is `4N³/√S` derived, and what role does the intermediate play? | A8, control on 2MM | SOAP's Table 2 gives `4N³/√S` and, for 3MM, `6N³/√S`, the sums of per-GEMM bounds. Its Theorem 1 takes each array's best intensity over the subgraphs containing it, which is where the intermediate enters. Unverified derivation: under one shared phase budget the two GEMM caps add to at most `(X/3)^(3/2)`, which gives `4N³/√S` when the intermediate is made once. This is the joint cap the package now refuses. |
 | How is a distributed schedule for the chain obtained, and are the grids optimised jointly? | R1, R2, B2, B3 | Each selected group gets its own grid from `init_decomposition`, computed independently, for p in {1, 2, 4, 8} at size 1024 and S=1024, in a memory-dependent and a memory-independent mode. Deinsum's §II shows two groups, two grids, an allreduce and a redistribution. |
 | Is redistribution costed when the solution is selected? | R1, R2, B3 | `compare_st` scores groups by `Q = V/ρ` sampled at S=10000. Redistribution, allreduce and subgrids are emitted afterwards in code generation. |
-| How does the same analysis apply to RI-TK? | A7, A8, B2 | The second statement reads `H` through two base accesses, which is where the pin's rule stops fusion, so it should keep two groups. The package's covers give `ρ = √S/2` for the first statement and `ρ = √S` for the second. Under the ordered contract's strict rule their counts are certified; under its default rule none is, because `H` is a reduced intermediate. |
+| How does the same analysis apply to RI-TK? | A7, A8, B2 | No bound for RI-TK is known to us. The second statement reads `H` through two base accesses, which is where the pin's rule stops fusion, so the pin should keep two groups. The package's covers give `ρ = √S/2` for the first statement and `ρ = √S` for the second. Under the ordered contract's strict rule their counts are certified; under its default rule none is, because `H` is a reduced intermediate. What the engine states for RI-TK under each contract is a result. |
 
 ## Tickets
 
@@ -112,7 +147,7 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 |---|---|---|---|---|
 | A0 | Merge the RI pilot into `main`, park the RI tickets, write this plan | task | – | Done on 2026-12-26 |
 | A1 | Execution contract | grilling | – | Decided on 2026-12-26. To write: what a trace is in SOAP's class, what replay checks there, how a result names its contract, and the least arithmetic permission the class needs |
-| R1 | Captures of 2MM, the §II chain and RI-TK on the pin | research | – | Under `repro/upstream-soap/observed/`: path, candidate and selected groups, data and work expressions, requests and replies, tiles, grid per group, emitted collectives, any failure; the three controls recaptured in the same run. Fire now. Refocuses [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md) |
+| R1 | Captures of 2MM, the §II chain and RI-TK on the pin | task | – | The reproduction's example table gains the three programs, and its records gain the generator's grid sampling and, if it can be had without compiling MPI code, the generated program text. Then the captures run and are committed: under `repro/upstream-soap/observed/`, path, candidate and selected groups, data and work expressions, requests and replies, tiles, grid per group, any failure, with the three controls recaptured in the same run. Refocuses [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md) |
 | R2 | The pin's rules read with 2MM and RI-TK as examples | research | – | Adopt, adapt or replace per mechanism with source lines: subgraph enumeration, fusion, dominator, work, group comparison, schedule, decomposition, code emission. Fire now. Refocuses [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) |
 | A2 | SOAP §§2–5 restated in our terms | research | – | A note: CDAG, pebbling, X-partition, Lemmas 1–4, problem (8), inequality (9), and where our inequality coincides, is stronger or weaker. Fire now |
 | A3 | General statement model | prototype | A1, A2 | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces |
@@ -141,9 +176,11 @@ Where the existing tickets go:
 
 ## Parked
 
+RI beyond RI-TK, and the rest of the earlier plan, wait for the fundamentals.
+
 | Parked | Kept for |
 |---|---|
-| [RI-01…RI-08](../tickets/09-ri-sequences/01-declare-the-six-sequences.md) | When the fundamentals land; RI-TK already runs through the engine as a control |
+| [RI-01…RI-08](../tickets/09-ri-sequences/01-declare-the-six-sequences.md) | When the fundamentals land; RI-TK already runs through the engine as a control, and the other variations follow it |
 | [09/07](../tickets/09-analysis-and-ri/07-upstream-paths.md), [09/08](../tickets/09-analysis-and-ri/08-fixed-paths.md), [09/10](../tickets/09-analysis-and-ri/10-virtual-ranks.md), [09/11](../tickets/09-analysis-and-ri/11-ri-cross-check.md), [09/12](../tickets/09-analysis-and-ri/12-permitted-threshold.md), [09/13](../tickets/09-analysis-and-ri/13-three-auxiliaries.md), [09/15](../tickets/09-analysis-and-ri/15-small-memory.md), [09/16](../tickets/09-analysis-and-ri/16-comparison.md) | The RI pilot; the benchmark cases and reference under `benchmarks/ri/` stay versioned |
 | [11/03](../tickets/11-reductions/03-signed-output.md), [11/04](../tickets/11-reductions/04-connected-graph.md) | `J − K` and its connected graph |
 | Stage 19 | RI integration |
@@ -163,6 +200,9 @@ it has in the project instructions.
 - X versus S and legality under ordered reductions (B1).
 - Joint or independent grids, and what is charged (B3).
 - Whether the loop-nest front end reuses DaCe's (C2).
+- Which RI variations follow RI-TK, and in which contract each is stated.
+- How recomputation and arithmetic are defined in SOAP's class; the defaults
+  assumed are in the [handoff](../HANDOFF.md#seams-for-the-contract).
 - Stage and ticket numbering once translated to specs.
 
 ## Out of scope
@@ -170,21 +210,23 @@ it has in the project instructions.
 Executable MPI code, communication replay on ranks, general SDFG programs
 beyond the loop nests SOAP defines, sparse and data-dependent accesses,
 symmetry and packed storage, thresholds and excess below compulsory traffic,
-PAR-07 and PAR-08 research, and stages 14, 15, 17, 18 and 20, which stay
-with the roadmap. Stage 13's domains enter through A3.
+PAR-07 and PAR-08 research, the RI variations after RI-TK, and stages 14, 15,
+17, 18 and 20, which stay with the roadmap. Stage 13's domains enter through
+A3.
 
 ## Lines the plan makes stale in the project instructions
 
 Change each when its ticket lands and the user agrees.
 
-- "MTTKRP is the mathematical benchmark… Start with RI-TJ": the chains are
-  now the first controls and RI is parked.
+- "MTTKRP is the mathematical benchmark… Start with RI-TJ": the RI program
+  is the goal, the chains are the first controls, and RI's other variations
+  wait for the fundamentals.
 - "Follow the 09–20 roadmap": this plan governs until its phases land.
 - "Keep the standard-library baseline", and the roadmap's "The installed
   default needs only the Python standard library": SymPy becomes a regular
   dependency (decision 4); certificates and replay keep the baseline.
 - "Defer raw RI threshold and excess tickets until after stage 17": every RI
-  ticket is parked.
+  ticket beyond RI-TK is parked.
 
 ## Closing a phase
 

@@ -129,7 +129,8 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 The [09–20 roadmap](.scratch/plans/09-20.md) makes SOAP the primary analysis
 method and pinned DaCe/Deinsum the reference for design comparisons; from
 2026-12-26 the [SOAP engine plan](.scratch/plans/soap-engine.md) sets the
-order, with 2MM and RI-TK as the first controls. The later benchmarks are [one dense RI-TJK iteration](.scratch/specs/09-analysis-and-ri.md#benchmark-contract)
+order: the RI program, in variations chosen later, is what the engine is for,
+and 2MM and RI-TK are its first controls. The later benchmarks are [one dense RI-TJK iteration](.scratch/specs/09-analysis-and-ri.md#benchmark-contract)
 with `J − K` observable on [shared, versioned cases](benchmarks/ri/README.md),
 and [a tight parallel MTTKRP case](.scratch/specs/12-schedules.md#first-parallel-contract)
 with independent virtual-rank replay.
