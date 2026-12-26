@@ -8,7 +8,7 @@ through the same `Program` as a GEMM.
 
 **Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the decisions on a read's version and on a same-statement read's producer.
 
-**Blocked by:** [04 — Domain rules](04-domain-rules.md), which needs [02 — Sources as versions and the in-place start](02-sources-as-versions.md).
+**Blocked by:** [04 — Domain rules](04-domain-rules.md), which needs [02 — Sources as versions and the update in place](02-sources-as-versions.md).
 
 **Status:** ready-for-agent
 

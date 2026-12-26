@@ -7,7 +7,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 **Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the interface rows for `Access`, the general statement and shapes.
 
-**Blocked by:** [02 — Sources as versions and the in-place start](02-sources-as-versions.md).
+**Blocked by:** [02 — Sources as versions and the update in place](02-sources-as-versions.md).
 
 **Status:** ready-for-agent
 
