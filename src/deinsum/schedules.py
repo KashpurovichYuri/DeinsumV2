@@ -15,8 +15,8 @@ Parameter = TypeVar("Parameter")
 
 
 def _reads_accumulator(program: Program, point: Point) -> bool:
-    """Tell whether an update reads its accumulator's current value: any step but the first, or the first step of a statement updating an input in place."""
-    return program.reduction_step(point) > 0 or program.words(point)[2].array in program.inputs
+    """Tell whether an update reads its accumulator's current value: any step but the first, or the first step of a statement that updates its array in place."""
+    return program.reduction_step(point) > 0 or program.updates_in_place(point.statement)
 
 
 def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[dict[Word, str | None]]:
@@ -57,7 +57,7 @@ def emit_moves_for_grouped_updates(
     first-group input preloads can increase peak. Permissions are fixed at
     the call; the groups are consumed when the returned trace is iterated.
     Replay independently checks the generated moves, order and capacity.
-    The first step of a statement updating a program input in place reads
+    The first step of a statement that updates its array in place reads
     its accumulator, the array's input value, so the emitter loads it there
     unless an earlier read of the group left it resident.
 
@@ -86,7 +86,7 @@ def emit_moves_for_grouped_updates(
     True
     >>> from deinsum import Access, Program, Statement
     >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-    >>> p = Program({"i": 2, "j": 2}, [update], ("A",), inputs=("A",))
+    >>> p = Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",))
     >>> replay(p, {"u": [1, 2], "v": [3, 4], "A": [[1, 1], [1, 1]]}, 4, emit_moves_for_grouped_updates(p, [p.points("A")]))
     Replay(outputs={'A': [[4, 5], [7, 9]]}, reads=8, writes=4, peak=4, updates=4)
     """

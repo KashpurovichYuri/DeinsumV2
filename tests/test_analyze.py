@@ -999,7 +999,8 @@ class InPlaceUpdateTests(unittest.TestCase):
     def test_an_in_place_declaration_claims_its_floor_counting_the_array_both_ways_and_names_the_update(self):
         # A[i,j] += u[i]·v[j] in place on the input A: the floor reads u 2, v 2 and A 4 and stores A 4, 12, so A is
         # counted as an input and as an output. No capacity term is derived for an update in place, so no phase
-        # count is taken and the floor is the bound, whatever the capacity.
+        # count is taken and the floor is the bound, whatever the capacity; the certificate then says that no
+        # evaluated count covers every trace under the rule, as it does for any program without one.
         for capacity in (3, 8):
             with self.subTest(capacity=capacity):
                 report = analyze_io(rank_one_in_place(), capacity)
@@ -1008,8 +1009,8 @@ class InPlaceUpdateTests(unittest.TestCase):
                 self.assertIn("Every legal trace reads each word of u, v and A at least once and stores each word of A at least "
                               "once: 12 transfers are compulsory.", report.certificate.explanation)
                 self.assertIn("regime: compulsory traffic", report.certificate.explanation)
-                self.assertIn("No capacity term is derived for an update in place (A), so no phase count is taken of A.",
-                              report.certificate.explanation)
+                self.assertIn("No evaluated phase count covers every trace under this rule. No capacity term is derived for an "
+                              "update in place (A), so no phase count is taken of A.", report.certificate.explanation)
                 self.assertNotIn("phase count of A", report.certificate.explanation)
                 (group,) = report.groups
                 self.assertEqual((group.statements, group.bound, group.tile), (("A",), None, None))

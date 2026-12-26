@@ -1,11 +1,12 @@
 """Derive SOAP-style domains, ordered addresses and value sources from statements.
 
 Axis names are single letters. Each result is fresh, initialized to zero and
-updated once per point, unless its array is a program input the statement
-updates in place: each address's first step then reads the array's current
-value. Its free axes and ordered reduction axes together define a rectangular
-domain. Statements read external inputs or *completed elements* of earlier
-results. Only designated outputs require a final store.
+updated once per point, unless ``Program``'s ``in_place`` names its array:
+the statement then updates that program input in place, and each address's
+first step reads the array's current value. Its free axes and ordered
+reduction axes together define a rectangular domain. Statements read external
+inputs or *completed elements* of earlier results. Only designated outputs
+require a final store.
 
 >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
 >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
@@ -23,6 +24,8 @@ from itertools import product
 from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
+
+_NO_READERS = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -100,17 +103,21 @@ class Access:
 class Statement:
     """Declare output += left * right, reducing lexicographically on ``reduction``.
 
-    The statement reads the address it writes. Each address of ``output``
-    starts at the free zero or, when the array is a program input, at the
-    array's current value, which the address's first step then reads: the
-    statement updates the array in place, and an earlier statement reading it
-    is a reader of that start version, which the statement's updates wait for.
+    A statement of this form always reads the address it writes. Each
+    address of ``output`` starts at the free zero or, when ``Program``'s
+    ``in_place`` names the array, at the array's input value, which the
+    address's first step then reads: the statement updates the array in
+    place, and an earlier statement reading it is a reader of that first
+    version, which the statement's updates wait for.
 
-    >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
-    >>> dot.output.axes, dot.reduction
-    ('', 'k')
-    >>> Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-    Statement(left=Access(name='u', axes='i'), right=Access(name='v', axes='j'), output=Access(name='A', axes='ij'), reduction='')
+    >>> product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+    >>> [access.name for access in product.accesses], product.reduction
+    (['A', 'B', 'C'], 'k')
+    >>> Program({"i": 2, "j": 2, "k": 3}, [product], ("C",)).loop_order("C")  # Free axes outer, the reduction inner.
+    'ijk'
+    >>> outer = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
+    >>> Program({"i": 2, "j": 3}, [outer], ("s",)).loop_order("s")  # The reduction's own order, not the extents', is the loop order.
+    'ji'
     """
 
     left: Access
@@ -129,18 +136,19 @@ class Program:
 
     ``uses_per_word`` counts prescribed operand slots per address. An update
     reading the same word on the left and right contributes two uses. An array
-    no statement writes is a program input; ``inputs`` names the arrays a
-    statement writes whose values the program also starts with, which that
-    statement then updates in place: each address's first step reads the
-    array's input value, and ``readers_of_start`` lists the earlier statements
-    that read it.
+    no statement writes is a program input; ``in_place`` names the arrays a
+    statement writes that the program also starts with, which that statement
+    then updates in place, each address's first step reading the array's
+    input value. ``updates_in_place`` answers whether a statement does, and
+    ``readers_before`` maps the earlier statements reading that value to how
+    often each reads one address.
 
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
     >>> program.work, program.compulsory
     (3, 7)
     >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-    >>> in_place = Program({"i": 2, "j": 2}, [update], ("A",), inputs=("A",))
+    >>> in_place = Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",))
     >>> in_place.inputs, in_place.compulsory, in_place.sources(Point("A", (0, 1)))
     (('u', 'v', 'A'), 12, (Word(array='u', indices=(0,)), Word(array='v', indices=(1,)), Word(array='A', indices=(0, 1))))
     >>> fresh = Program({"i": 2, "j": 2}, [update], ("A",))
@@ -149,7 +157,7 @@ class Program:
     """
 
     def __init__(
-        self, extents: Mapping[str, int], statements: Iterable[Statement], outputs: Iterable[str], *, inputs: Iterable[str] = (),
+        self, extents: Mapping[str, int], statements: Iterable[Statement], outputs: Iterable[str], *, in_place: Iterable[str] = (),
     ):
         self.extents = MappingProxyType(dict(extents))
         if any(not isinstance(axis, str) or len(axis) != 1 or not axis.isalpha() or type(n) is not int or n < 1
@@ -163,17 +171,22 @@ class Program:
         self.outputs = tuple(outputs)
         if not self.outputs or not set(self.outputs) <= writers.keys() or len(set(self.outputs)) != len(self.outputs):
             raise ValueError("expected distinct produced tensors as final outputs")
-        updated = tuple(inputs)
-        declared = {a.name for s in statements for a in s.accesses}
+        updated = tuple(in_place)
         if len(set(updated)) != len(updated):
-            raise ValueError(f"inputs names an array twice, not {updated!r}")
+            raise ValueError(f"in_place names an array twice, not {updated!r}")
+        declared = {a.name for s in statements for a in s.accesses}
         if not set(updated) <= declared:
-            raise ValueError(f"inputs names {', '.join(repr(name) for name in updated if name not in declared)}, which no access declares")
+            raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in declared)}, which no access declares")
+        if not set(updated) <= writers.keys():
+            # Naming an array no statement writes would say nothing: every such array is an input already.
+            raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in writers)}, which no statement "
+                             "writes; an array no statement writes is an input already")
+        self._in_place = frozenset(updated)
         tensors = {}
         domains = {}
         reduction_lengths = {}
         reads: dict[str, dict[str, int]] = defaultdict(dict)  # Per array, the reads each reader prescribes of every address.
-        start_readers = {}
+        before = {}
         for s in statements:
             name = s.output.name
             axes = s.output.axes + s.reduction
@@ -184,8 +197,8 @@ class Program:
             volume = prod(self.extents[axis] for axis in axes)
             for a in (s.left, s.right):
                 # A reader before its producer is a forward read, unless the producer updates an input in
-                # place: the reader then reads the array's start version.
-                if a.name in writers and a.name not in tensors and a.name not in updated:
+                # place: the reader then reads the array's first version.
+                if a.name in writers and a.name not in tensors and not self.updates_in_place(a.name):
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
@@ -197,15 +210,15 @@ class Program:
                                      f"but {a.name} has shape {tensors[a.name].shape}")
             for a in (s.left, s.right):
                 reads[a.name][name] = reads[a.name].get(name, 0) + volume // tensors[a.name].size
-            if name in updated:
-                # The first step of each address reads the array's current version, an input's, so the reads the
+            if self.updates_in_place(name):
+                # The first step of each address reads the array's first version, an input's, so the reads the
                 # earlier statements prescribe of that version are the ones the statement's updates wait for.
-                start_readers[name] = tuple(reads.get(name, {}).items())
+                before[name] = MappingProxyType(dict(reads.get(name, {})))
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
         self.tensors = MappingProxyType(tensors)
-        self.inputs = tuple(name for name in tensors if name not in writers or name in updated)
-        self._start_readers = MappingProxyType(start_readers)
+        self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
+        self._readers_before = MappingProxyType(before)
         self.uses_per_word = MappingProxyType(Counter({array: sum(readers.values()) for array, readers in reads.items()}))
 
     @property
@@ -235,7 +248,7 @@ class Program:
         >>> Program({"i": 2, "j": 3, "k": 5}, [h, y], ("y",)).intermediates
         ('h',)
         """
-        return tuple(name for name in self.statements if name not in self.outputs and name not in self.inputs)
+        return tuple(name for name in self.statements if name not in self.outputs and not self.updates_in_place(name))
 
     @property
     def work(self) -> int:
@@ -273,17 +286,23 @@ class Program:
         return prod(self.extents[axis] for axis in self.axes[name])
 
     def same_as(self, other: "Program") -> bool:
-        """Compare two declarations by extents, statement order and outputs, ignoring extent insertion order.
+        """Compare two declarations by extents, statement order, outputs and the arrays updated in place, ignoring extent insertion order.
 
         >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
         >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 2}, [dot], ("s",)))
         True
         >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 3}, [dot], ("s",)))
         False
+        >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+        >>> fresh = Program({"i": 2, "j": 2}, [update], ("A",))
+        >>> fresh.same_as(Program(fresh.extents, [update], ("A",), in_place=("A",)))  # A fresh product is no update in place.
+        False
         """
         return (dict(self.extents) == dict(other.extents)
                 and list(self.statements.values()) == list(other.statements.values())
-                and self.outputs == other.outputs)
+                and self.outputs == other.outputs
+                and tuple(name for name in self.statements if self.updates_in_place(name))
+                == tuple(name for name in other.statements if other.updates_in_place(name)))
 
     def point(self, name: str, **coordinates: int) -> Point:
         """Address an update by named indices, independent of domain axis order.
@@ -394,17 +413,36 @@ class Program:
                 or any(type(i) is not int or not 0 <= i < n for i, n in zip(word.indices, tensor.shape))):
             raise ValueError(f"out-of-range word: {word}")
 
+    def updates_in_place(self, name: str) -> bool:
+        """Tell whether the statement writing an array updates it in place, each address's first step reading the array's input value.
+
+        ``in_place`` names such arrays. The array is then a program input
+        whatever statement writes it, and never an intermediate.
+
+        >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+        >>> Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",)).updates_in_place("A")
+        True
+        >>> Program({"i": 2, "j": 2}, [update], ("A",)).updates_in_place("A")
+        False
+        >>> Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",)).updates_in_place("u")
+        Traceback (most recent call last):
+            ...
+        ValueError: unknown statement 'u'; the program declares ('A',)
+        """
+        self.statement(name)
+        return name in self._in_place
+
     def sources(self, point: Point) -> tuple[Word | Point, ...]:
         """Return the value each access of an update reads: the operands in order, then the accumulator's.
 
         A read of a produced tensor names the update whose value it sees, the
         completed one or the previous step of its own chain; a read of an
         input names its word. At the first step of a fresh result that word is
-        the free zero, and at the first step of a statement updating an input
-        in place it is the input the statement updates.
+        the free zero, and at the first step of a statement that updates its
+        array in place it is the input the statement updates.
 
         >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-        >>> Program({"i": 2, "j": 2}, [update], ("A",), inputs=("A",)).sources(Point("A", (1, 0)))
+        >>> Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",)).sources(Point("A", (1, 0)))
         (Word(array='u', indices=(1,)), Word(array='v', indices=(0,)), Word(array='A', indices=(1, 0)))
         """
         left, right, dest = self.words(point)
@@ -416,32 +454,32 @@ class Program:
         """Name the value a read sees: an input's word, or the update that completed a produced tensor's element.
 
         A statement declared before a statement updating an array in place
-        reads the array's start version, the input, since the in-place updates
+        reads the array's first version, the input, since the in-place updates
         come later in canonical order.
         """
-        if word.array not in self.statements or reader in dict(self._start_readers.get(word.array, ())):
+        if word.array not in self.statements or reader in self.readers_before(word.array):
             return word
         return self.producer(word)
 
-    def readers_of_start(self, name: str) -> tuple[tuple[str, int], ...]:
-        """List the earlier statements reading the start version of an array a statement updates in place, each with the reads it prescribes of every address.
+    def readers_before(self, name: str) -> Mapping[str, int]:
+        """Map each earlier statement reading the addresses a statement updates in place to how many times it reads one address.
 
-        An update of the statement overwrites that version, so it waits for
-        these reads. An array whose statement's result is fresh has no readers
-        of a start version.
+        An update of the statement overwrites that first version, so it
+        waits for these reads. A statement whose result is fresh has no such
+        reader, and the mapping is empty.
 
         >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
         >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-        >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), inputs=("A",))
-        >>> p.readers_of_start("A"), p.readers_of_start("y")
-        ((('y', 1),), ())
-        >>> p.readers_of_start("w")
+        >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), in_place=("A",))
+        >>> p.readers_before("A"), dict(p.readers_before("y"))
+        (mappingproxy({'y': 1}), {})
+        >>> p.readers_before("w")
         Traceback (most recent call last):
             ...
         ValueError: unknown statement 'w'; the program declares ('y', 'A')
         """
         self.statement(name)
-        return self._start_readers.get(name, ())
+        return self._readers_before.get(name, _NO_READERS)
 
     def array_edges(self) -> Iterator[tuple[Access, str]]:
         """Yield access-annotated SDG edges, including accumulator self-edges."""

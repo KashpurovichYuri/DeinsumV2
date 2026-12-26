@@ -35,6 +35,8 @@ FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
 # The order every declaration supports, named in every explanation as the fallback it is.
 FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
+# The one feature of a statement whose capacity term this stage leaves underived, named as the spec words it.
+UPDATE_IN_PLACE = "an update in place"
 COMBINED = ("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
             "that group's points; counts are combined by maximum, never summed, because groups can share transfers.")
 TIGHTER_CAP = ("Each member gets the full budget. A tighter joint cap must allow every split of the budget and account "
@@ -499,7 +501,7 @@ def _analyze_group(
     """
     statements = tuple(program.statement(name) for name in group)
     lacking = _underived(program, group)
-    counts = group_counts(program, group, capacity, solver=solver) if capacity and lacking is None else ()
+    counts = group_counts(program, group, capacity, solver=solver) if capacity and not lacking else ()
     mixed = local = None
     if len(group) == 1 and counts:
         supplied = supply_counts(program, group[0], counts, capacity, solver=solver)
@@ -519,25 +521,27 @@ def _analyze_group(
     return _Analyzed(described, certificate, reference)
 
 
-def _underived(program: Program, group: Sequence[str]) -> str | None:
-    """Name the first feature of a group whose capacity term is not derived, or ``None`` for a group without one.
+@dataclass(frozen=True)
+class _Feature:
+    """Name one feature of a statement whose capacity term is not derived, and the array it concerns, if any."""
 
-    A statement updating a program input in place is one: its first step
-    reads a word instead of creating one, and no phase count has been derived
-    for that. Every group holding the statement has the feature, alone or
-    with other statements.
+    kind: str
+    array: str | None = None
 
-    >>> from deinsum import Access, Program, Statement, gemm
-    >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
-    >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
-    >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), inputs=("A",))
-    >>> [_underived(p, group) for group in candidate_groups(p)]
-    [None, 'an update in place (A)', 'an update in place (A)']
-    >>> print(_underived(gemm(2, 2, 2), ("C",)))
-    None
+    def __str__(self) -> str:
+        """Render the feature as an explanation names it, the array in brackets where there is one."""
+        return f"{self.kind} ({self.array})" if self.array is not None else self.kind
+
+
+def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
+    """Name the features of a group whose capacity term is not derived, one per array they concern; ``()`` for a group without one.
+
+    A statement that updates its array in place is one: its first step reads
+    a word instead of creating one, and no phase count has been derived for
+    that. Every group holding the statement has the feature, alone or with
+    other statements.
     """
-    in_place = tuple(name for name in group if name in program.inputs)
-    return f"an update in place ({_joined(in_place)})" if in_place else None
+    return tuple(_Feature(UPDATE_IN_PLACE, name) for name in group if program.updates_in_place(name))
 
 
 def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:
@@ -674,18 +678,19 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     claims = (group.claim(permitted) for group in groups)
     best = max((claim for claim in claims if claim is not None), key=lambda claim: claim[0].term, default=None)
     value, claimed = compulsory, "compulsory floor"
-    lacking = tuple((feature, group.statements) for group in groups for feature in (_underived(program, group.statements),) if feature)
+    lacking = tuple((feature, group.statements) for group in groups for feature in _underived(program, group.statements))
     said = []
     if best is not None:
         count, name = best
         said.append(f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name}).")
         if count.term > compulsory:
             value, claimed = count.value, name
-    elif not lacking:
+    else:
         said.append("No evaluated phase count covers every trace under this rule.")
     if lacking:
-        said.append(f"No capacity term is derived for {_joined(tuple(dict.fromkeys(feature for feature, _ in lacking)))}, "
-                    f"so no phase count is taken of {_names(group for _, group in lacking)}.")
+        features = tuple(dict.fromkeys(feature for feature, _ in lacking))
+        said.append(f"No capacity term is derived for {_joined(tuple(str(feature) for feature in features))}, "
+                    f"so no phase count is taken of {_names(tuple(dict.fromkeys(group for _, group in lacking)))}.")
     comparison = " ".join(said)
     regime = "capacity-limited" if value > compulsory else "compulsory traffic"
     rule = describe_rule(program, permitted)
@@ -1030,7 +1035,8 @@ def _explain(
         return f"No update fits zero words; no phase count or continuous reference is needed.{_data_text(reference, data)} {end}"
     lacking = _underived(program, group)
     if lacking:
-        head = f"Compulsory traffic only for {_name(group)}: {lacking}, whose capacity term is not derived, so no phase count is taken."
+        head = (f"Compulsory traffic only for {_name(group)}: {_joined(tuple(str(feature) for feature in lacking))}, whose "
+                "capacity term is not derived, so no phase count is taken.")
     else:
         head = _uncovered(program, group) if not certificate.counts else _count_text(program, certificate, permitted)
     return f"{head}{_reference_text(program, reference, data, box, permitted)} {end}"

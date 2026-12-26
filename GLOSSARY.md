@@ -22,6 +22,8 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Value version**: The value at a **logical address** after a particular update, or its initial value. Consecutive GEMM updates at $C_{ij}$ produce different versions even when they reuse one accumulator slot.
 
+**Update in place**: A statement's writing of an array that is a program input and is named in `Program`'s `in_place`: the first **value version** of each address it writes is the input's value, read once by the first update needing it, where a fresh result's first version is the free zero and costs no read. Such an array is an input, never an **intermediate**, and no **recomputation rule** permits it to be made again. An update of an address waits for every reader of that address's first version in **canonical order**.
+
 ## Graph views
 
 **Vertex**: A graph element representing a specified object. In the sharing cube every vertex is an update; in the **scalar computational DAG** vertices also represent input values.
@@ -34,7 +36,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Symbolic dependence graph** (SDG, SOAP §6): A directed graph with tensors as vertices. An edge from one tensor to another identifies an access by which a statement reads the former to update the latter. An accumulator self-edge represents reading its previous version; individual versions form an acyclic chain in the scalar computational DAG.
 
-**Intermediate**: A tensor produced inside the program that is not a required final output. Its value may pass directly from producer to consumer in fast memory. After its last use it need not be stored.
+**Intermediate**: A tensor produced inside the program that is neither a required final output nor a program input. An array a statement **updates in place** is written inside the program, but is an input. An intermediate's value may pass directly from producer to consumer in fast memory. After its last use it need not be stored.
 
 **Address-sharing hyperedge**: The set of **iteration points** accessing one **logical address**. In the $2\times2$ GEMM cube each such set has two vertices and can be drawn as an ordinary edge; its meaning is shared storage, not a producer–consumer dependency.
 
@@ -68,7 +70,9 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Peak**: The most words resident at any one moment of a trace (`Replay.peak`). A trace needs its peak in words and fits a capacity $S$ when the peak is at most $S$. A trace that does not fit is reported as such at that capacity, not with the **traffic** it would have at a larger one.
 
-**Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order; `replay` rejects any other.
+**Canonical order**: **Statement order**, each statement in its loop order. It fixes which **value version** each read names, and which readers of a version an **update in place** waits for.
+
+**Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order and no update overwrites a **value version** that a reader of it in **canonical order** still needs; `replay` rejects any other.
 
 **Group**: A run of an order within which a word stays resident from its first to its last touch, where the **emitter** releases it. A group may contain several statements, and it is not a **phase**. A **statement group** is another thing: a set of statements counted together.
 
@@ -78,7 +82,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Hand schedule**: A **schedule** written for one declaration: its order, its preloads or its **spans** are chosen by hand, and two own their moves outright, the tiled GEMM and the one-extra-read witness. `candidate_schedules` names the hand schedules compared on the MTTKRP path; they are what was tried, not optima.
 
-**Statement order**: All updates of the first statement in its default loop order, then those of the next. Taken as one group it retains each intermediate in fast memory until its last use; taken as one group per statement it stores and releases each one, and the consumer loads it back.
+**Statement order**: All updates of the first statement in its default loop order, then those of the next; as such it is the **canonical order**. Taken as one group it retains each intermediate in fast memory until its last use; taken as one group per statement it stores and releases each one, and the consumer loads it back.
 
 **Materialize**: Store an **intermediate** in slow memory as it is produced and load it back where it is consumed. To retain it is to keep it in fast memory instead; to **recompute** it is to make it again from its inputs.
 

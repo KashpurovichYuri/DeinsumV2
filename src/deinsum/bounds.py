@@ -542,7 +542,7 @@ def _supply_classes(
     maker = program.statements[product.name]
     factors = (maker.left, maker.right)
     direct = consumer.right if product == consumer.left else consumer.left
-    if product.name in program.inputs or maker.reduction or any(factor.name not in program.inputs for factor in factors):
+    if program.updates_in_place(product.name) or maker.reduction or any(factor.name not in program.inputs for factor in factors):
         return None
 
     # Dimension h of the read selects dimension h of the producer's output,

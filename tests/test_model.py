@@ -5,7 +5,7 @@ from itertools import product
 import unittest
 
 from deinsum import (
-    Access, Point, Program, Statement, Word, emit_moves_for_grouped_updates,
+    Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
     fusion, gemm, mttkrp, replay, schedule_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
@@ -127,41 +127,71 @@ class DeclarationTests(unittest.TestCase):
 
 
 class InPlaceUpdateTests(unittest.TestCase):
-    def test_an_output_array_named_as_an_input_is_updated_in_place_and_its_own_word_is_the_first_steps_source(self):
-        # A[i,j] += u[i]·v[j] in place: the positional form reads the address it writes, and A being a program
-        # input, each address's one step reads A's input value, so the accumulator's source is the output's own
-        # word and A is both an input and the output. The floor reads A once and stores it once: u 2 + v 2 + A 4 + A 4.
+    def test_an_output_array_named_in_place_is_updated_in_place_and_its_own_word_is_the_first_steps_source(self):
+        # A[i,j] += u[i]·v[j] in place: the positional form reads the address it writes, and A named in in_place, each
+        # address's one step reads A's input value, so the accumulator's source is the output's own word and A is both
+        # an input and the output, never an intermediate. The floor reads A once and stores it once: u 2 + v 2 + A 4 +
+        # A 4, 12. The eight words are u 2, v 2 and A 4. No earlier statement reads A, so its updates wait for none.
         p = rank_one_in_place()
         self.assertEqual(p.sources(Point("A", (1, 0))), (Word("u", (1,)), Word("v", (0,)), Word("A", (1, 0))))
-        self.assertEqual((p.inputs, p.intermediates, p.outputs), (("u", "v", "A"), (), ("A",)))
+        self.assertEqual((p.updates_in_place("A"), p.inputs, p.intermediates, p.outputs), (True, ("u", "v", "A"), (), ("A",)))
         self.assertEqual((p.compulsory, p.total_words), (12, 8))
-        self.assertEqual(p.readers_of_start("A"), ())
-        # The same statement with A not named is a fresh result: its first step reads the free zero, A is no
-        # input, and the floor reads u and v only: 2 + 2 + 4.
+        self.assertEqual(dict(p.readers_before("A")), {})
+
+    def test_the_same_statement_without_its_array_named_in_place_makes_a_fresh_result(self):
+        # With A not named, the first step reads the free zero, A is no input and the floor reads u and v only, 2 + 2 +
+        # 4, 8 against 12.
+        update, = rank_one_in_place().statements.values()
+        fresh = Program({"i": 2, "j": 2}, [update], ("A",))
+        self.assertEqual((fresh.updates_in_place("A"), fresh.inputs, fresh.compulsory, fresh.sources(Point("A", (1, 0)))[-1]),
+                         (False, ("u", "v"), 8, Word("A", (1, 0))))
+
+    def test_a_published_declaration_updates_no_array_in_place(self):
+        # gemm's result starts at the free zero and is no input, as before the keyword existed.
+        self.assertEqual(gemm(2, 2, 2).inputs, ("A", "B"))
+        self.assertEqual((gemm(2, 2, 2).updates_in_place("C"), gemm(2, 2, 2).sources(Point("C", (0, 0, 0)))[-1]),
+                         (False, Word("C", (0, 0))))
+
+    def test_same_as_distinguishes_an_update_in_place_from_a_fresh_product(self):
+        # The same extents, statement and outputs declare A += u·v in place or the fresh A = u⊗v; only in_place
+        # separates them, and with it the floor, 12 against 8, and which traces are legal. A hand schedule
+        # recognises its declaration through same_as, so fusion's look-alike updating h in place is refused.
+        p = rank_one_in_place()
         update, = p.statements.values()
         fresh = Program(p.extents, [update], ("A",))
-        self.assertEqual((fresh.inputs, fresh.compulsory, fresh.sources(Point("A", (1, 0)))[-1]), (("u", "v"), 8, Word("A", (1, 0))))
-        # A published declaration is unchanged: its result starts at the free zero and is no input.
-        self.assertEqual(gemm(2, 2, 2).inputs, ("A", "B"))
-        self.assertEqual(gemm(2, 2, 2).sources(Point("C", (0, 0, 0)))[-1], Word("C", (0, 0)))
+        self.assertFalse(p.same_as(fresh))
+        self.assertFalse(fresh.same_as(p))
+        self.assertTrue(p.same_as(rank_one_in_place()))
+        basic = fusion(2, 2, 2)
+        look_alike = Program(basic.extents, basic.statements.values(), ("y",), in_place=("h",))
+        self.assertFalse(look_alike.same_as(basic))
+        self.assertFalse(basic.same_as(look_alike))
+        with self.assertRaisesRegex(ValueError, "expected the two-statement example"):
+            list(consume_each_h(look_alike))
 
-    def test_statement_refuses_a_start_argument_and_program_an_input_no_access_declares(self):
-        update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+    def test_statement_refuses_the_removed_start_argument(self):
         with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'start'"):
             Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "", start="value")
-        with self.assertRaisesRegex(ValueError, "inputs names 'B', which no access declares"):
-            Program({"i": 2, "j": 2}, [update], ("A",), inputs=("A", "B"))
-        # An array no statement writes is an input whether or not named.
-        self.assertEqual(Program({"i": 2, "j": 2}, [update], ("A",), inputs=("u",)).inputs, Program({"i": 2, "j": 2}, [update], ("A",)).inputs)
+
+    def test_program_refuses_an_in_place_name_no_access_declares_no_statement_writes_or_twice(self):
+        update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
+        for named, message in [
+            (("A", "B"), "in_place names 'B', which no access declares"),
+            (("A", "A"), "in_place names an array twice"),
+            (("u",), "in_place names 'u', which no statement writes"),  # An array no statement writes is an input already.
+        ]:
+            with self.subTest(named=named), self.assertRaisesRegex(ValueError, message):
+                Program({"i": 2, "j": 2}, [update], ("A",), in_place=named)
 
     def test_an_in_place_statement_waits_for_the_earlier_statements_that_read_its_start(self):
-        # y[i] = sum_j A[i,j]·w[j], then A[i,j] += u[i]·v[j]: y reads each A address once before A is
-        # updated in place, so A's start version has one reader prescribing one read per address.
+        # y[i] = sum_j A[i,j]·w[j], then A[i,j] += u[i]·v[j]: y reads each A address once before A is updated in
+        # place, so readers_before maps y to its one read per address, the read each of A's updates waits for at
+        # its address. The floor reads A 4, w 2, u 2 and v 2 and stores y 2 and A 4, 16.
         p = read_then_update_in_place()
-        self.assertEqual(p.readers_of_start("A"), (("y", 1),))
+        self.assertEqual(dict(p.readers_before("A")), {"y": 1})
         self.assertEqual(p.sources(Point("y", (0, 1))), (Word("A", (0, 1)), Word("w", (1,)), Point("y", (0, 0))))
         self.assertEqual((p.inputs, p.compulsory), (("A", "w", "u", "v"), 4 + 2 + 2 + 2 + 2 + 4))
-        # Without A named as an input, y's read of A precedes its producer, a forward read.
+        # Without A named in place, y's read of A precedes its producer, a forward read.
         reader, update = p.statements.values()
         with self.assertRaisesRegex(ValueError, "y needs a preceding producer of A"):
             Program(p.extents, [reader, update], ("y", "A"))

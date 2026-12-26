@@ -203,13 +203,13 @@ class _Engine:
             if operand.array in program.statements and step == reached:
                 self.operand_uses[operand] += 1
                 self.read_by[operand, point.statement] += 1
-        if step == 0 and dest.array in program.inputs:
-            # The first step of an in-place statement overwrites the start version, an input's: no
-            # reader of this address's start version may still be to run.
-            pending = [reader for reader, count in program.readers_of_start(point.statement) if self.read_by[dest, reader] < count]
+        if step == 0 and program.updates_in_place(point.statement):
+            # The first step of an in-place statement overwrites the array's first version, an input's: no
+            # reader of this address's first version may still be to run.
+            pending = [reader for reader, count in program.readers_before(point.statement).items() if self.read_by[dest, reader] < count]
             if pending:
                 raise ValueError(f"in-place update {point} overwrites {dest} before {' and '.join(pending)} read it")
-        if isinstance(sources[2], Point) or dest.array in program.inputs:
+        if isinstance(sources[2], Point) or program.updates_in_place(point.statement):
             # The accumulator reads a value: the previous step's, or the input an in-place statement updates.
             if dest not in self.fast:
                 raise ValueError(f"nonresident accumulator: {point}")

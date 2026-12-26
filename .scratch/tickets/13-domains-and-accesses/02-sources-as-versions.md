@@ -11,11 +11,11 @@ let a statement update a program input in place, its first step costing one read
 
 **Status:** ready-for-agent
 
-- [x] `program.sources(point)` returns, in operand order, the update whose value each operand reads and then the accumulator's: for every existing declaration exactly what it returns today (inputs as `Word`s, completed elements as the last update of their chain, the free start as the output's own `Word` at the first step and the previous step's update afterwards). Replay decides legality from those sources and versions, and the per-statement chain length it reads today (`reduction_lengths`, the operand-use count) is derived from the same data.
-- [x] `Statement` gains `start`, `"zero"` by default. With `start="value"` the output array must be a program input or produced by an earlier statement; `sources` names its current version's producer at an address's first step, and replay reads it there. A `start="value"` on any other array is refused, naming the rule.
-- [x] Control, in place: `A[i,j] += u[i]·v[j]`, a rank-1 update declared with `start="value"` on the input `A`, `A` the output. Statement order replays with values against a plain-loop reference; reads are `A` once plus `u` and `v` once, writes `A` once, the peak a hand count, all stated in the test. Value-free replay counts the same.
+- [x] `program.sources(point)` returns, in operand order, the update whose value each operand reads and then the accumulator's: for every existing declaration exactly what it returns today (inputs as `Word`s, completed elements as the last update of their chain, the output's own `Word` at the first step and the previous step's update afterwards, that word being the free zero for a fresh result and the input value for an update in place). Replay decides an update's legality from those sources and versions; `drop` and `finish` still read the per-statement chain length (`reduction_lengths`, with the operand-use count), which a ruled domain replaces in a later ticket.
+- [x] `Statement` has no `start`. A statement whose output array `Program(..., in_place=...)` names updates that program input in place, its first step reading the address's input value; every other statement's output is a fresh result. An unknown, repeated or unwritten name is refused, naming the rule, and a `start` argument is refused as unknown.
+- [x] Control, in place: `A[i,j] += u[i]·v[j]`, a rank-1 update declared with `in_place=("A",)` on the input `A`, `A` the output. Statement order replays with values against a plain-loop reference; reads are `A` once plus `u` and `v` once, writes `A` once, the peak a hand count, all stated in the test. Value-free replay counts the same.
 - [x] Control, a reader before an in-place update: one statement reads the input `A`, a later one updates `A` in place; statement order is legal with both results stored. A trace that runs the in-place update of an address before the earlier statement read it is refused at that update, naming the reader still to run.
-- [x] `analyze_io` on an in-place declaration returns the compulsory floor, counting `A` as read once and stored once, and a reason naming the in-place start for the capacity term.
+- [x] `analyze_io` on an in-place declaration returns the compulsory floor, counting `A` as read once and stored once, and a reason naming the update in place for the capacity term.
 - [x] Every existing test passes unchanged; the three module commands print the same numbers.
 
 ## Verification
@@ -75,7 +75,7 @@ it writes exactly when that address is among the operands it reads. The position
 does, so an update in place is simply a statement whose output array is a program input, and no
 keyword declares it. The decisions and checks above stand; these remain.
 
-- [x] `Statement` has no `start`: a statement whose output array is a program input updates it in place, its first step reading the address's input value, and every other statement's output is a fresh result as before. An array a statement writes is a program input when `Program(..., inputs=...)` names it, the spelling recorded below. Docstrings, tests and the README say so; a `start` argument is refused as unknown.
+- [x] `Statement` has no `start`: a statement whose output array is a program input updates it in place, its first step reading the address's input value, and every other statement's output is a fresh result as before. An array a statement writes is a program input when `Program(..., in_place=...)` names it, first spelled `inputs` below and settled as `in_place` by the review. Docstrings, tests and the README say so; a `start` argument is refused as unknown.
 - [x] The emitter loads a first-step accumulator when the statement's output array is an input, so the statement-order trace replays the rank-1 control on its own, with and without the release between statements, with hand counts stated; `analyze_io(...).candidate()` and `.fallback` answer for an in-place declaration instead of raising.
 - [x] The reader's explanation no longer carries the "Mixed supply" sentence that `supply_counts` derives from the writer alone; the count stays sound.
 - [x] Every existing test passes; the three module commands print the same numbers.
@@ -116,3 +116,45 @@ Counts derived by hand from the emitter, each stated in its test:
   `supply_counts` no longer sees `A` as a product `y` consumes, so `y`'s explanation carries no
   mixed supply while its own count stays. The feature is named "an update in place" in the
   certificate and the explanations, as the spec words it.
+
+## Review
+
+`9faa3e1` and `f5c0c55` were reviewed on two axes, correctness and one idea with one spelling,
+and the findings were applied on 2026-12-27. The reviewers re-derived every count the tests
+assert by hand from how the emitter holds words: the asserted numbers are right, and one
+comment's derivation was wrong where its number was not. After the changes,
+`PYTHONPATH=src python3 -m unittest discover -s tests` runs 378 tests, all passing, from 372
+before, and the three module commands print the same output as at the commit before.
+
+- `same_as` ignored the in-place declaration, so the rank-1 update in place compared equal to a
+  fresh product with another floor, 12 against 8. It now compares the arrays updated in place,
+  and a test shows `consume_each_h` refusing fusion's look-alike that updates `h` in place.
+- `in_place` refuses an array no statement writes, since every such array is an input already,
+  and a repeated name; tests cover each refusal, and the naming of an input as a no-op is gone.
+- `_certificate` dropped "No evaluated phase count covers every trace under this rule." whenever
+  a group lacked a feature. The sentence is back under its own condition, that no evaluated count
+  covers every trace, and the in-place test asserts it beside the feature's sentence.
+- `Program.updates_in_place(name)` answers whether the statement writing an array updates it in
+  place; `model`, `replay`, `schedules`, `analyze` and `bounds` ask it instead of `program.inputs`.
+- The keyword is `in_place` and the readers query `readers_before`, returning a mapping from each
+  earlier reader to how many times it reads one address. The docstrings, README, tests, the spec's
+  three rows and its conventions bullet, and the checkboxes above say so.
+- The glossary's Intermediate excludes an input array a statement updates in place, Order states
+  that an update overwriting a version a reader still needs is illegal, and Update in place and
+  Canonical order are added.
+- The `INTERLEAVED` order's 13 reads are A 5, w 2, u 2 and v 4: `A[0,1]` is loaded for `y(0,1)`'s
+  read, dropped and loaded again for its own first step. The comment had them sum to 12.
+- Tests that ended in a second claim are split: the rule test from the emitter's residency of an
+  in-place array a later statement reads, and the statement order from the hand-written
+  `INTERLEAVED` order. The "capacity 3 exceeded" assertion, which repeated a `DotProductTest`
+  case with new data, is removed; the test naming two of its failure modes is named for its
+  three; `every` is `a_words`; the released trace's comment says the word is clean and still in
+  slow memory, where it had read as the opposite; and the model test bundling three claims is
+  three tests.
+- `Statement`'s docstring has a characteristic example in place of the dataclass repr, and the
+  README and the docstring say which kind of statement starts at zero and which reads the
+  address it writes.
+- `rank_one_in_place` takes no parameter; no caller passed one.
+- `_underived` returns a frozen feature naming the array, its sentence rendered from it, and
+  `_certificate` de-duplicates by that value; the private helper's doctest is gone.
+- `_read_source` tests membership in the mapping `readers_before` returns and rebuilds nothing.
