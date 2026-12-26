@@ -6,7 +6,7 @@ new methods and schedules can be compared. [Spec 09](../../specs/09-analysis-and
 
 **Blocked by:** [09/01](01-streaming-axis.md), [09/02](02-proof-controls.md).
 
-**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`. The [follow-up](#review-follow-up) covers `03358fd...a8cc096`, including the closure records. A later one, `42f0ac0`, is on `ri_tjk_pilot` only.
+**Status:** closed on 2026-12-25 at `f211290`. Implementation range: `03358fd...f211290`. The corrected baseline reviewed as a whole is `399d862...f211290`. The [follow-up](#review-follow-up) covers `03358fd...a8cc096`, including the closure records. Later ones, `42f0ac0` and `aa9f931`, are on `ri_tjk_pilot` only.
 
 - [x] Pin the revision and environments. Reproduce the [README examples and suite](../../../README.md#run-the-examples), optional HiGHS checks and [full scans and replay tables](../../../papers/notes/strongest_budget.py) with `--all`. Explain deltas from `8cc2d2d` rather than editing old evidence.
 - [x] Preserve independent order counts, strict tiny witnesses, `8⁴,S=8` MTTKRP's 1,551 / 2,498 / conditional 3,212 at `X=19` for the last, 3,072 continuous reference and 5,248 replay. Include GEMM, fusion and RI-TJ on the same terms as the closure table.
@@ -68,7 +68,7 @@ Both schedule columns give **(transfers, peak words, executed updates)**. The ma
 | Control | `S` | Rule | Applicable lower bound | Strict materialized | Family's selection | Independent comparison |
 |---|---:|---|---|---|---|---|
 | GEMM `2³` | 5 | either | floor, 12 | miss, peak 6 | (16, 4, 8) | 12 reads and four final writes |
-| GEMM `2³` | 6 | either | floor, 12 | (12, 6, 8) | (12, 6, 8) | Strict search and hand order both attain 12; 400 of 2,520 strict orders peak at six |
+| GEMM `2³` | 6 | either | floor, 12 | (12, 6, 8) | (12, 6, 8) | Strict search and the strict hand order both attain 12; 400 of 2,520 strict orders peak at six |
 | GEMM `8³` | 8 | either | 374 at `X=19`, phase count of `C` | miss, peak 73 | (576, 7, 512) | 368 at reference budget `X=24`; the kernel tiler moves 576 at peak 8 |
 | Fusion `2³` | 6 | either | floor, 14 | (22, 4, 12) | (14, 6, 12) | 3,516 of 92,400 strict orders attain the threshold of six words; the hand schedule moves 14 at `S=7` |
 | MTTKRP `2⁴` | 10 | either | floor, 20 | (36, 10, 24) | (24, 10, 24) | Strict hand witness (21, 10, 24); the family misses the optimum by three |
@@ -130,7 +130,7 @@ The added 21 quantities are twelve materialized outcomes, two additional searche
 
 **Verification after review.** Python 3.12.9, SciPy 1.18.0, NumPy 2.2.3, `PYTHONPATH=src` with the package at `a8cc096`. The reference and shared declarations have Git blob prefixes `bf6465f` and `f08a680` respectively. All **287 tests** passed. The full scans and replay tables matched the pre-refinement run apart from timings. The reference matched **106 of 106**; the same files against `8cc2d2d` exited 1 with **102 of 106** and exactly the [four cut differences](#deltas-from-the-closure-table).
 
-**Second follow-up.** A later review of the notes found four values no test held; `42f0ac0` closes them. The summary total counts the quantities of a control the reference no longer derives. An update that cannot fit is named `Infeasible`, apart from a schedule the family did not find, and an unknown control is refused before anything is measured. The GEMM `2^3` control's hand order is replayed strictly and is now labelled `strict hand order`, in the measurement and in `FROZEN`; the number of quantities is unchanged. The rule argument of that control's replays is held by no value, because a declaration without an intermediate replays alike under both rules. `strongest_budget.py` keeps only the import its file run uses, since nothing imports it as a module. Python 3.12.9: all **312 tests** passed, the reference matched **106 of 106** in 181 seconds, and `strongest_budget.py --all` exited zero. No type checker ran.
+**Second follow-up.** A later review of the notes found four values no test held; `42f0ac0` closes them. The summary total counts the quantities of a control the reference no longer derives. An update that cannot fit is named `Infeasible`, apart from a schedule the family did not find, and an unknown control is refused before anything is measured. The GEMM `2^3` control's hand order is replayed strictly and is now labelled `strict hand order`, in the measurement and in `FROZEN`; the number of quantities is unchanged. The rule argument of that control's replays is held by no value, because a declaration without an intermediate replays alike under both rules. `strongest_budget.py` keeps only the import its file run uses, since nothing imports it as a module. A further follow-up, `aa9f931`, compares the relabelled control with its frozen values and states the summary test's total as a literal. Python 3.12.9: all **312 tests** passed, the reference matched **106 of 106** in 181 seconds, and `strongest_budget.py --all` exited zero. No type checker ran.
 
 Repeat the controls, or compare another revision with them:
 

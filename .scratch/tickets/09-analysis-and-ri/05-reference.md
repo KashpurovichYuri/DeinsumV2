@@ -5,7 +5,7 @@ on the [benchmark cases](../../specs/09-analysis-and-ri.md#shared-cases).
 
 **Blocked by:** [09/04](04-benchmark.md).
 
-**Status:** implemented on `ri_tjk_pilot` through `c327900`, `faa0247` and `fd76a6c`; not yet reviewed.
+**Status:** implemented on `ri_tjk_pilot` through `c327900`, `faa0247`, `fd76a6c` and `3f5a099`; not yet reviewed.
 
 - [x] Compare NumPy contractions with independent index loops on `(1,1,1)`, `(3,5,2)`, `(4,2,3)`. Verify `G,V,J,H,K,Y` individually, a supplied-G start and `h+Y`. Keep package declarations, planning and replay out of both references.
 - [x] Catch `G[s,m,P]` substituted for `G[m,s,P]` on nonsymmetric data. On physically symmetric data compare the literal RI equations with the shared-H formula.
@@ -46,7 +46,7 @@ Each row of a cell is one AO index. On `odd`, `J` is `20 −35 11` · `8 15 −8
 
 **Tolerances.** The five integer fixtures agree with NumPy with no tolerance. On `rounding`, whose declared tolerance is `atol = rtol = 1e-12`, NumPy's first disagreement without a tolerance is `V[0]`: exact `−0.08` against `−0.07999999999999999`. Its largest error is `3.0e-17` at `F[8]`, which is `2.3e-5` of that value's tolerance. A value exactly at `atol + rtol |expected|` agrees.
 
-**First mismatch.** None under the declared tolerances on any of the 90 sequential cases.
+**First mismatch.** None under the declared tolerances on any of the 90 sequential cases. A value that is NaN or infinite is named as the first mismatch, whatever the exact value.
 
 ## Reproduce
 
@@ -61,13 +61,13 @@ PYTHONPATH=src python -B -m unittest discover -s tests -v
 
 ## Verification
 
-| Check at `fd76a6c` | Result |
+| Check at `aa9f931` | Result |
 |---|---|
-| Python 3.12.9 with NumPy 2.2.3, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **330** passed, none skipped. |
-| `python -m unittest tests.test_ri_reference` on Python 3.12.9 with NumPy 2.2.3, on 3.10.20 with 2.0.2 and on 3.10.22 with 1.23.5 | **17** passed on each: the tests and the reference's three docstring examples. |
-| `python -EBS -m unittest tests.test_ri_reference` on the same three interpreters | 16 passed and the 3 NumPy comparisons skipped; the exact sums ran with site packages disabled. |
-| `python -EBS -m unittest tests.test_ri_cases` on Python 3.12.9 and 3.10.22 | 22 passed, the reader guide's two blocks among them. |
-| One wrong reading per copy of the tree: a transposed integral in each equation, the half factor omitted or applied twice, `J + K`, `F = Y`, a diagonal exchange sum, the as-printed reading collapsed into the shared one four ways, an exclusive tolerance, an index off by one, a tolerance without its relative part, and a wrong storage order | Twenty edits, each caught by a named test. |
+| Python 3.12.9 with NumPy 2.2.3, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **332** passed, none skipped. |
+| `python -m unittest tests.test_ri_reference` on Python 3.12.9 with NumPy 2.2.3, on 3.10.20 with 2.0.2 and on 3.10.22 with 1.23.5 | **18** passed on each: the tests and the reference's three docstring examples. |
+| `python -EBS -m unittest tests.test_ri_reference` on the same three interpreters | 17 passed and the 3 NumPy comparisons skipped; the exact sums ran with site packages disabled. |
+| `python -EBS -m unittest tests.test_ri_cases` on Python 3.12.9 and 3.10.22 | 23 passed, the reader guide's two blocks among them. |
+| One wrong reading per copy of the tree: a transposed integral in each equation, the half factor omitted or applied twice, `J + K`, `F = Y`, a diagonal exchange sum, the as-printed reading collapsed into the shared one four ways, an exclusive tolerance, an index off by one, a tolerance without its relative part, a wrong storage order, and a non-finite value treated as agreeing | Twenty-one edits, each caught by a named test. |
 | `G[s,m,P]` substituted for `G[m,s,P]` in the shared factor | NumPy still agrees on `symmetric` and `unit`, and disagrees on `odd`, `unequal`, `eight` and `rounding`. |
 | All sequential cases, six fixtures and fifteen routes each | 90 agree under their declared tolerances and 75 with none, in 0.3 seconds. |
 | Type checker | None ran: none is installed. |
