@@ -22,7 +22,7 @@ the completed elements of *earlier* statements only. SOAP's definition (§3, pro
 the rows of its Table 2 have none of those restrictions: TRMM reduces over `k ≤ i`, LU and
 Cholesky update a triangle or a trailing square in place and read elements their own statement
 completed, SYMM reads four operands, the paper's first example is a stencil with four offset
-accesses to two arrays, and a convolution reads a translated window. For such a program the
+accesses to two arrays, and a filter reads its input at translated positions. For such a program the
 engine can state nothing today, and it cannot say where the pin's or the paper's assumptions
 differ from its own.
 
@@ -40,10 +40,10 @@ same queries, so `replay`, the statement-order schedule, the symbolic graph and 
 on a general declaration without new interfaces. One rule, **versions**, ties them together and
 is the same rule for a GEMM, a stencil and LU (see Implementation decisions).
 
-1. As a researcher, I declare LU in place, a time-stepping stencil, a convolution or SYMM through
+1. As a researcher, I declare LU in place, a time-stepping stencil, a filter with fixed taps or SYMM through
    the same `Program` as a GEMM, and I write no new schedule format, graph or replay to use them.
 2. As a researcher, I state each loop's domain as a rule, an extent or a bound in the loops around
-   it, so a triangle (`k ≤ i`), a trailing square (`i, j > k`) or a window (`i < N − P + 1`) is
+   it, so a triangle (`k ≤ i`), a trailing square (`i, j > k`) or a window (`0 < i < N − 1`) is
    declared, not enumerated.
 3. As a researcher, I offset an access by constants (`A[i−1,t]`, `I[i+a,j+b]`) and give a
    statement any number of operands with the function it applies, where units and order matter to
@@ -157,7 +157,11 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
 | lu | `A[i,j] -= A[i,k]·A[k,j]`, `i, j > k`, in place | a ruled domain, `value` start, same-statement reads | `2N³/(3√S)` | the paper's §5.1 split and §5.2 version (A5) |
 | cholesky | `A[i,j] -= A[i,k]·A[k,j]`, `k < j ≤ i`, in place | as LU | `N³/(3√S)` | as LU |
 | stencil, Example 1 | `A[i,t+1] = (A[i−1,t]+A[i,t]+A[i+1,t])/3 + B[i]`, `t ≥ 1`, `t ≤ i < N−t` | offsets, operands, the function, a ruled domain, same-statement reads | the stencil rows | no bound from §4 alone, nothing limiting a box's time extent; the fixed-boundary form violates (9), so extent caps are needed for truth (A4) |
-| direct convolution | `O[…] += I[…+a,…+b,…+c]·K[a,b,c]` over a window | offsets, a window domain | `ρ_min = √S/2` | `ρ_max = S/2` does not follow from the paper's stated bound, which gives `4S/9` |
+| fixed-tap filter | `O[i] = k₋₁·I[i−1] + k₀·I[i] + k₁·I[i+1]`, the taps scalar inputs | offsets, several operands, the function; over its valid outputs, a ruled domain | the paper states no row for it | Example 6's direct convolution reads its kernel as a tensor, `I[i+a,…]` with `a` a loop variable: a linear access, not a coordinate selection plus a constant, which this milestone refuses and the §5.3 rule handles (A5). Its `ρ_min = √S/2` follows from that example's case (1); `ρ_max = S/2` does not follow from the paper's stated bound, which gives `4S/9` |
+
+The nest of each reducing statement is its free axes outer and its reduction inner, the nest
+PolyBench writes, by the order its extents are bound; `mttkrp` keeps its published nest, with the
+reduction in the middle. The paper fixes no order beyond the nest itself.
 
 ## Testing decisions
 
@@ -170,7 +174,7 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
   `A[i,k]` at `(k,i,j)` sees the update `(k−1,i,k)` for `k ≥ 1` and the input word for `k = 0`.
 - **Ordered replay against hand references.** Statement order replays legally on every control,
   with values, and the outputs equal a plain-loop reference: an in-place LU and Cholesky without
-  pivoting, Example 1's stencil, a direct convolution, SYMM, a triangular sum; reads, writes and
+  pivoting, Example 1's stencil, a fixed-tap filter, SYMM, a triangular sum; reads, writes and
   peak equal hand counts. Value-free replay counts the same. A trace that runs an update before
   the update whose value it reads is refused at that update, and so is one that overwrites a value
   a later reader still needs.
@@ -180,7 +184,8 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
   follows it. Each names its rule.
 - **Boundaries of the domain:** the diagonal of a triangular reduction, an outer coordinate whose
   inner domain is empty (a chain of no updates: the address keeps version 0 and is still stored if
-  it is an output), an uneven split `j < i + w`, and a window `i < N − P + 1`.
+  it is an output), an uneven split `j < i + w`, and a window, the filter over `0 < i < N − 1`,
+  where the rule is what keeps every offset access inside its array.
 - **The analysis answers or names what it lacks.** `analyze_io` on every Table 2 row returns the
   compulsory floor and a reason naming the first feature it lacks; it never raises and never
   returns a capacity term. A4 and A5 replace that assertion row by row.
@@ -195,6 +200,7 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
 A capacity term or tile for a general statement (A4), the three projections as transformations
 (A5), a joint order for statements that interleave, statement groups and the multi-statement
 theory (A6, A7), any permission to reorder a reduction (deferred with the contract),
-non-injective or piecewise-affine accesses and an `islpy` adapter (stage 13's later criteria),
+non-injective or general affine accesses, a kernel read as a tensor as in Example 6's direct
+convolution, and an `islpy` adapter (stage 13's later criteria),
 symmetry and packed layouts (14), repeated programs (15), sparse and data-dependent accesses, and
 distributed execution.
