@@ -82,6 +82,10 @@ layers, GEMM, a stencil and LU from SOAP's Table 2.
    whose reduction runs in row-major order: it belongs to a CDAG declared
    with tiled chains. The second contract then asks for no new permission of
    replay; the ordered replay under the default rule checks its schedules.
+   **Settled with the user on 2026-12-26:** the contract's spec is deferred
+   until the engine states its first bound and has to say what it covers;
+   replay is not developed for the contract meanwhile, and A3 proceeds from
+   A2's note without it. The two defaults are taken as agreed.
 3. **Front end.** Einsum text: one multi-operand expression or several
    statements. The contraction path comes from the user or from opt_einsum,
    becomes an explicit `Program` and is recorded as a decision.
@@ -163,11 +167,11 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | # | Ticket | Type | Blocked by | Deliverable |
 |---|---|---|---|---|
 | A0 | Merge the RI pilot into `main`, park the RI tickets, write this plan | task | – | Done on 2026-12-26 |
-| A1 | Execution contract | grilling | – | Decided on 2026-12-26. To write: what a trace is in SOAP's class, what replay checks there, how a result names its contract, and the least arithmetic permission the class needs |
+| A1 | Execution contract | grilling | – | Decided on 2026-12-26. To write: what a trace is in SOAP's class, what replay checks there, how a result names its contract, and the least arithmetic permission the class needs. A2's note, 2.3, answers the first, second and last from the paper; the spec is deferred by the user on 2026-12-26 until the engine states its first bound |
 | R1 | Captures of 2MM, the §II chain and RI-TK on the pin | task | – | Done on 2026-12-26 at `18f844d`, from the harness at `e5ad976`; [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md#r1-the-captures-of-2026-12-26) records the checks and deltas. The harness gained the generator's grid sampling and program text as two stages |
 | R2 | The pin's rules read with 2MM and RI-TK as examples | research | – | Done on 2026-12-26; [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md#reading-of-2026-12-26-the-pins-rules-with-2mm-and-ri-tk-as-examples) holds the adopt, adapt or replace table with source lines, the three traces and the generated code, each computed fact executed |
 | A2 | SOAP §§2–5 restated in our terms | research | – | Done on 2026-12-26: [the note](../../papers/notes/soap-restatement.md), with its closing table and [what it changes here](../../papers/notes/soap-restatement.md#10-what-this-changes-in-the-plan). Lemma 3 as printed needs a side condition; the note proves a clipped form |
-| A3 | General statement model | prototype | A1, A2 | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces |
+| A3 | General statement model | prototype | A2 (A1 deferred) | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces. Specified on 2026-12-26 as [13 — Declare general statements](../specs/13-domains-and-accesses.md), approved by the user, with [six tickets](../tickets/13-domains-and-accesses/01-declare-the-chain-controls.md), the first two unblocked; every row of SOAP's Table 2 is declared as a control |
 | A4 | General single-statement solver | prototype | A3 | Symbolic problem (8) with its budget minimisation; closed forms and a certified check; GEMM and a stencil reproduce SOAP's Table 2; extent caps and integrality stated |
 | A5 | Projections | prototype | A3 | The three rules as checkable transformations, with LU and a convolution as controls and a conditional intensity where access is not injective |
 | A6 | Multi-statement generalization | research, then grilling | A2, R1, R2 | Definitions 5 and 6, Lemma 5 and Theorem 1 in our terms; the subgraph statement's domain and work; which subgraphs are valid in theory and at the pin; the arithmetic constraint on fusion; an enumeration procedure |
