@@ -12,6 +12,7 @@ from benchmarks.ri import cases
 from benchmarks.ri.cases import compulsory_words, load_case, require_match
 
 README = Path(__file__).resolve().parent.parent / "benchmarks" / "ri" / "README.md"
+FIXTURES = ("unit", "odd", "unequal", "eight", "symmetric", "rounding")
 
 
 def python_block(heading):
@@ -125,7 +126,7 @@ class SharedCasesTests(unittest.TestCase):
                          (1e-12, 1e-12))
 
     def test_supplied_integrals_and_inverse_metric_match_the_raw_inputs(self):
-        for fixture in ("unit", "odd", "unequal", "eight", "symmetric", "rounding"):
+        for fixture in FIXTURES:
             with self.subTest(fixture=fixture):
                 raw = load_case(fixture, "raw")
                 n, a, _ = raw["shape"]
@@ -160,22 +161,11 @@ class SharedCasesTests(unittest.TestCase):
                 case = load_case("eight", route)
                 self.assertCountEqual(case["outputs"], outputs)
                 self.assertEqual(compulsory_words(case), words)
-        # The ticket's table: T, iteration, diagnostic pair and Fock at each published shape.
-        for fixture, floors in [("unit", (3, 4, 5, 5)), ("odd", (115, 69, 78, 78)), ("unequal", (68, 76, 92, 92)),
-                                ("eight", (1088, 656, 720, 720))]:
+        # The ticket's table at the small shapes: T, iteration, diagnostic pair and Fock. The eight-AO row is above.
+        for fixture, floors in [("unit", (3, 4, 5, 5)), ("odd", (115, 69, 78, 78)), ("unequal", (68, 76, 92, 92))]:
             with self.subTest(fixture=fixture):
                 self.assertEqual([compulsory_words(load_case(fixture, route))
                                   for route in ("transform", "iteration", "pair", "fock")], list(floors))
-
-    def test_retention_counts_only_identities_carried_between_stages(self):
-        raw = load_case("odd", "raw")
-        repeated = load_case("odd", "raw", iterations=2)
-        self.assertEqual(raw["invariant"], ["B", "L", "X"])
-        self.assertEqual(raw["retain"], [])
-        self.assertEqual(repeated["retain"], ["B", "L", "X"])
-        # Even with one iteration, the transform precedes it in a separate stage.
-        self.assertEqual(load_case("odd", "full")["retain"], ["G"])
-        self.assertEqual(load_case("odd", "full", iterations=2)["retain"], ["G"])
 
     def test_full_and_raw_iterations_share_changing_inputs_and_observables(self):
         full = load_case("unequal", "full", iterations=2)
@@ -226,6 +216,8 @@ class SharedCasesTests(unittest.TestCase):
         self.assertEqual(charged["distribution"]["replicated"], [])
         self.assertEqual(charged["distribution"]["initial"], "rank 0")
         self.assertEqual(charged["distribution"]["final"], "Y on every rank")
+        for case in (supplied, charged):
+            require_match(case, json.loads(json.dumps(case)))
         with self.assertRaisesRegex(ValueError, "distribution"):
             require_match(supplied, charged)
         with self.assertRaisesRegex(ValueError, "one sequential stage"):
@@ -240,6 +232,7 @@ class SharedCasesTests(unittest.TestCase):
         # JSON true is not a rank count, even though Python equates True with 1.
         bad_rank = dict(case, distribution=dict(case["distribution"], p=True))
         for field, invalid in [("boundary", incomplete), ("distribution", bad_rank),
+                               ("distribution", dict(case, distribution=[])),
                                ("recomputation", dict(case, recomputation=0))]:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 require_match(invalid, json.loads(json.dumps(invalid)))
@@ -257,6 +250,8 @@ class SharedCasesTests(unittest.TestCase):
              {"initial": "required placement", "replicated": ["D", "C"], "redistribution": "none"}),
             (3, "charged", [[0, 2], [2, 4], [4, 5]],
              {"initial": "rank 0", "replicated": [], "redistribution": "charge scatter of G and replication of D,C"}),
+            (4, "supplied", [[0, 2], [2, 3], [3, 4], [4, 5]],
+             {"initial": "required placement", "replicated": ["D", "C"], "redistribution": "none"}),
         ]:
             with self.subTest(ranks=ranks, placement=placement):
                 self.assertEqual(
@@ -285,6 +280,10 @@ class SharedCasesTests(unittest.TestCase):
         self.assertEqual(contract("odd", "full"),
                          published("full", {"B": B, "L": L, "D": D, "C": C}, {"Y": MN}, [transform, ITERATION],
                                    retain=["G"], invariant=["B", "L"]))
+        second = dict(ITERATION, inputs={"G": "G", "D": "D2", "C": "C2"}, outputs={"Y": "Y2"})
+        self.assertEqual(contract("odd", "full", iterations=2),
+                         published("full", {"B": B, "L": L, "D": D, "C": C, "D2": D, "C2": C}, {"Y": MN, "Y2": MN},
+                                   [transform, ITERATION, second], R=2, retain=["G"], invariant=["B", "L"]))
         fock = dict(ITERATION, name="fock", inputs={"G": "G", "D": "D", "C": "C", "h": "h"}, outputs={"F": "F"},
                     path=ITERATION["path"] + [{"output": "F", "inputs": ["h", "Y"], "expression": "h + Y"}])
         self.assertEqual(contract("odd", "fock"), published("fock", {"G": G, "D": D, "C": C, "h": MN}, {"F": MN}, [fock]))
@@ -294,44 +293,87 @@ class SharedCasesTests(unittest.TestCase):
         pair = dict(ITERATION, name="pair", path=COULOMB + EXCHANGE + SCALE_AND_SUBTRACT[:1], outputs={"J": "J", "K": "K"})
         self.assertEqual(contract("odd", "pair"), published("pair", {"G": G, "D": D, "C": C}, {"J": MN, "K": MN}, [pair]))
 
+    def test_each_fixture_publishes_its_shape_and_kind(self):
+        # The kind selects the tolerance: exact data is compared with none, rounding data with 1e-12.
+        self.assertEqual({name: (load_case(name)["shape"], load_case(name)["kind"]) for name in FIXTURES}, {
+            "unit": ([1, 1, 1], "integer"), "odd": ([3, 5, 2], "integer"), "unequal": ([4, 2, 3], "integer"),
+            "eight": ([8, 8, 2], "integer"), "symmetric": ([3, 5, 2], "symmetric"), "rounding": ([3, 5, 2], "rounding"),
+        })
+
+    def test_component_routes_run_the_paper_s_equations_under_their_own_names(self):
+        # The diagnostics keep J alone, K alone and the unscaled contraction: each pair of AO indices in
+        # J and K2 is square, so a route that published one under the other's name would change no shape.
+        B, L, X = described("mnb", 3, 3, 5), described("bp", 5, 5), described("cb", 5, 5)
+        for route, inputs, outputs, path in [
+            ("TJ", {"G": G, "D": D}, {"J": MN}, COULOMB),
+            ("TK", {"G": G, "C": C}, {"K2": MN}, EXCHANGE),
+            ("exchange", {"G": G, "C": C}, {"K": MN}, EXCHANGE + SCALE_AND_SUBTRACT[:1]),
+            ("TJK", {"G": G, "D": D, "C": C}, {"J": MN, "K2": MN}, COULOMB + EXCHANGE),
+            ("J", {"B": B, "D": D, "X": X}, {"J": MN}, RAW_COULOMB),
+            ("K", {"B": B, "C": C, "L": L}, {"K2": MN}, RAW_EXCHANGE),
+            ("JK", {"B": B, "D": D, "X": X, "C": C, "L": L}, {"J": MN, "K2": MN}, RAW_COULOMB + RAW_EXCHANGE),
+        ]:
+            with self.subTest(route=route):
+                stage = {"name": route, "inputs": {name: name for name in inputs},
+                         "outputs": {name: name for name in outputs}, "path": path}
+                self.assertEqual(contract("odd", route), published(route, inputs, outputs, [stage]))
+
     def test_reader_refuses_what_this_revision_does_not_publish(self):
         for refusal, message, request in [
             ("a second iteration of another route", "second iteration", lambda: load_case("odd", "TJ", iterations=2)),
             ("a third iteration", "second iteration", lambda: load_case("odd", "full", iterations=3)),
             ("a boolean iteration count", "second iteration", lambda: load_case("odd", "full", iterations=True)),
             ("a fifth rank", "one to four ranks", lambda: load_case("odd", ranks=5)),
+            ("no rank at all", "one to four ranks", lambda: load_case("odd", ranks=0)),
+            ("a negative rank count", "one to four ranks", lambda: load_case("odd", ranks=-1)),
             ("a boolean rank count", "one to four ranks", lambda: load_case("odd", ranks=True)),
             ("an unknown fixture", "unknown RI fixture or route", lambda: load_case("none")),
             ("an unknown route", "unknown RI fixture or route", lambda: load_case("odd", "TJK2")),
+            ("a charged placement at one rank", "only a multi-rank", lambda: load_case("odd", placement="charged")),
+            ("an unknown placement", "only a multi-rank", lambda: load_case("odd", ranks=2, placement="elsewhere")),
         ]:
             with self.subTest(refusal=refusal), self.assertRaisesRegex(ValueError, message):
                 request()
-        # The limits themselves are published: the earlier ranks take the remainder of the auxiliary split.
-        self.assertEqual(contract("odd", ranks=4)["distribution"]["G_slices"], [[0, 2], [2, 3], [3, 4], [4, 5]])
-        self.assertEqual(contract("odd", "full", iterations=2)["R"], 2)
 
     def test_reader_refuses_changed_data_or_values_short_of_a_shape(self):
+        def older(data):
+            """Stamp a file with the revision this reader no longer publishes."""
+            data.update(revision="dense-ri-v1")
+
+        def reading():
+            """Load the default case from wherever the reader is pointed."""
+            return load_case("odd")
+
+        def floor():
+            """Count the floor of the default case, wherever the reader is pointed."""
+            return compulsory_words(load_case("odd"))
+
         with tempfile.TemporaryDirectory() as scratch:
             copy = Path(scratch)
-            for refusal, file, edit, message in [
-                ("an older manifest", "manifest.json", lambda data: data.update(revision="dense-ri-v1"), "RI revision"),
-                ("fixtures of another revision", "fixtures.json", lambda data: data.update(revision="dense-ri-v1"),
-                 "RI revision"),
-                ("a transposed raw exchange layout", "manifest.json",
-                 lambda data: data["operations"]["raw_H"].update(einsum="imb,bp->mpi"),
-                 "conflicting RI storage axes for H: mpi and imp"),
-                ("values short of a shape", "fixtures.json", lambda data: data["fixtures"]["odd"]["D"].pop(),
-                 "D values do not fill"),
+            for refusal, changes, request, message in [
+                ("an older manifest", [("manifest.json", older)], reading, "RI revision"),
+                ("fixtures of another revision", [("fixtures.json", older)], reading, "RI revision"),
+                ("a manifest and fixtures of another revision", [("manifest.json", older), ("fixtures.json", older)],
+                 reading, "RI revision"),
+                ("a transposed raw exchange layout",
+                 [("manifest.json", lambda data: data["operations"]["raw_H"].update(einsum="imb,bp->mpi"))],
+                 reading, "conflicting RI storage axes for H: mpi and imp"),
+                ("values short of a shape",
+                 [("fixtures.json", lambda data: data["fixtures"]["odd"]["D"].pop())], reading, "D values do not fill"),
+                ("fast memory not empty at entry",
+                 [("manifest.json", lambda data: data["local"].update(fast_entry="dirty"))],
+                 floor, "one sequential stage with empty fast memory"),
             ]:
                 copy_data(copy)
-                changed = json.loads((copy / file).read_text())
-                edit(changed)
-                (copy / file).write_text(json.dumps(changed))
+                for file, edit in changes:
+                    changed = json.loads((copy / file).read_text())
+                    edit(changed)
+                    (copy / file).write_text(json.dumps(changed))
                 with self.subTest(refusal=refusal):
                     with mock.patch.object(cases, "HERE", copy), self.assertRaisesRegex(ValueError, message):
-                        load_case("odd")
+                        request()
 
-    def test_an_observable_a_later_stage_reads_stays_an_observable(self):
+    def test_an_observable_a_later_stage_reads_stays_one_when_the_last_stage_stores_it(self):
         # A Fock build that consumes the diagnostic pair still delivers J, which its last stage also stores.
         with tempfile.TemporaryDirectory() as scratch:
             copy_data(scratch)

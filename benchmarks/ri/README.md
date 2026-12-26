@@ -40,7 +40,7 @@ identities are distinct even when equal in value. Convert each flat input
 `case["inputs"]["G"]["shape"]` is `[n,n,a]` and `G[m,s,P]` is at
 `(m*n+s)*a+P`. Use that same array in every operand slot that names `G`.
 The result subscripts after `->` give each contraction's storage axes,
-including those of supplied `G`. The reader refuses two operations that
+including those of supplied `G`. The reader refuses two definitions that
 give one result different subscripts, on any route and even where the
 extents coincide. It does not compare an operand's subscripts or a layout
 that only one definition gives. The manifest's `axes` table covers only
@@ -75,7 +75,8 @@ the metric and preparing `X` are outside the measured stages. Input values
 for supplied `G` are fixture data, not a free transform on `full`.
 
 `compulsory_words` checks the published case and counts required input reads
-and output stores only for one sequential stage on one rank. It proves
+and output stores only for one sequential stage on one rank, refusing a
+case whose fast memory is not empty at entry. It proves
 neither attainability nor the memory needed. Equal floors, as the diagnostic
 pair and the full Fock build have, imply neither equal liveness nor equal
 thresholds, and a one-output run does not promise one local accumulator.

@@ -58,6 +58,7 @@ class SequentialControlsTests(unittest.TestCase):
 
     def test_every_replay_under_the_strict_rule_is_labelled_strict(self):
         measured = controls.gemm_two_at()
+        self.assertEqual(measured, controls.FROZEN["GEMM 2^3 at S=6"])
         self.assertEqual([key for key in measured if key.endswith("(traffic, peak, updates)")], [
             "strict searched order (traffic, peak, updates)",
             "strict hand order (traffic, peak, updates)",
@@ -70,10 +71,10 @@ class SequentialControlsTests(unittest.TestCase):
         output = StringIO()
         with patch.dict(controls.CONTROLS, kept, clear=True), redirect_stdout(output):
             status = controls.main(["sequential_controls.py"])
-        frozen = sum(len(values) for values in controls.FROZEN.values())
         self.assertEqual(status, 1)
         self.assertIn("MOVED  GEMM 2^3 at S=5 | lower bound | frozen 12 | now no longer derived", output.getvalue())
-        self.assertIn(f"3 of {frozen} quantities match the frozen controls.", output.getvalue())
+        # Every frozen quantity counts, also those of the controls no longer derived.
+        self.assertIn("3 of 106 quantities match the frozen controls.", output.getvalue())
 
     def test_an_infeasible_update_is_named_apart_from_a_schedule_that_was_not_found(self):
         # At one word the update itself cannot fit; that is not the outcome of a family that found no order.

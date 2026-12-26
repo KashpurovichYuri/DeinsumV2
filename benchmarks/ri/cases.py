@@ -121,9 +121,8 @@ def compulsory_words(case):
     """
     _require_published(case)
     distribution = case["distribution"]
-    # The published distribution fixes fast memory empty at entry; the check above holds the record to it.
-    if distribution["p"] != 1 or len(case["stages"]) != 1:
-        raise ValueError("the floor requires one sequential stage on one rank")
+    if distribution["p"] != 1 or distribution["fast_entry"] != "empty" or len(case["stages"]) != 1:
+        raise ValueError("the floor requires one sequential stage with empty fast memory")
     return sum(prod(tensor["shape"]) for side in ("inputs", "outputs") for tensor in case[side].values())
 
 
