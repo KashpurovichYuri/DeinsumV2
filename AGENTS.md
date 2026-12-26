@@ -1,26 +1,30 @@
 # I/O for tensor contractions
 
-**Goal:** Deinsum's method with a fresh API. Give tensor contractions an
-automatic, checkable I/O analysis behind a clear, convenient, maintainable and
-extendable interface: every claim comes as a lower bound, an executable
-schedule and an independent replay.
+**Goal:** Deinsum's method rebuilt as a native SOAP engine in DaCe's shape,
+extended to multi-statement programs. Give any statically analyzable
+loop-nest program an automatic, checkable I/O analysis: for a stated execution
+contract, a certified lower bound, a tile, a schedule that replays and a
+decomposition as data. Every number either matches the pinned DaCe/Deinsum
+pipeline or names the difference.
 
-Declare each supported dense, ordered contraction once; derive projections,
-dependencies and replay checks from that declaration. From classical GEMM,
-test fusion on the [two-statement example](.scratch/specs/03-ordered-contractions.md)
-before Deinsum's MTTKRP.
-Follow the [09–20 roadmap](.scratch/plans/09-20.md). SOAP is the primary
-method. Study the pinned DaCe counterpart before settling a new interface;
-record what to adopt, adapt or replace and why. Keep the mathematical method
-replaceable independently of its solver. Start with the simplest complete
-case and keep the standard-library baseline.
+Declare each supported program once; derive projections, dependencies and
+replay checks from that declaration. Follow the
+[engine plan](.scratch/plans/soap-engine.md) until its phases land, then the
+[09–20 roadmap](.scratch/plans/09-20.md). SOAP is the primary method. Study
+the pinned DaCe counterpart before settling a new interface; record what to
+adopt, adapt or replace and why. Keep the mathematical method replaceable
+independently of its solver, and keep certificates and replay on exact
+rationals from the standard library; every other dependency sits behind a
+seam.
 
-MTTKRP is the mathematical benchmark. The chemistry benchmark is [dense
-RI-TJK](.scratch/specs/09-analysis-and-ri.md#benchmark-contract), one
-iteration with transformed integrals supplied and `J − K` observable.
-Keep the auxiliary and both AO indices explicit. Start with RI-TJ (Eq. 9);
-count transformation separately. The [six RI controls](.scratch/specs/09-ri-sequences.md)
-retain their ticket paths under the aliases RI-01 through RI-08.
+The RI program, in variations to be chosen later, is what the engine is for.
+Its first variation is RI-TK, `is,msp->imp` then `imp,inp->mn`, for which no
+bound is known: what the engine states for it is a result to derive under
+each contract. The controls before it are 2MM, the chain of Deinsum's §II,
+fusion, MTTKRP, and a stencil and LU. The [RI benchmark](.scratch/specs/09-analysis-and-ri.md#benchmark-contract)
+and the [six RI controls](.scratch/specs/09-ri-sequences.md) keep their ticket
+paths, under the aliases RI-01 through RI-08, and wait for the engine's
+fundamentals.
 
 ## Project structure and entry points
 
@@ -119,7 +123,8 @@ about its interfaces. Keep paper figures tied to a derivation or a replayable sc
 Use the [pinned upstream reproduction](.scratch/specs/06-upstream-soap.md)
 and [stage 09 comparison](.scratch/specs/09-analysis-and-ri.md#upstream-comparison)
 for native SOAP work. Verify virtual-rank schedules before general distribution
-search. Defer raw RI threshold and excess tickets until after stage 17.
+search. RI's variations after RI-TK wait for the engine's fundamentals, and
+their raw threshold and excess tickets follow distributed verification.
 
 The skills come from a clone of [mattpocock/skills](https://github.com/mattpocock/skills).
 Its location differs per install: each install lists the clone's `skills/` directory

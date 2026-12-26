@@ -214,19 +214,15 @@ PAR-07 and PAR-08 research, the RI variations after RI-TK, and stages 14, 15,
 17, 18 and 20, which stay with the roadmap. Stage 13's domains enter through
 A3.
 
-## Lines the plan makes stale in the project instructions
+## Project instructions
 
-Change each when its ticket lands and the user agrees.
-
-- "MTTKRP is the mathematical benchmark… Start with RI-TJ": the RI program
-  is the goal, the chains are the first controls, and RI's other variations
-  wait for the fundamentals.
-- "Follow the 09–20 roadmap": this plan governs until its phases land.
-- "Keep the standard-library baseline", and the roadmap's "The installed
-  default needs only the Python standard library": SymPy becomes a regular
-  dependency (decision 4); certificates and replay keep the baseline.
-- "Defer raw RI threshold and excess tickets until after stage 17": every RI
-  ticket beyond RI-TK is parked.
+Changed on 2026-12-26 at the user's request. The goal paragraph names the
+engine, the RI program and the contracts; the chains are the first controls;
+this plan governs until its phases land and the roadmap follows;
+certificates and replay keep the standard library while other dependencies
+sit behind seams; RI's later variations wait for the fundamentals. The
+roadmap's own line, "The installed default needs only the Python standard
+library", stays until the dependency decision's ticket lands.
 
 ## Closing a phase
 
