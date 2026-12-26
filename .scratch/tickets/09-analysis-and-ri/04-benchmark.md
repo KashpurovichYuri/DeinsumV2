@@ -112,7 +112,7 @@ Writing the literals corrected four assumptions about the reader, none a defect 
 
 ### Third follow-up
 
-Both axes reviewed `748cf5f..4f2e50a`. They agreed that it closed every earlier finding but S1, and S1 only partly: its edits never touched the `path` of a component or diagnostic route. A route cut to a single operation still published its output at its floor, with the whole suite passing. Nor did it hold the `kind` of two fixtures, or the reader's branches for a manifest and fixtures that agree on another revision, a charged placement at one rank, an unknown placement and a distribution that is not a mapping. One reviewer accepted the removal of the fast-memory clause; the other observed that the closed reader had refused a copied manifest with fast memory not empty at entry, and that the guide recommends copying the directory. The corrections are in `aa9f931`.
+Both axes reviewed `748cf5f..4f2e50a`. They agreed that it closed every earlier finding but S1, and S1 only partly: its edits never touched the `path` of a component or diagnostic route. A route cut to a single operation still published its output at its floor, with the whole suite passing. Nor did it hold the `kind` of four fixtures, or the reader's branches for a manifest and fixtures that agree on another revision, a charged placement at one rank, an unknown placement and a distribution that is not a mapping. One reviewer accepted the removal of the fast-memory clause; the other observed that the closed reader had refused a copied manifest with fast memory not empty at entry, and that the guide recommends copying the directory. The corrections are in `aa9f931`.
 
 **Spec.** Each component and diagnostic route now has a literal for its entry, path and exit, and each fixture for its shape and kind. The floor's fast-memory clause is back, and a test points the reader at a copied manifest whose fast memory is not empty at entry.
 
@@ -122,8 +122,10 @@ Both axes reviewed `748cf5f..4f2e50a`. They agreed that it closed every earlier 
 |---|---|
 | Python 3.12.9, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **332** passed. |
 | `python -EBS -m unittest tests.test_ri_cases` on Python 3.12.9, 3.10.20 and 3.10.22 | 23 passed on each. |
-| Single-value edits, one per copy of the tree | 164 caught by a named test: the edits of the second follow-up re-expressed, and the reviewers' survivors among them. |
+| Single-value edits, one per copy of the tree | 164 caught by a named test: the edits of the second follow-up re-expressed, and the reviewers' survivors among them. The lists are working tools and are not kept; two reviewers swept independently. |
 | Every published case against the reader at `a8d8803` | 126 identical. |
 | `python papers/notes/sequential_controls.py`; `python papers/notes/strongest_budget.py --all` | 106 of 106 in 170 seconds; exit status zero. |
+
+A later review of this range found two refusals still unreached, no iteration at all and a value beyond a shape; both are reached in `05b9a00`.
 
 **Accepted as recorded.** A copied reader guards its floor only as far as its own checks go; the tests hold the published manifest, and a copy beside a changed manifest relies on the revision pin and that clause. The body of the records commit `4f2e50a` names review rounds by ordinal; it is left as committed, because the records of 09/05 pin the hashes that follow it.
