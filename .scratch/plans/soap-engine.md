@@ -71,6 +71,17 @@ layers, GEMM, a stencil and LU from SOAP's Table 2.
    its own schedules and checks. Every bound names its contract. So `4N³/√S`
    for 2MM and the pin's fused result are statements about different
    contracts, and neither is read as a bound on the other's traces.
+
+   *Found by A2 on 2026-12-26, to be settled with the user:* by the paper,
+   SOAP's class is any topological order of a fixed CDAG with recomputation
+   free; it never reorders a reduction
+   ([note, 2.3](../../papers/notes/soap-restatement.md)). So a bound for
+   SOAP's class bounds the ordered contract's traces too, and "neither is
+   read as a bound on the other's traces" holds in one direction only. The
+   (J,K)-tiled MTTKRP order is a schedule of neither class for the CDAG
+   whose reduction runs in row-major order: it belongs to a CDAG declared
+   with tiled chains. The second contract then asks for no new permission of
+   replay; the ordered replay under the default rule checks its schedules.
 3. **Front end.** Einsum text: one multi-operand expression or several
    statements. The contraction path comes from the user or from opt_einsum,
    becomes an explicit `Program` and is recorded as a decision.
@@ -155,7 +166,7 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | A1 | Execution contract | grilling | – | Decided on 2026-12-26. To write: what a trace is in SOAP's class, what replay checks there, how a result names its contract, and the least arithmetic permission the class needs |
 | R1 | Captures of 2MM, the §II chain and RI-TK on the pin | task | – | Done on 2026-12-26 at `18f844d`, from the harness at `e5ad976`; [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md#r1-the-captures-of-2026-12-26) records the checks and deltas. The harness gained the generator's grid sampling and program text as two stages |
 | R2 | The pin's rules read with 2MM and RI-TK as examples | research | – | Done on 2026-12-26; [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md#reading-of-2026-12-26-the-pins-rules-with-2mm-and-ri-tk-as-examples) holds the adopt, adapt or replace table with source lines, the three traces and the generated code, each computed fact executed |
-| A2 | SOAP §§2–5 restated in our terms | research | – | A note: CDAG, pebbling, X-partition, Lemmas 1–4, problem (8), inequality (9), and where our inequality coincides, is stronger or weaker. Fire now |
+| A2 | SOAP §§2–5 restated in our terms | research | – | Done on 2026-12-26: [the note](../../papers/notes/soap-restatement.md), with its closing table and [what it changes here](../../papers/notes/soap-restatement.md#10-what-this-changes-in-the-plan). Lemma 3 as printed needs a side condition; the note proves a clipped form |
 | A3 | General statement model | prototype | A1, A2 | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces |
 | A4 | General single-statement solver | prototype | A3 | Symbolic problem (8) with its budget minimisation; closed forms and a certified check; GEMM and a stencil reproduce SOAP's Table 2; extent caps and integrality stated |
 | A5 | Projections | prototype | A3 | The three rules as checkable transformations, with LU and a convolution as controls and a conditional intensity where access is not injective |
@@ -200,15 +211,21 @@ it has in the project instructions.
   loop domains (A6).
 - Which subgraphs are valid in theory and at the pin, and what fusion costs
   in extra arithmetic (A6).
-- How SOAP's class is scheduled and checked: its least arithmetic permission
-  and what its replay verifies (A1).
-- Extent caps, integrality and non-monomial data in the solver (A4).
+- How SOAP's class is scheduled and checked. A2's note, 2.3, states what the
+  paper assumes: any topological order of a fixed CDAG, any vertex
+  recomputable, compute free, reassociation excluded by construction. What
+  remains for A1 is which of our counts carry to that class, and how a result
+  names its contract (A1).
+- Extent caps, integrality and non-monomial data in the solver (A4). A2's
+  note finds caps needed for a bound to be true, not only to match the pin.
 - X versus S and legality under ordered reductions (B1).
 - Joint or independent grids, and what is charged (B3).
 - Whether the loop-nest front end reuses DaCe's (C2).
 - Which RI variations follow RI-TK, and in which contract each is stated.
-- How recomputation and arithmetic are defined in SOAP's class; the defaults
-  assumed are in the [handoff](../HANDOFF.md#seams-for-the-contract).
+- How recomputation and arithmetic are defined in SOAP's class: answered
+  with the paper's lines by A2's note, 2.3; the two defaults assumed in the
+  [handoff](../HANDOFF.md#seams-for-the-contract) are consistent with them and
+  stricter, and the user took them as agreed on 2026-12-26.
 - Stage and ticket numbering once translated to specs.
 
 ## Out of scope
