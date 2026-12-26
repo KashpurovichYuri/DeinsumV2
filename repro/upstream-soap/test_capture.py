@@ -6,6 +6,7 @@ exercises the stages, records and summary before the pinned source is run on ano
 With that source under ``build/``, two captures of it are compared as well.
 """
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -109,6 +110,8 @@ def set_temporary(*path, value):
     "dace/transformation/estimator/soap/einsum_to_sdfg.py": '''
 def sdfg_gen(subscripts, arrays=None, inp_dim=10):
     import opt_einsum
+    if arrays is None:  # like upstream: every extent equals inp_dim when no arrays are given
+        arrays = [type("Array", (), {"shape": (inp_dim,) * len(term)})() for term in subscripts.split("->")[0].split(",")]
     path, info = opt_einsum.contract_path(subscripts, *arrays, optimize="optimal")
     terms = subscripts.split("->")[0].split(",")
     names = [f"inp{index}" for index in range(len(terms))]
@@ -191,7 +194,8 @@ class SoapStatement:
     def init_decomposition(self, subs_list):
         values = {str(sp.sympify(name)): value for name, value in subs_list}
         self.loc_domain_dims = [int(sp.floor(dim.subs(sp.Symbol("Ss"), values["Ss"]))) for dim in self.xpart_dims]
-        self.p_grid = [1] * len(self.variables)
+        self.p_grid = [values["p"]] + [1] * (len(self.variables) - 1)  # upstream spreads the ranks; this puts them all in one
+        print("\\n\\nUsing all {} processors.\\n\\n".format(values["p"]))
 ''',
     "dace/transformation/estimator/soap/sdg.py": '''
 import copy
@@ -252,12 +256,15 @@ class SDG:
         return statement
 
     def calculate_IO_of_SDG(self):
-        # Like upstream: every statement on its own, then a statement fused with the one before it.
+        # Like upstream: every statement on its own, then a statement fused with the one before it. As observed
+        # on the pinned upstream for 2MM, MTTKRP and the chain, nothing is fused with a statement whose
+        # output is an accumulator; upstream still compares one such candidate for fusion, this does not.
         order, selected = list(self.atomic.values()), []
         for index, statement in enumerate(order):
             fused = None
-            if index:
-                producer, base = order[index - 1], order[index - 1].name.rsplit("_", 1)[0]
+            producer = order[index - 1] if index else None
+            if producer is not None and not any(params.wcr for params in producer.output_accesses.values()):
+                base = producer.name.rsplit("_", 1)[0]
                 if any(key.startswith(base + "_") for key in statement.phis):
                     fused = copy.deepcopy(statement)
                     for key in [key for key in fused.phis if key.startswith(base + "_")]:
@@ -296,6 +303,47 @@ class Solver:
     def send_command(self, command):
         return self.replies[command]
 ''',
+    "dace/transformation/estimator/soap/io_analysis.py": '''
+class IOAnalysisSubgraph:
+    def __init__(self, name, tasklets=()):
+        self.name, self.tasklets, self.pgrid = name, list(tasklets), {}
+''',
+    "dace/transformation/estimator/soap/deinsum.py": '''
+import os
+from dace import config
+from dace.transformation.estimator.soap.einsum_to_sdfg import sdfg_gen
+from dace.transformation.estimator.soap.io_analysis import IOAnalysisSubgraph
+from dace.transformation.estimator.soap.sdg import SDG
+from dace.transformation.estimator.soap.solver import Solver
+
+
+def deinsum(desc):
+    # Like upstream: its own SDFG at equal extents, its own analysis with a solver it builds itself, a
+    # grid per sampled rank count, and a program written beside itself that nothing here compiles.
+    if isinstance(desc, str):
+        desc = [desc]
+    sdfg, contractions = sdfg_gen(desc[0])
+    solver = Solver()
+    solver.start_solver()
+    solver.set_timeout(300)
+    _, subgraphs = SDG(sdfg, solver).calculate_IO_of_SDG()
+    solver.end_solver()
+    results = []
+    for subgraph in subgraphs:
+        result = IOAnalysisSubgraph(subgraph.name, contractions)
+        if hasattr(subgraph, "varsOpt"):
+            for p in [1, 2, 4, 8]:
+                with config.set_temporary("soap", "decomposition", "chosen_par_setup", value="memory_independent"):
+                    subgraph.init_decomposition([("p", p), ("Ss", 1024)] + [(f"S{i}", 1024) for i in range(20)])
+                    result.pgrid[p] = subgraph.p_grid
+        results.append(result)
+    code = [f"pgrid{i} = {result.pgrid}" for i, result in enumerate(reversed(results))]
+    code += [f"grid{i} = dace.comm.Cart_create(the grid of pgrid{i})" for i, result in enumerate(reversed(results))]
+    code += [f"grid0_{contraction[2]} = np.tensordot(...)" for contraction in contractions]
+    if os.environ.get("STAND_IN_GENERATOR_FAILS"):
+        raise RuntimeError("the stand-in generator stops before its program")
+    open("tensor_tmp.py", "w").write("\\n".join(code))
+''',
 }
 
 # What every stand-in process does first: import the capture beside the stand-in, and place it in a
@@ -317,7 +365,7 @@ capture.HERE.mkdir(exist_ok=True)
 
 # Every kind of run, once, into directories outside the stand-in repository.
 RUNNER = PREPARE + '''
-import json
+import json, os
 git("init", "-q")
 git("add", "-A")
 git("commit", "-q", "-m", "stand-in")
@@ -334,6 +382,11 @@ exchange, = json.loads((out / "gemm.json").read_text())["solves"][0]["exchanges"
 cache = root.parent / "cached.json"
 cache.write_text(json.dumps({exchange["request"]: exchange["response"]}, indent=2))
 capture.capture("gemm", capture.parse_solver("cache=" + str(cache)), root.parent / "cached")
+# A public generator that stops before its program has that stage recorded as its failure; the
+# analysis before it stands.
+os.environ["STAND_IN_GENERATOR_FAILS"] = "1"
+capture.capture("gemm", open_solver, root.parent / "no-program")
+del os.environ["STAND_IN_GENERATOR_FAILS"]
 # A modified file keeps the record incomplete and makes the worker exit non-zero, although the
 # analysis itself ran; an upstream commit other than the pin does the same.
 dirty = root.parent / "dirty"
@@ -362,6 +415,33 @@ def without_when_and_where(record):
     return record
 
 
+def own_solves(record):
+    """Return the solves of the capture's own analysis, without the public generator's analysis of its own SDFG."""
+    return [solve for solve in record["solves"] if solve["phase"] != "generator"]
+
+
+def grids_written(program):
+    """Read the ``pgrid`` lines of a generated program as ``{group index: {ranks: grid}}``.
+
+    The public generator numbers groups from the last it selected, so index ``i`` belongs to the
+    ``i``-th group from the end of the selection.
+    """
+    found = {}
+    for line in program.splitlines():
+        name, separator, value = line.partition(" = ")
+        if separator and name.startswith("pgrid"):
+            found[int(name.removeprefix("pgrid"))] = {ranks: [str(size) for size in grid] for ranks, grid in ast.literal_eval(value).items()}
+    return found
+
+
+def grids_sampled(record):
+    """Return the grids the capture sampled as the generator does, per group from the last selected."""
+    sampled = []
+    for step in reversed(record["stages"].get("generator_grids", [])):
+        sampled.append({} if step.get("skipped") else {grid["p"]: grid["p_grid"] for grid in step["grids"]})
+    return sampled
+
+
 class HelperTests(unittest.TestCase):
     def test_symbols_follow_first_appearance_in_the_inputs(self):
         self.assertEqual(capture.symbol_map("ik,kj->ij"), {"S0": "i", "S1": "k", "S2": "j"})
@@ -370,7 +450,14 @@ class HelperTests(unittest.TestCase):
     def test_each_example_requests_the_path_of_our_sequential_program(self):
         self.assertEqual(capture.EXAMPLES["fusion"].requested_path, ("ijk,k->ij", "ij,j->i"))
         self.assertEqual(capture.EXAMPLES["mttkrp"].requested_path, ("jl,kl->jkl", "ijk,jkl->il"))
+        self.assertEqual(capture.EXAMPLES["2mm"].requested_path, ("ij,jk->ik", "ik,kl->il"))
+        self.assertEqual(capture.EXAMPLES["chain"].requested_path, ("ja,ka->jka", "ijk,jka->ia", "ia,al->il"))
+        self.assertEqual(capture.EXAMPLES["ritk"].requested_path, ("is,msp->imp", "imp,inp->mn"))
         self.assertTrue(all(example.sample_extents for example in capture.EXAMPLES.values()))
+        # the chains name distinct primes, so that a wrong axis shows in the expressions recorded
+        for name in ("2mm", "chain", "ritk"):
+            extents, = capture.EXAMPLES[name].sample_extents
+            self.assertEqual(len(set(extents.values())), len(extents), name)
 
     def test_paths_compare_as_contractions_not_as_spellings(self):
         # opt_einsum writes the higher operand first; upstream swaps and permutes its BLAS-like cases.
@@ -426,7 +513,16 @@ class SummaryTests(unittest.TestCase):
             "analysis": {"ok": True, "total_Q": "2*i*j*k/sqrt(S)", "selected": [
                 {"name": "out0_1", "inner_tile": ["sqrt(S)"], "outer_tile": ["sqrt(S/3)"], "stream_dim": "k"}]},
             "decomposition": [{"group": "out0_1", "ok": True, "local_domain_dims": ["2", "2", "2"], "p_grid": ["1", "1", "1"]},
-                              {"group": "x", "ok": False, "error": "ValueError: no"}]},
+                              {"group": "x", "ok": False, "error": "ValueError: no"}],
+            "generator": {"ok": True, "path": ["ik,kj->ij"], "path_matches_requested": True,
+                          "sdfg": [{"extents": 10, "path": ["ik,kj->ij"]}],
+                          "program": "pgrid0 = {1: [1, 1, 1]}\ngrid0 = dace.comm.Cart_create([1, 1, 1])\n"},
+            "generator_grids": [
+                {"group": "out0_1", "ranks": [1, 2, 4, 8], "size": 1024, "ok": True, "grids": [
+                    {"p": 1, "p_grid": ["1", "1", "1"], "local_domain_dims": ["8", "8", "8"], "printed": ["Using all 1 processors."]},
+                    {"p": 2, "p_grid": ["2", "1", "1"], "local_domain_dims": ["4", "8", "8"],
+                     "printed": ["[1, 1, 1] S0*S1*S2 - X", "Using all 2 processors."]}]},
+                {"group": "y", "ok": False, "error": "ValueError: no grid"}]},
             "provenance": {"git": "git version 2.56.1",
                            "harness": {"commit": "deadbeef", "clean": False, "modified_or_staged": [" M repro/capture.py"],
                                        "stray": ["repro/notes.md"], "error": None},
@@ -444,6 +540,11 @@ class SummaryTests(unittest.TestCase):
         gemm, fusion = summary.split("## fusion")
         for expected in ("`ik,kj->ij`", "build_statement_graph", "`i*j + i*k + j*k`", "sqrt(S)/2", "streaming `k`",
                          "local domain ['2', '2', '2']", "**failed:** decomposition: ValueError: no",
+                         "**failed:** generator_grids: ValueError: no grid",
+                         "- the public generator, given the string alone at extent 10: path `ik,kj->ij`; matches ours: True; "
+                         "a program of 2 lines, which is kept and not run",
+                         "- grids of `out0_1` as the generator samples them, at 1024 words and extents: "
+                         "1: ['1', '1', '1'], 2: ['2', '1', '1']; upstream printed: Using all 1 processors. / Using all 2 processors.",
                          "**failed:** harness tree differs from deadbeef:  M repro/capture.py; untracked repro/notes.md",
                          f"**failed:** upstream checkout abc is not the pin {pin}",
                          "harness commit `deadbeef`, tree clean: False", "which is the pin: False", "hash seed `0`",
@@ -451,6 +552,7 @@ class SummaryTests(unittest.TestCase):
             self.assertIn(expected, gemm)
         self.assertIn("**failed:** harness checkout: not attested", fusion)
         self.assertIn("## mttkrp\n\nNo record was written", fusion)
+        self.assertNotIn("S0*S1*S2 - X", gemm)  # upstream's other prints stay in the record
 
     def test_the_parent_hands_its_own_command_on_to_the_worker(self):
         stopped = RuntimeError("stop at the worker")  # the call is recorded before its effect
@@ -503,7 +605,8 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         for relative, text in STAND_IN.items():
             (cls.repo / "dace" / relative).parent.mkdir(parents=True, exist_ok=True)
             (cls.repo / "dace" / relative).write_text(text)
-        cls.dirty_exit = json.loads(run_in_stand_in(RUNNER, root, cls.repo, repro))["dirty_exit"]
+        # the stand-in generator prints as upstream does, so its reply is read from the last line
+        cls.dirty_exit = json.loads(run_in_stand_in(RUNNER, root, cls.repo, repro).splitlines()[-1])["dirty_exit"]
         cls.commit = subprocess.run(["git", "-C", str(cls.repo), "rev-parse", "HEAD"], check=True, capture_output=True,
                                     text=True).stdout.strip()
         def recorded(directory, name):
@@ -512,6 +615,7 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         cls.summary = (root / "out" / "summary.md").read_text()
         cls.dirty, cls.wrong_pin = recorded("dirty", "gemm"), recorded("wrong-pin", "gemm")
         cls.mismatch, cls.cached = recorded("mismatch", "fusion"), recorded("cached", "gemm")
+        cls.no_program = recorded("no-program", "gemm")
         cls.cache = root / "cached.json"
         cls.again = []
         for letter in "ab":  # one process per record, under the seed run.sh fixes
@@ -523,15 +627,16 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         cls.temp.cleanup()
 
     def test_each_example_completes_every_stage_and_records_its_solves_with_their_branches(self):
-        branches = {"gemm": ["solver"], "fusion": ["constant_intensity"] * 3, "mttkrp": ["solver"] * 3}
+        branches = {"gemm": ["solver"], "fusion": ["constant_intensity"] * 2, "mttkrp": ["solver"] * 3,
+                    "2mm": ["solver"] * 2, "chain": ["solver"] * 4, "ritk": ["solver"] * 2}
         for name, record in self.records.items():
             with self.subTest(example=name):
                 self.assertTrue(record["ok"], record.get("provenance"))
                 self.assertTrue(record["stages"]["input"]["ok"] and record["stages"]["analysis"]["ok"])
-                self.assertEqual([solve["branch"] for solve in record["solves"]], branches[name])
+                self.assertEqual([solve["branch"] for solve in own_solves(record)], branches[name])
                 self.assertEqual(record["symbols"], capture.symbol_map(capture.EXAMPLES[name].einsum))
                 self.assertEqual(record["environment"]["dace"], "0.0.0-stand-in")
-        self.assertEqual([solve["phase"] for solve in self.records["mttkrp"]["solves"]],
+        self.assertEqual([solve["phase"] for solve in own_solves(self.records["mttkrp"])],
                          ["build_statement_graph", "build_statement_graph", "compare_statement_groups"])
 
     def test_every_path_attempt_is_recorded_with_whether_it_takes_ours(self):
@@ -555,17 +660,17 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         self.assertNotIn("analysis", mismatch["stages"])
 
     def test_every_exchange_names_its_request_and_the_open_solver_that_answered(self):
-        exchanges = {name: [exchange for solve in record["solves"] for exchange in solve["exchanges"]]
+        exchanges = {name: [exchange for solve in own_solves(record) for exchange in solve["exchanges"]]
                      for name, record in self.records.items()}
         self.assertEqual({exchange["responder"] for found in exchanges.values() for exchange in found}, {"open-solver"})
         self.assertEqual(exchanges["fusion"], [])
         self.assertEqual([exchange["request"] for exchange in exchanges["mttkrp"]],
                          ["j*l + k*l;j*k*l", "i*j*k + i*l + j*k*l;i*j*k*l", "i*j*k + i*l + j*l + k*l;i*j*k*l"])
-        self.assertEqual([entry["check"]["passed"] for entry in self.records["mttkrp"]["solver_log"]], [True] * 3)
+        self.assertEqual([entry["check"]["passed"] for entry in self.records["mttkrp"]["solver_log"]], [True] * 6)
 
     def test_the_stand_ins_expressions_tiles_and_decomposition_are_recorded_as_computed(self):
         mttkrp = self.records["mttkrp"]
-        self.assertEqual([solve["Dom_size"] for solve in mttkrp["solves"]],
+        self.assertEqual([solve["Dom_size"] for solve in own_solves(mttkrp)],
                          ["j*l + k*l", "i*j*k + i*l + j*k*l", "i*j*k + i*l + j*l + k*l"])
         self.assertEqual(self.records["gemm"]["stages"]["analysis"]["selected"][0]["inner_tile"], ["sqrt(Ss)"] * 3)
         group, = mttkrp["stages"]["analysis"]["selected"]
@@ -577,16 +682,65 @@ class StandInPipelineTests(TwoCaptures, unittest.TestCase):
         self.assertEqual([float(text) for text in decomposition["inner_tile_at_Ss"][:3]], [2.0, 2.0, 2.0])
         gemm, = self.records["gemm"]["stages"]["decomposition"]
         self.assertEqual((gemm["local_domain_dims"], gemm["outer_tile_at_Ss"]), (["1"] * 3, ["1.63299316185545"] * 3))
+        self.assertEqual(gemm["printed"], ["Using all 1 processors."])  # what upstream said is kept, blank lines dropped
 
     def test_fusion_returns_directly_without_asking_or_tiling(self):
         fusion = self.records["fusion"]
-        self.assertEqual((fusion["solver_log"], len(fusion["solves"])), ([], 3))
+        self.assertEqual(len(own_solves(fusion)), 2)
+        self.assertEqual([exchange for solve in own_solves(fusion) for exchange in solve["exchanges"]], [])
         self.assertTrue(all(group["inner_tile"] == [] for group in fusion["stages"]["analysis"]["selected"]))
         selected = [group["name"] for group in fusion["stages"]["analysis"]["selected"]]
         self.assertEqual([step["group"] for step in fusion["stages"]["decomposition"]], selected)  # one per selected group
         self.assertTrue(selected)
         self.assertEqual({step["skipped"] for step in fusion["stages"]["decomposition"]},
                          {"no tile: this group returned before reaching a solver"})
+
+    def test_the_generator_runs_as_the_public_entry_point_and_its_program_stays_out_of_the_harness(self):
+        for name, record in self.records.items():
+            with self.subTest(example=name):
+                generated = record["stages"]["generator"]
+                self.assertTrue(generated["ok"], generated)
+                # it takes the string alone and builds at its own equal extents; only fusion's other program differs
+                self.assertEqual((generated["sdfg"], generated["path_matches_requested"]),
+                                 ([{"extents": 10, "path": generated["path"]}], name != "fusion"))
+                self.assertIn("dace.comm.Cart_create", generated["program"])
+                self.assertFalse((Path.cwd() / capture.GENERATOR_PROGRAM).exists())
+                # its analysis is recorded under its own phase, after the capture's; on our path it visits the same groups
+                own = own_solves(record)
+                theirs = [solve for solve in record["solves"] if solve["phase"] == "generator"]
+                self.assertEqual([solve["phase"] for solve in record["solves"]], [solve["phase"] for solve in own] + ["generator"] * len(theirs))
+                if generated["path_matches_requested"]:
+                    self.assertEqual([solve["name"] for solve in theirs], [solve["name"] for solve in own])
+                exchanges = [exchange for solve in record["solves"] for exchange in solve["exchanges"]]
+                self.assertEqual(len(record["solver_log"]), len(exchanges))
+
+    def test_the_grids_sampled_as_the_generator_samples_them_are_the_ones_its_program_names(self):
+        for name, record in self.records.items():
+            with self.subTest(example=name):
+                generated = record["stages"]["generator"]
+                for step in record["stages"]["generator_grids"]:
+                    self.assertEqual((step["ok"], step["ranks"], step["size"]), (True, [1, 2, 4, 8], 1024))
+                if not generated["path_matches_requested"]:  # the generator built another program
+                    continue
+                self.assertEqual(grids_written(generated["program"]), dict(enumerate(grids_sampled(record))))
+                tiled = [step for step in record["stages"]["generator_grids"] if not step.get("skipped")]
+                self.assertTrue(tiled)
+                for step in tiled:  # one grid per rank count, each with what upstream said about the ranks
+                    self.assertEqual([grid["p"] for grid in step["grids"]], [1, 2, 4, 8])
+                    self.assertTrue(all(grid["printed"] == [f"Using all {grid['p']} processors."] for grid in step["grids"]))
+
+    def test_a_generator_that_stops_before_its_program_has_that_stage_recorded_as_the_failure(self):
+        record = self.no_program
+        self.assertEqual((record["ok"], record["stages"]["analysis"]["ok"]), (False, True))
+        generated = record["stages"]["generator"]
+        self.assertEqual((generated["ok"], generated["error"]),
+                         (False, "RuntimeError: the stand-in generator stops before its program"))
+        self.assertTrue(generated["traceback"].rstrip().endswith("RuntimeError: the stand-in generator stops before its program"))
+        self.assertNotIn("program", generated)
+        # what ran before it stands: its analysis is logged, and the sampling needs no program
+        self.assertEqual(failures(record["provenance"], record["pin"]), [])
+        self.assertEqual(len(record["solver_log"]), sum(len(solve["exchanges"]) for solve in record["solves"]))
+        self.assertTrue(all(step["ok"] for step in record["stages"]["generator_grids"]))
 
     def test_upstreams_solver_answers_from_a_cache_of_replies_and_leaves_the_cache_as_it_was(self):
         exchange, = self.records["gemm"]["solves"][0]["exchanges"]
@@ -670,6 +824,15 @@ class PinnedUpstreamTests(TwoCaptures, unittest.TestCase):
             "argv": [str(self.script.relative_to(self.root)), "--example", "mttkrp", "--solver", "open", "--out", str(self.out / "a")],
             "cwd": os.path.relpath(given, self.root) if given.is_relative_to(self.root) else str(given),
             "python": sys.executable, "PYTHONHASHSEED": "0", "out": str(self.out / "a")})
+
+    def test_the_sampled_grids_are_the_generators_own_and_no_program_is_left_in_the_harness(self):
+        # the capture replays the generator's sampling on the group it selected; the generator's own
+        # program, written from the group it selected itself, names the grids it computed
+        record = self.records[0]
+        generated = record["stages"]["generator"]
+        self.assertTrue(generated["ok"] and generated["path_matches_requested"], generated.get("error"))
+        self.assertEqual(grids_written(generated["program"]), dict(enumerate(grids_sampled(record))))
+        self.assertFalse((Path.cwd() / capture.GENERATOR_PROGRAM).exists())
 
 
 if __name__ == "__main__":

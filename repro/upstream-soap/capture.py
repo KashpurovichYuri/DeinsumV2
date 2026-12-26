@@ -1,10 +1,15 @@
-"""Run the pinned upstream SOAP analysis on the three examples and record what it computes.
+"""Run the pinned upstream SOAP analysis on the six examples and record what it computes.
 
 This is the reproduction that spec 06 asks for before any optimizer is
 generalized: the pinned DaCe revision builds its statement graph for each of
-our three programs, compares statement groups, and asks a solver for each
-group's intensity and tile. Every fact it computes along the way is written to
+our programs, compares statement groups, and asks a solver for each group's
+intensity and tile. Every fact it computes along the way is written to
 ``observed/<example>.json``; a failure records its stage and traceback.
+
+The public generator, ``deinsum.deinsum``, is run as well, as far as the
+distributed program it writes beside itself: its program text, the path it took
+on its own and the process grid it samples for each group at one, two, four and
+eight ranks. Nothing of that program is compiled or run.
 
 Each record also attests what it ran from: the commit of this repository and of
 the DaCe checkout under ``build/``, with every file that differs from them, the
@@ -15,7 +20,7 @@ complete, whatever the analysis found.
 From this directory, on the machine that runs it::
 
     ./bootstrap.sh     once: create the environment and fetch the pinned DaCe source
-    ./run.sh           all three examples, one process each; see observed/summary.md
+    ./run.sh           all six examples, one process each; see observed/summary.md
 
 The solver is a seam. ``--solver open`` (the default) answers with closed forms
 that are derived here and checked numerically. ``--solver cache=PATH`` lets
@@ -24,11 +29,13 @@ uses it as DaCe's configuration says. Each record names the solver that answered
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass
 from enum import Enum
 import fcntl
+import importlib
 import importlib.metadata
+import io
 import json
 import os
 from pathlib import Path
@@ -51,6 +58,11 @@ from recorder import Recorder, describe  # noqa: E402
 PIN = (HERE / "PIN").read_text().strip()
 DACE = HERE / "build" / "dace"
 TIME_LIMIT = 1800  # seconds per example; upstream's own solver can wait forever for a MATLAB server
+NO_TILE = "no tile: this group returned before reaching a solver"
+GENERATOR = "dace.transformation.estimator.soap.deinsum"  # the public generator's module
+GENERATOR_RANKS = (1, 2, 4, 8)  # the process counts it samples a grid at
+GENERATOR_SIZE = 1024  # the value it gives Ss and every extent there
+GENERATOR_PROGRAM = "tensor_tmp.py"  # what it writes beside itself, for the reader to compile
 MODULES = ("numpy", "sympy", "networkx", "scipy", "opt_einsum", "dill", "astunparse", "ply", "aenum", "six", "yaml", "dace")
 DISTRIBUTIONS = {"yaml": "pyyaml"}  # modules whose distribution is spelled differently from the import
 
@@ -131,6 +143,17 @@ EXAMPLES = {
     # The Khatri-Rao product v*w sums no index, so it is not doubled: j*k*l + 2*i*j*k*l
     # against 4*i*j*k*l for either path that contracts t first. It is always chosen.
     "mttkrp": Example("ijk,jl,kl->il", ("jl,kl->jkl", "ijk,jkl->il"), ({"i": 8, "j": 8, "k": 8, "l": 8},)),
+    # The chains take unequal prime extents, so that a wrong axis shows in the recorded expressions, and
+    # extents at which ours is strictly opt_einsum's choice. 2MM: the first GEMM charges 2*i*j*k against
+    # 2*j*k*l for the second one first, 200 against 294 here, and is never beaten when
+    # i*k*(j + l) is below j*l*(i + k). RI-TK: the first statement sums s, which inp does not keep, and
+    # the second sums i and p; 1344 here against 3850 for is with inp first. The chain: ja with ka sums
+    # no index and is not doubled, 1232 here against 1330 for T with ja first; k below 2*i is needed
+    # against T with ka first and is not sufficient on its own. At equal extents all three are ours.
+    "2mm": Example("ij,jk,kl->il", ("ij,jk->ik", "ik,kl->il"), ({"i": 2, "j": 3, "k": 5, "l": 7},)),
+    "chain": Example("ijk,ja,ka,al->il", ("ja,ka->jka", "ijk,jka->ia", "ia,al->il"),
+                     ({"i": 5, "j": 3, "k": 2, "a": 7, "l": 11},)),
+    "ritk": Example("is,msp,inp->mn", ("is,msp->imp", "imp,inp->mn"), ({"i": 2, "m": 3, "s": 5, "p": 7, "n": 11},)),
 }
 
 
@@ -326,17 +349,33 @@ def selection_record(statement):
     return {key: described[key] for key in keys if key in described}
 
 
-def decomposition(statement, letters):
-    """Ask upstream for an integer local domain and process grid at our reference capacity of eight words.
+def init_decomposition(statement, params):
+    """Run upstream's ``init_decomposition`` on one group and return the grid and local domain it set.
 
-    The symbolic extents are eight, the reference size of the sequential examples.
+    ``params`` are the substitutions upstream's entry points pass, such as ``("Ss", 8)``. Upstream
+    runs in memory-independent mode, as both of its entry points run it. What it prints there about
+    the ranks it uses is returned beside them: a grid may leave ranks idle.
     """
     from dace import config
 
+    said = io.StringIO()
+    with config.set_temporary("soap", "decomposition", "chosen_par_setup", value="memory_independent"):
+        with redirect_stdout(said):
+            statement.init_decomposition(params)
+    return {"p_grid": [str(size) for size in statement.p_grid],
+            "local_domain_dims": [str(size) for size in statement.loc_domain_dims],
+            "printed": [line for line in said.getvalue().splitlines() if line.strip()]}
+
+
+def decomposition(statement, letters):
+    """Ask upstream for an integer local domain and process grid at our reference capacity of eight words.
+
+    The symbolic extents are eight, the reference size of the sequential examples, and one process is given.
+    """
     params = [("p", 1), ("Ss", 8)] + [(f"S{index}", 8) for index in range(len(letters))] + [(axis, 8) for axis in letters]
     result = {"group": str(statement.name), "params": params}
     if not hasattr(statement, "varsOpt"):
-        result.update(ok=True, skipped="no tile: this group returned before reaching a solver")
+        result.update(ok=True, skipped=NO_TILE)
         return result
     # Upstream floors the outer tile, the tile as if the whole budget were fast memory.
     # The inner tile is the tile at the best budget; both are recorded as numbers at Ss.
@@ -348,13 +387,77 @@ def decomposition(statement, letters):
         except Exception as error:  # noqa: BLE001 - descriptive only
             result[f"{name}_at_Ss"] = f"not evaluated ({type(error).__name__}: {error})"
     try:
-        with config.set_temporary("soap", "decomposition", "chosen_par_setup", value="memory_independent"):
-            statement.init_decomposition(params)
-        result.update(ok=True, local_domain_dims=[str(size) for size in statement.loc_domain_dims],
-                      p_grid=[str(size) for size in statement.p_grid])
+        result.update(ok=True, **init_decomposition(statement, params))
     except BaseException as error:  # noqa: BLE001 - upstream's failure is itself a recorded fact
         result.update(ok=False, error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
     return result
+
+
+def generator_grids(statement):
+    """Ask upstream for the process grid of one selected group at each rank count its public generator samples.
+
+    ``deinsum.deinsum`` calls ``init_decomposition`` once per process count in ``GENERATOR_RANKS`` with
+    ``Ss`` and every extent at ``GENERATOR_SIZE``, and keeps the grid of each. The same calls are made
+    here, on the group our analysis selected; the generator makes them on the groups it selects itself,
+    which the program it writes names under ``pgrid``.
+    """
+    result = {"group": str(statement.name), "ranks": list(GENERATOR_RANKS), "size": GENERATOR_SIZE, "grids": []}
+    if not hasattr(statement, "varsOpt"):
+        result.update(ok=True, skipped=NO_TILE)
+        return result
+    try:
+        for ranks in GENERATOR_RANKS:
+            params = [("p", ranks), ("Ss", GENERATOR_SIZE)] + [(f"S{index}", GENERATOR_SIZE) for index in range(20)]
+            result["grids"].append({"p": ranks, **init_decomposition(statement, params)})
+    except BaseException as error:  # noqa: BLE001 - upstream's failure is itself a recorded fact
+        result.update(ok=False, error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
+        return result
+    result["ok"] = True
+    return result
+
+
+def generate(example, spec, recorder):
+    """Run upstream's public generator as far as the program it writes, and return that program's text.
+
+    ``deinsum.deinsum`` takes an einsum string alone: it builds the SDFG at its own equal extents,
+    analyzes it with a solver it constructs itself, samples a grid per selected group and writes a
+    distributed program beside itself, which it leaves to the reader to compile. The solver it
+    constructs is replaced by the one this capture answers with everywhere, as ``--solver`` names it;
+    the path it takes is observed, not steered. It runs in a directory of its own, so the program it
+    writes stays out of the harness, and nothing of that program is run.
+    """
+    generator = importlib.import_module(GENERATOR)
+    unpatched = generator.Solver, generator.sdfg_gen
+    built, made = [], []
+
+    def sdfg_gen(subscripts, arrays=None, inp_dim=10):
+        sdfg, contractions = unpatched[1](subscripts, arrays, inp_dim)
+        built.append({"extents": inp_dim if arrays is None else [list(array.shape) for array in arrays],
+                      "path": [str(contraction[2]) for contraction in contractions]})
+        return sdfg, contractions
+
+    def solver():
+        made.append(recorder.watch(make_solver(spec), responder(spec)))
+        return made[-1]
+
+    generator.Solver, generator.sdfg_gen = solver, sdfg_gen
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            previous = Path.cwd()
+            os.chdir(work)
+            try:
+                generator.deinsum(example.einsum)
+            finally:
+                os.chdir(previous)
+            program = (Path(work) / GENERATOR_PROGRAM).read_text()
+    except BaseException as error:  # noqa: BLE001 - what ran before the failure stands in the record
+        return {"ok": False, "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc(),
+                "sdfg": built, "solver_log": getattr(made[0], "log", None) if made else None}
+    finally:
+        generator.Solver, generator.sdfg_gen = unpatched
+    path = built[0]["path"] if built else None
+    return {"path": path, "path_matches_requested": matches(path, example.requested_path) if path else None,
+            "sdfg": built, "program": program, "solver_log": getattr(made[0], "log", None) if made else None}
 
 
 def capture(name, spec, out_dir, command=None):
@@ -389,14 +492,22 @@ def capture(name, spec, out_dir, command=None):
     if built["ok"] and not built["path_matches_requested"]:
         built.update(ok=False, error="upstream chose a different contraction path on every attempt")
     record["stages"]["input"] = {key: value for key, value in built.items() if key != "sdfg"}
+    logs = []
     if built["ok"] and solver is not None:
         analyzed = stage(analyze, built["sdfg"], solver, recorder)
         record["stages"]["analysis"] = {key: value for key, value in analyzed.items() if key != "statements"}
         if analyzed["ok"]:
             letters = sorted(set(record["symbols"].values()))
             record["stages"]["decomposition"] = [decomposition(statement, letters) for statement in analyzed["statements"]]
+            recorder.phase = "generator"
+            generated = stage(generate, example, spec, recorder)
+            logs.append(generated.get("solver_log"))
+            record["stages"]["generator"] = {key: value for key, value in generated.items() if key != "solver_log"}
+            record["stages"]["generator_grids"] = [generator_grids(statement) for statement in analyzed["statements"]]
     record["solves"] = recorder.solves
-    record["solver_log"] = getattr(solver, "log", None)
+    # one log in call order: the analysis, then the generator's own analysis with a solver of its own
+    logs.insert(0, getattr(solver, "log", None))
+    record["solver_log"] = None if solver is None else [entry for log in logs if log is not None for entry in log]
     record["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     record["ok"] = not _failures(record)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -437,6 +548,23 @@ def write_summary(out_dir, names=EXAMPLES):
             lines += [f"- decomposition of `{step['group']}` at eight words: "
                       + (f"local domain {step['local_domain_dims']}, grid {step['p_grid']}" if step.get("ok") and "local_domain_dims" in step
                          else step.get("skipped") or step.get("error"))]
+        generated = record["stages"].get("generator", {})
+        if generated.get("ok"):
+            sdfg, = generated["sdfg"]
+            lines += [f"- the public generator, given the string alone at extent {sdfg['extents']}: path `{' -> '.join(generated['path'])}`; "
+                      f"matches ours: {generated['path_matches_requested']}; a program of "
+                      f"{len(generated['program'].splitlines())} lines, which is kept and not run"]
+        for step in record["stages"].get("generator_grids", []):
+            if not step.get("ok"):
+                continue  # the failure is listed below
+            if not step.get("grids"):
+                lines += [f"- grids of `{step['group']}` as the generator samples them: {step['skipped']}"]
+                continue
+            grids = ", ".join(f"{grid['p']}: {grid['p_grid']}" for grid in step["grids"])
+            # upstream's own word on the ranks it uses; its other prints there stay in the record
+            said = list(dict.fromkeys(line for grid in step["grids"] for line in grid["printed"] if "processors" in line))
+            lines += [f"- grids of `{step['group']}` as the generator samples them, at {step['size']} words and extents: {grids}"
+                      + (f"; upstream printed: {' / '.join(said)}" if said else "")]
         lines.append("")
     (out_dir / "summary.md").write_text("\n".join(lines))
 

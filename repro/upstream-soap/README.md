@@ -2,8 +2,11 @@
 
 This is the reproduction that [spec 06](../../.scratch/specs/06-upstream-soap.md) asks for before
 any optimizer is generalized. The pinned DaCe revision builds its statement graph for each of our
-three programs, compares statement groups, and asks a solver for each group's intensity and tile.
+six programs, compares statement groups, and asks a solver for each group's intensity and tile.
 Everything it computes along the way is written to `observed/`; a failure records its stage.
+The public generator, `deinsum.deinsum`, is run as well, as far as the distributed program it
+writes beside itself: its program text and the process grid it samples for each group. Nothing
+of that program is compiled or run.
 
 It is kept apart from the installed package: the package needs only the standard library to install and run, and this
 needs a 2022 DaCe, which does not import on current Python. The package's optional `solver` extra, an adapter to SciPy's
@@ -51,8 +54,8 @@ different directory (the supplied cache is read-only):
 ./run.sh --example gemm --solver cache=/path/to/matlab-replies.json --out observed/gemm-cache
 ```
 
-Then run `fusion` and `mttkrp` with their own `--out` directories, or omit `--example` to run all
-three in one invocation. Keep the JSON, logs and summary under `observed/` and commit them once
+Then run `2mm`, `chain`, `ritk`, `fusion` and `mttkrp` with their own `--out` directories, or omit
+`--example` to run all six in one invocation. Keep the JSON, logs and summary under `observed/` and commit them once
 checked. `build/` holds the fetched source; each worker gets a private temporary directory for
 upstream's scratch files. A retry replaces only the requested records and summarizes only that
 invocation, including timeouts.
@@ -64,7 +67,7 @@ Commit the harness before capturing. Any difference is listed in the record and 
 the exit status is non-zero; a record from a tree that is not clean is not evidence. Capturing the
 examples separately into tracked directories therefore settles each capture's records before the
 next, by committing them or setting them aside with `git stash`: the next capture would otherwise
-see them as modifications. Captured that way, the three records below attest one harness commit,
+see them as modifications. Captured that way, the six records below attest one harness commit,
 which [`test_records.py`](test_records.py) names.
 
 ## The solver is a seam
@@ -106,9 +109,13 @@ every attempt:
 | GEMM | `ik,kj->ij` | the one contraction | always |
 | fusion | `ijk,k,j->i` | `T` with `v`, then `h` with `w` | once `k > 2*i` and `j < k`; at equal extents the outer product `v*w` first charges less |
 | MTTKRP | `ijk,jl,kl->il` | `v` with `w`, then `t` with `x` | always: `v` with `w` sums no index, so it is not doubled |
+| 2MM | `ij,jk,kl->il` | the first GEMM, then the second | at equal extents, and whenever `i*k*(j + l)` is below `j*l*(i + k)`: 200 against 294 at the sample extents |
+| chain | `ijk,ja,ka,al->il` | `ja` with `ka`, then `T` with that, then `a` with the last | at equal extents, and at the sample extents, 1232 against 1330 for `T` with `ja` first; `k` below `2*i` is necessary against `T` with `ka` first and not sufficient on its own |
+| RI-TK | `is,msp,inp->mn` | `is` with `msp`, then `imp` with `inp` | at equal extents, and at the sample extents, 1344 against 3850 for `is` with `inp` first |
 
 The first fusion attempt keeps equal extents on purpose: it records the different program upstream
-builds there. If all attempts miss the requested path, capture records the attempts and stops before
+builds there. The three chains name distinct prime extents, so that a wrong axis shows in the
+expressions recorded. If all attempts miss the requested path, capture records the attempts and stops before
 analyzing a different program. The path is compared as contractions, not as strings, because opt_einsum lists the
 operand at the higher position first and upstream then swaps the operands of its matrix-product-like
 contractions.
@@ -122,6 +129,21 @@ the branch taken, the solver exchange, `rhoOpts`, `Q`, the variables received an
 come the integer local domain and process grid upstream derives at eight words, and the open
 solver's numerical checks. The summary in the chosen output directory covers the requested
 examples only.
+
+Two stages follow the decomposition, once the analysis succeeded:
+
+- `generator`: upstream's public entry point, `deinsum.deinsum`, run on the einsum string alone.
+  It builds its own SDFG at its own equal extents, so the path it takes is recorded and compared
+  with ours rather than steered; it analyzes that SDFG, and those `solve` calls are recorded under
+  the phase `generator`, after the capture's own; and it writes a distributed program beside
+  itself, whose text is kept under `program` and never compiled or run. Its solver log follows the
+  capture's own in `solver_log`.
+- `generator_grids`: the grid sampling the generator does, replayed on each group the capture's
+  analysis selected. The generator calls `init_decomposition` once per process count in `1, 2, 4, 8`
+  with `Ss` and every extent at 1024, in memory-independent mode, and keeps the grid of each; the
+  same calls give `p_grid`, the local domain and what upstream printed, per count. A group
+  without a tile is skipped as in the decomposition. The eight-word decomposition keeps what
+  upstream printed there too, under `printed`.
 
 What it ran from is asked of Git at capture time, since neither `PIN` nor the import path says
 what `build/dace` holds ([`provenance.py`](provenance.py)):
@@ -151,6 +173,16 @@ return has no reply, no variables and empty tile fields.
   `(sqrt(8), sqrt(8), streaming)`; it is not an executable integer tile at that capacity.
 - The decomposition runs with `chosen_par_setup` set to `memory_independent`, as upstream's own
   `deinsum` entry point does. Its failure at eight words, if it fails, is itself a recorded fact.
+- The generator stage substitutes the capture's solver for the one `deinsum.deinsum` constructs,
+  as every stage does, and observes its SDFG without steering it: given the string alone, the
+  generator builds fusion's other program, the outer product first, and its program is that
+  program's. The generator's own program names the grids it computed under `pgrid`, numbered from
+  the last group it selected; where it took our path, [`test_capture.py`](test_capture.py) checks
+  the replayed sampling against them. Each group's grid is computed on its own. The records are a
+  one-rank capture of a distributed program's text, not a distributed experiment.
+- What upstream prints during a decomposition about the ranks it uses, `Using all N processors.`
+  or a warning that it uses fewer, is kept under `printed`; its other prints there are kept too
+  and shown nowhere but the record.
 - The proof of SOAP's Lemma 5 permits a vertex to be computed again inside a subcomputation, and
   the records do not say how often the product of the fused MTTKRP group is computed. Read as a
   sequential order on our path, which is an interpretation and not an observation, its recorded tile
@@ -172,4 +204,6 @@ return has no reply, no variables and empty tile fields.
   processes under the fixed seed. It also checks this plumbing against a stand-in that speaks the
   same protocol, inside a throwaway Git repository so the attestation is exercised too, including
   the records a modified file or a wrong pin keeps incomplete. The stand-in is not upstream; the
-  pinned run is the evidence.
+  pinned run is the evidence. The stand-in includes a public generator of the same shape, whose
+  program is checked against the replayed sampling, and a run in which it stops before its
+  program, which has that stage recorded as the failure.
