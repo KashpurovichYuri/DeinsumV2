@@ -13,7 +13,7 @@
   },
   "pin": "7688e07e522aaeeae91d216bd856d3fcfa2b9a97",
   "solver": "open",
-  "started": "2026-12-16T13:58:12+0300",
+  "started": "2026-12-26T20:51:24+0300",
   "invocation": {
     "argv": [
       "repro/upstream-soap/capture.py",
@@ -32,10 +32,10 @@
   "provenance": {
     "git": "git version 2.56.1",
     "harness": {
-      "commit": "f1ae8da2b7cfd8aae98d71167f4ed1556f27c187",
+      "commit": "e5ad976c3558e696d18dc45fb9c76ea3c56e5ea9",
       "modified_or_staged": [],
       "untracked": [
-        "repro/upstream-soap/observed/mttkrp-open/.capture-1vva9d5c/mttkrp.log"
+        "repro/upstream-soap/observed/mttkrp-open/.capture-0ab777y6/mttkrp.log"
       ],
       "stray": [],
       "clean": true,
@@ -416,29 +416,157 @@
           "1.08576704663796"
         ],
         "ok": true,
+        "p_grid": [
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
         "local_domain_dims": [
           "8",
           "8",
           "8",
           "8"
         ],
-        "p_grid": [
-          "1",
-          "1",
-          "1",
-          "1"
+        "printed": [
+          "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]",
+          "S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25",
+          "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 8]",
+          "S0*S1*S2*S3 - 16*X*p/5",
+          "Using all 1 processors."
         ]
+      }
+    ],
+    "generator": {
+      "ok": true,
+      "path": [
+        "kl,jl->klj",
+        "ijk,klj->il"
+      ],
+      "path_matches_requested": true,
+      "sdfg": [
+        {
+          "extents": 10,
+          "path": [
+            "kl,jl->klj",
+            "ijk,klj->il"
+          ]
+        }
+      ],
+      "program": "\nimport dace\nimport numpy as np\nimport opt_einsum as oe\n\nfrom dace.sdfg import utils\n\n    \nSiG0,SjG0,SkG0,SlG0 = (dace.symbol(s) for s in ('SiG0','SjG0','SkG0','SlG0'))\nPiG0,PjG0,PkG0,PlG0 = (dace.symbol(s) for s in ('PiG0','PjG0','PkG0','PlG0'))        \n        \npgrid0 = {1: [1, 1, 1, 1], 2: [1, 1, 2, 1], 4: [1, 2, 2, 1], 8: [2, 2, 2, 1]}         \n        \nSj,Sk,Sl,Si = (dace.symbol(s) for s in ('Sj','Sk','Sl','Si'))\n\n\ndctype = dace.float64\nnptype = np.float64\n\n@dace.program\ndef deinsum_program(grid0_inp0: dctype[SiG0,SjG0,SkG0], grid0_inp2: dctype[SkG0,SlG0], grid0_inp1: dctype[SjG0,SlG0]):\n    \n    grid0 = dace.comm.Cart_create([PiG0,PjG0,PkG0,PlG0])\n        \n    grid0_out0 = np.zeros((SkG0,SlG0,SjG0), dtype=nptype)\n    for l,j,k in dace.map[0:SlG0,0:SjG0,0:SkG0]:\n        grid0_out0[k,l,j] += grid0_inp2[k,l] * grid0_inp1[j,l]\n                    \n    grid0_out1 = np.tensordot(grid0_inp0, grid0_out0, axes=([1, 2], [2, 0]), out_axes=[0, 1])\n                \n    grid0_out1_reduce = dace.comm.Cart_sub(grid0, [False, True, True, False])\n    dace.comm.Allreduce(grid0_out1, 'MPI_SUM', grid=grid0_out1_reduce)\n    return grid0_out1\n        \nif __name__ == \"__main__\":\n\n    from mpi4py import MPI\n    commworld = MPI.COMM_WORLD\n    rank = commworld.Get_rank()\n    size = commworld.Get_size()\n\n    if size not in pgrid0:\n        raise ValueError(\"Selected number of MPI processes is not supported.\")\n    \n    sdfg = None\n    if rank == 0:\n        sdfg = deinsum_program.to_sdfg(simplify=True)\n    func = utils.distributed_compile(sdfg, commworld)\n\n    grid_dims = set()\n    \n    grid_dims.update(pgrid0[size])\n        \n    lcm = np.lcm.reduce(list(grid_dims))\n    S = np.int32(2 * lcm)\n    \n    PG0 = pgrid0[size]\n    SG0 = [S // np.int32(p) for p in PG0]\n        \n    grid0_inp0 = np.arange(S**3, dtype=nptype).reshape(S,S,S).copy()\n        \n    grid0_inp2 = np.arange(S**2, dtype=nptype).reshape(S,S).copy()\n        \n    grid0_inp1 = np.arange(S**2, dtype=nptype).reshape(S,S).copy()\n        \n    ##### Reference #####\n    if rank == 0:\n        ref = oe.contract('ijk,jl,kl->il', grid0_inp0, grid0_inp1, grid0_inp2)\n    commworld.Barrier()\n\n    ##### Deinsum #####\n    \n    cart_comm = commworld.Create_cart(pgrid0[size])\n    coords = cart_comm.Get_coords(rank)\n        \n    lgrid0_inp0 = grid0_inp0[coords[0] * SG0[0] : (coords[0] + 1) * SG0[0],coords[1] * SG0[1] : (coords[1] + 1) * SG0[1],coords[2] * SG0[2] : (coords[2] + 1) * SG0[2]].copy()\n            \n    lgrid0_inp2 = grid0_inp2[coords[2] * SG0[2] : (coords[2] + 1) * SG0[2],coords[3] * SG0[3] : (coords[3] + 1) * SG0[3]].copy()\n            \n    lgrid0_inp1 = grid0_inp1[coords[1] * SG0[1] : (coords[1] + 1) * SG0[1],coords[3] * SG0[3] : (coords[3] + 1) * SG0[3]].copy()\n            \n    val = func(grid0_inp0=lgrid0_inp0,grid0_inp2=lgrid0_inp2,grid0_inp1=lgrid0_inp1,\n               Sj = S,Sk = S,Sl = S,Si = S,\n    \n               PiG0 = PG0[0],PjG0 = PG0[1],PkG0 = PG0[2],PlG0 = PG0[3],\n               SiG0 = SG0[0],SjG0 = SG0[1],SkG0 = SG0[2],SlG0 = SG0[3],\n        )\n    if rank > 0:\n        commworld.Send(val, 0)\n    else:\n        out = np.ndarray([S,S], dtype=nptype)\n        out[coords[0] * SG0[0] : (coords[0] + 1) * SG0[0],coords[3] * SG0[3] : (coords[3] + 1) * SG0[3]] = val\n        \n        buf = np.ndarray([SG0[0],SG0[3]], dtype=nptype)\n        for r in range(1, size):\n            commworld.Recv(buf, r)\n            coords = cart_comm.Get_coords(r)\n            out[coords[0] * SG0[0] : (coords[0] + 1) * SG0[0],coords[3] * SG0[3] : (coords[3] + 1) * SG0[3]] = buf\n    \n        print(f\"\\nRelative error: {np.linalg.norm(out-ref) / np.linalg.norm(ref)}\", flush=True)\n        assert(np.allclose(out, ref))\n    \n    commworld.Barrier()\n    "
+    },
+    "generator_grids": [
+      {
+        "group": "out1_1;out0_1",
+        "ranks": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "size": 1024,
+        "grids": [
+          {
+            "p": 1,
+            "p_grid": [
+              "1",
+              "1",
+              "1",
+              "1"
+            ],
+            "local_domain_dims": [
+              "1024",
+              "1024",
+              "1024",
+              "1024"
+            ],
+            "printed": [
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]",
+              "S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25",
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 1024]",
+              "S0*S1*S2*S3 - 2048*X*p/5",
+              "Using all 1 processors."
+            ]
+          },
+          {
+            "p": 2,
+            "p_grid": [
+              "1",
+              "1",
+              "2",
+              "1"
+            ],
+            "local_domain_dims": [
+              "1024",
+              "1024",
+              "512",
+              "1024"
+            ],
+            "printed": [
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]",
+              "S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25",
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 1024]",
+              "S0*S1*S2*S3 - 2048*X*p/5",
+              "Using all 2 processors."
+            ]
+          },
+          {
+            "p": 4,
+            "p_grid": [
+              "1",
+              "2",
+              "2",
+              "1"
+            ],
+            "local_domain_dims": [
+              "1024",
+              "512",
+              "512",
+              "1024"
+            ],
+            "printed": [
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]",
+              "S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25",
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 1024]",
+              "S0*S1*S2*S3 - 2048*X*p/5",
+              "Using all 4 processors."
+            ]
+          },
+          {
+            "p": 8,
+            "p_grid": [
+              "2",
+              "2",
+              "2",
+              "1"
+            ],
+            "local_domain_dims": [
+              "512",
+              "512",
+              "512",
+              "1024"
+            ],
+            "printed": [
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(2/3)*5**(1/3)*Ss**(2/3)/10]",
+              "S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25",
+              "[2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 1024]",
+              "S0*S1*S2*S3 - 2048*X*p/5",
+              "Using all 8 processors."
+            ]
+          }
+        ],
+        "ok": true
       }
     ]
   },
   "environment": {
     "python": "3.10.22",
-    "host": "host01",
-    "system": "Linux-5.3.18-150300.59.106-default-x86_64-with-glibc2.31",
+    "host": "Kashpur",
+    "system": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
     "numpy": "1.23.5",
     "sympy": "1.9",
     "networkx": "2.8.8",
-    "scipy": "1.15.2",
+    "scipy": "1.14.1",
     "opt_einsum": "3.4.0",
     "dill": "0.4.1",
     "astunparse": "1.6.3",
@@ -859,6 +987,407 @@
       "error": null,
       "H_size_after_solve": "i*j*k*l",
       "branch": "solver"
+    },
+    {
+      "name": "contraction_inp2_inp1",
+      "subgraph": [],
+      "phis": {
+        "inp2": {
+          "k*l": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp1": {
+          "j*l": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out0": {
+          "baseAccess": "k*l*j",
+          "wcr": false,
+          "ssa_dim": []
+        }
+      },
+      "replies": [
+        "{\"variables\": [\"j\", \"k\", \"l\"], \"rhoOpts\": [\"S\"], \"varsOpt\": [\"X/2\", \"X/2\", \"1\"], \"Xopts\": [\"2*S\"], \"inner_tile\": [\"S\", \"S\", \"1\"], \"outer_tile\": [\"S/2\", \"S/2\", \"1\"]}"
+      ],
+      "Q": "S1*S2*S3/Ss",
+      "inner_tile": [
+        "streaming",
+        "Ss",
+        "1"
+      ],
+      "outer_tile": [
+        "2*S1*S2*S3/(Ss*p)",
+        "Ss/2",
+        "1"
+      ],
+      "variables": [
+        "j",
+        "k",
+        "l"
+      ],
+      "phase": "generator",
+      "exchanges": [
+        {
+          "request": "j*l + k*l;j*k*l",
+          "responder": "open-solver",
+          "response": "{\"variables\": [\"j\", \"k\", \"l\"], \"rhoOpts\": [\"S\"], \"varsOpt\": [\"X/2\", \"X/2\", \"1\"], \"Xopts\": [\"2*S\"], \"inner_tile\": [\"S\", \"S\", \"1\"], \"outer_tile\": [\"S/2\", \"S/2\", \"1\"]}"
+        }
+      ],
+      "error": null,
+      "Dom_size": "j*l + k*l",
+      "H_size": "j*k*l",
+      "V": "S1*S2*S3",
+      "rhoOpts": "Ss",
+      "stream_dim": "j",
+      "Xopts": [
+        "2*Ss"
+      ],
+      "xpart_dims": [
+        "Ss/2",
+        "Ss/2",
+        "1"
+      ],
+      "H_size_after_solve": "j*k*l",
+      "branch": "solver"
+    },
+    {
+      "name": "contraction_inp0_out0",
+      "subgraph": [],
+      "phis": {
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "out0": {
+          "k*l*j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i*l": {
+            "ssa_dim": [
+              "[j, j, 1]",
+              "[k, k, 1]"
+            ],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i*l",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]",
+            "[k, k, 1]"
+          ]
+        }
+      },
+      "replies": [
+        "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+      ],
+      "Q": "2*S0*S1*S2*S3/sqrt(Ss)",
+      "inner_tile": [
+        "sqrt(Ss)",
+        "streaming",
+        "Ss**(1/4)",
+        "sqrt(Ss)"
+      ],
+      "outer_tile": [
+        "sqrt(3)*sqrt(Ss)/3",
+        "3*3**(1/4)*S0*S1*S2*S3/(Ss**(5/4)*p)",
+        "3**(3/4)*Ss**(1/4)/3",
+        "sqrt(3)*sqrt(Ss)/3"
+      ],
+      "variables": [
+        "i",
+        "j",
+        "k",
+        "l"
+      ],
+      "phase": "generator",
+      "exchanges": [
+        {
+          "request": "i*j*k + i*l + j*k*l;i*j*k*l",
+          "responder": "open-solver",
+          "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+        }
+      ],
+      "error": null,
+      "Dom_size": "i*j*k + i*l + j*k*l",
+      "H_size": "i*j*k*l",
+      "V": "S0*S1*S2*S3",
+      "rhoOpts": "sqrt(Ss)/2",
+      "stream_dim": "j",
+      "Xopts": [
+        "3*Ss"
+      ],
+      "xpart_dims": [
+        "sqrt(3)*sqrt(Ss)/3",
+        "3**(3/4)*Ss**(1/4)/3",
+        "3**(3/4)*Ss**(1/4)/3",
+        "sqrt(3)*sqrt(Ss)/3"
+      ],
+      "H_size_after_solve": "i*j*k*l",
+      "branch": "solver"
+    },
+    {
+      "name": "out1_1",
+      "subgraph": [
+        "out1_1"
+      ],
+      "phis": {
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "out0": {
+          "k*l*j": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i*l": {
+            "ssa_dim": [
+              "[j, j, 1]",
+              "[k, k, 1]"
+            ],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i*l",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]",
+            "[k, k, 1]"
+          ]
+        }
+      },
+      "replies": [
+        "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+      ],
+      "Dom_size": "i*j*k + i*l + j*k*l",
+      "H_size": "i*j*k*l",
+      "V": "S0*S1*S2*S3",
+      "rhoOpts": "sqrt(Ss)/2",
+      "Q": "2*S0*S1*S2*S3/sqrt(Ss)",
+      "stream_dim": "j",
+      "Xopts": [
+        "3*Ss"
+      ],
+      "inner_tile": [
+        "sqrt(Ss)",
+        "streaming",
+        "Ss**(1/4)",
+        "sqrt(Ss)"
+      ],
+      "outer_tile": [
+        "sqrt(3)*sqrt(Ss)/3",
+        "3*3**(1/4)*S0*S1*S2*S3/(Ss**(5/4)*p)",
+        "3**(3/4)*Ss**(1/4)/3",
+        "sqrt(3)*sqrt(Ss)/3"
+      ],
+      "xpart_dims": [
+        "sqrt(3)*sqrt(Ss)/3",
+        "3**(3/4)*Ss**(1/4)/3",
+        "3**(3/4)*Ss**(1/4)/3",
+        "sqrt(3)*sqrt(Ss)/3"
+      ],
+      "variables": [
+        "i",
+        "j",
+        "k",
+        "l"
+      ],
+      "phase": "generator",
+      "exchanges": [
+        {
+          "request": "i*j*k + i*l + j*k*l;i*j*k*l",
+          "responder": "open-solver",
+          "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+        }
+      ],
+      "error": null,
+      "H_size_after_solve": "i*j*k*l",
+      "branch": "solver"
+    },
+    {
+      "name": "out1_1;out0_1",
+      "subgraph": [
+        "out0_1",
+        "out1_1"
+      ],
+      "phis": {
+        "inp0": {
+          "i*j*k": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "out1": {
+          "i*l": {
+            "ssa_dim": [
+              "[j, j, 1]",
+              "[k, k, 1]"
+            ],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp2": {
+          "k*l": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        },
+        "inp1": {
+          "j*l": {
+            "ssa_dim": [],
+            "offsets": [
+              [
+                "0",
+                "0"
+              ]
+            ]
+          }
+        }
+      },
+      "output_accesses": {
+        "out1": {
+          "baseAccess": "i*l",
+          "wcr": true,
+          "ssa_dim": [
+            "[j, j, 1]",
+            "[k, k, 1]"
+          ]
+        },
+        "out0": {
+          "baseAccess": "k*l*j",
+          "wcr": false,
+          "ssa_dim": []
+        }
+      },
+      "replies": [
+        "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
+      ],
+      "Dom_size": "i*j*k + i*l + j*l + k*l",
+      "H_size": "i*j*k*l",
+      "V": "S0*S1*S2*S3",
+      "rhoOpts": "Ss**(2/3)/3",
+      "Q": "3*S0*S1*S2*S3/Ss**(2/3)",
+      "stream_dim": "j",
+      "Xopts": [
+        "5*Ss/2"
+      ],
+      "inner_tile": [
+        "Ss**(1/3)",
+        "streaming",
+        "Ss**(1/3)",
+        "Ss**(2/3)/2"
+      ],
+      "outer_tile": [
+        "2**(1/3)*5**(2/3)*Ss**(1/3)/5",
+        "5*2**(2/3)*5**(1/3)*S0*S1*S2*S3/(2*Ss**(4/3)*p)",
+        "2**(1/3)*5**(2/3)*Ss**(1/3)/5",
+        "2**(2/3)*5**(1/3)*Ss**(2/3)/10"
+      ],
+      "xpart_dims": [
+        "2**(1/3)*5**(2/3)*Ss**(1/3)/5",
+        "2**(1/3)*5**(2/3)*Ss**(1/3)/5",
+        "2**(1/3)*5**(2/3)*Ss**(1/3)/5",
+        "2**(2/3)*5**(1/3)*Ss**(2/3)/10"
+      ],
+      "variables": [
+        "i",
+        "j",
+        "k",
+        "l"
+      ],
+      "phase": "generator",
+      "exchanges": [
+        {
+          "request": "i*j*k + i*l + j*l + k*l;i*j*k*l",
+          "responder": "open-solver",
+          "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
+        }
+      ],
+      "error": null,
+      "H_size_after_solve": "i*j*k*l",
+      "branch": "solver"
     }
   ],
   "solver_log": [
@@ -904,14 +1433,14 @@
           {
             "X": 64,
             "closed": 98.53444594169613,
-            "numeric": 98.53444594169636,
-            "relative_gap": 2.3075552236602768e-15
+            "numeric": 98.5344459417732,
+            "relative_gap": 7.82116998619355e-13
           },
           {
             "X": 1000,
             "closed": 6085.806194501845,
-            "numeric": 6085.8061945270465,
-            "relative_gap": 4.140977856671447e-12
+            "numeric": 6085.80619452389,
+            "relative_gap": 3.622253466021962e-12
           },
           {
             "X": 10000,
@@ -939,14 +1468,14 @@
           {
             "X": 64,
             "closed": 98.53444594169613,
-            "numeric": 98.53444594169636,
-            "relative_gap": 2.3075552236602768e-15
+            "numeric": 98.5344459417732,
+            "relative_gap": 7.82116998619355e-13
           },
           {
             "X": 1000,
             "closed": 6085.806194501845,
-            "numeric": 6085.8061945270465,
-            "relative_gap": 4.140977856671447e-12
+            "numeric": 6085.80619452389,
+            "relative_gap": 3.622253466021962e-12
           },
           {
             "X": 10000,
@@ -980,8 +1509,148 @@
           {
             "X": 1000,
             "closed": 10857.670466379626,
-            "numeric": 10857.6704663876,
-            "relative_gap": 7.344530827158203e-13
+            "numeric": 10857.670466389825,
+            "relative_gap": 9.393427086650558e-13
+          },
+          {
+            "X": 10000,
+            "closed": 503968.41995794926,
+            "numeric": 503968.41996110586,
+            "relative_gap": 6.263490580621544e-12
+          }
+        ],
+        "budget": {
+          "S": 1000.0,
+          "closed_budget": 2500.0,
+          "numeric_budget": 2500.000030633379,
+          "closed": 33.33333333333332,
+          "numeric": 33.33333333333335,
+          "relative_gap": 8.526512829121205e-16
+        },
+        "passed": true
+      },
+      "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
+    },
+    {
+      "request": "j*l + k*l;j*k*l",
+      "check": {
+        "tile": [
+          {
+            "X": 64,
+            "closed": 1024.0,
+            "numeric": 1024.000000000028,
+            "relative_gap": 2.731148640577885e-14
+          },
+          {
+            "X": 1000,
+            "closed": 250000.0,
+            "numeric": 250000.00000067023,
+            "relative_gap": 2.680928446352482e-12
+          },
+          {
+            "X": 10000,
+            "closed": 25000000.0,
+            "numeric": 25000000.00220472,
+            "relative_gap": 8.818879723548889e-11
+          }
+        ],
+        "budget": {
+          "S": 1000.0,
+          "closed_budget": 2000.0,
+          "numeric_budget": 1999.9999912892665,
+          "closed": 1000.0,
+          "numeric": 1000.0,
+          "relative_gap": 0.0
+        },
+        "passed": true
+      },
+      "response": "{\"variables\": [\"j\", \"k\", \"l\"], \"rhoOpts\": [\"S\"], \"varsOpt\": [\"X/2\", \"X/2\", \"1\"], \"Xopts\": [\"2*S\"], \"inner_tile\": [\"S\", \"S\", \"1\"], \"outer_tile\": [\"S/2\", \"S/2\", \"1\"]}"
+    },
+    {
+      "request": "i*j*k + i*l + j*k*l;i*j*k*l",
+      "check": {
+        "tile": [
+          {
+            "X": 64,
+            "closed": 98.53444594169613,
+            "numeric": 98.5344459417732,
+            "relative_gap": 7.82116998619355e-13
+          },
+          {
+            "X": 1000,
+            "closed": 6085.806194501845,
+            "numeric": 6085.80619452389,
+            "relative_gap": 3.622253466021962e-12
+          },
+          {
+            "X": 10000,
+            "closed": 192450.08972987527,
+            "numeric": 192450.08973085045,
+            "relative_gap": 5.06719455669026e-12
+          }
+        ],
+        "budget": {
+          "S": 1000.0,
+          "closed_budget": 3000.0,
+          "numeric_budget": 2999.9999524186514,
+          "closed": 15.811388300841896,
+          "numeric": 15.811388300841896,
+          "relative_gap": 0.0
+        },
+        "passed": true
+      },
+      "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+    },
+    {
+      "request": "i*j*k + i*l + j*k*l;i*j*k*l",
+      "check": {
+        "tile": [
+          {
+            "X": 64,
+            "closed": 98.53444594169613,
+            "numeric": 98.5344459417732,
+            "relative_gap": 7.82116998619355e-13
+          },
+          {
+            "X": 1000,
+            "closed": 6085.806194501845,
+            "numeric": 6085.80619452389,
+            "relative_gap": 3.622253466021962e-12
+          },
+          {
+            "X": 10000,
+            "closed": 192450.08972987527,
+            "numeric": 192450.08973085045,
+            "relative_gap": 5.06719455669026e-12
+          }
+        ],
+        "budget": {
+          "S": 1000.0,
+          "closed_budget": 3000.0,
+          "numeric_budget": 2999.9999524186514,
+          "closed": 15.811388300841896,
+          "numeric": 15.811388300841896,
+          "relative_gap": 0.0
+        },
+        "passed": true
+      },
+      "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"sqrt(S)/2\"], \"varsOpt\": [\"(X/3)**(1/2)\", \"(X/3)**(1/4)\", \"(X/3)**(1/4)\", \"(X/3)**(1/2)\"], \"Xopts\": [\"3*S\"], \"inner_tile\": [\"sqrt(S)\", \"S**(1/4)\", \"S**(1/4)\", \"sqrt(S)\"], \"outer_tile\": [\"sqrt(3)*sqrt(S)/3\", \"3**(3/4)*S**(1/4)/3\", \"3**(3/4)*S**(1/4)/3\", \"sqrt(3)*sqrt(S)/3\"]}"
+    },
+    {
+      "request": "i*j*k + i*l + j*l + k*l;i*j*k*l",
+      "check": {
+        "tile": [
+          {
+            "X": 64,
+            "closed": 111.18254557572737,
+            "numeric": 111.18254557572787,
+            "relative_gap": 4.473543148850648e-15
+          },
+          {
+            "X": 1000,
+            "closed": 10857.670466379626,
+            "numeric": 10857.670466389825,
+            "relative_gap": 9.393427086650558e-13
           },
           {
             "X": 10000,
@@ -1003,6 +1672,6 @@
       "response": "{\"variables\": [\"i\", \"j\", \"k\", \"l\"], \"rhoOpts\": [\"S**(2/3)/3\"], \"varsOpt\": [\"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(1/3)\", \"(2*X/5)**(2/3)/2\"], \"Xopts\": [\"5*S/2\"], \"inner_tile\": [\"S**(1/3)\", \"S**(1/3)\", \"S**(1/3)\", \"S**(2/3)/2\"], \"outer_tile\": [\"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(1/3)*5**(2/3)*S**(1/3)/5\", \"2**(2/3)*5**(1/3)*S**(2/3)/10\"]}"
     }
   ],
-  "finished": "2026-12-16T13:58:17+0300",
+  "finished": "2026-12-26T20:51:37+0300",
   "ok": true
 }

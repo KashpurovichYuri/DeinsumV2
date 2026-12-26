@@ -35,6 +35,11 @@ def terms(expression):
     return sorted("".join(sorted(term)) for term in expression.split(" + "))
 
 
+def own(solves):
+    """Return the capture's own solves: the public generator's analysis of its own SDFG is no declaration of ours."""
+    return [solve for solve in solves if solve["phase"] != "generator"]
+
+
 def at_instance(text, capacity, extents, budget=3):
     """Evaluate a recorded expression at one instance: ``Ss`` (``S`` in a reply) is the capacity, ``S0``.. the extents and ``X`` the budget in multiples of the capacity."""
     symbols = {"Ss": capacity, "S": capacity, "X": budget * capacity, **{f"S{n}": extent for n, extent in enumerate(extents)}}
@@ -83,7 +88,7 @@ class ReferenceTests(unittest.TestCase):
         capacity = 8
         references = dict(zip(("h", "y"), analyze_io(fusion(*([capacity] * 3)), capacity=capacity).soap_reference[:2], strict=True))
         names = {"contraction_inp0_inp1": "h", "out0_1": "h", "contraction_out0_inp2": "y", "out1_1": "y"}
-        for solve in FUSION["solves"]:
+        for solve in own(FUSION["solves"]):
             if ";" in solve["name"]:
                 continue  # The two-statement group is the declaration of ticket 08/03, not one statement's reference.
             reference = references[names[solve["name"]]]
@@ -113,7 +118,7 @@ class ReferenceTests(unittest.TestCase):
                  "mttkrp": {"contraction_inp2_inp1": "x", "contraction_inp0_out0": "u", "out1_1": "u", "out1_1;out0_1": "x;u"}}
         for example, mapping in names.items():
             references = {reference.group: reference for reference in analyze_io(programs[example], capacity=capacity).soap_reference}
-            for solve in records[example]["solves"]:
+            for solve in own(records[example]["solves"]):
                 with self.subTest(example=example, solve=solve["name"]):
                     self.assertEqual(terms(references[mapping[solve["name"]]].recorded_data), terms(solve["Dom_size"]))
 
@@ -248,7 +253,7 @@ class ReferenceTests(unittest.TestCase):
         capacity = 8
         program = mttkrp(*([capacity] * 4))
         product, consumer, merged = analyze_io(program, capacity=capacity).soap_reference
-        solves = {solve["name"]: solve for solve in MTTKRP["solves"]}
+        solves = {solve["name"]: solve for solve in own(MTTKRP["solves"])}
 
         for name in ("contraction_inp0_out0", "out1_1"):  # The consumer alone, asked once per phase.
             solve = solves[name]

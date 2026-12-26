@@ -1,0 +1,76 @@
+/home/kashpur/projects/deinsum/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+  warn('SDG could not be drawn. Please install the pydot module')
+((1, 0), frozenset({'s'}), 'msp,is->mpi', ('inp', 'mpi'), 'TDOT')
+((1, 0), frozenset({'s'}), 'msp,is->mpi', ('inp', 'mpi'), 'TDOT')
+((1, 0), frozenset({'i', 'p'}), 'mpi,inp->mn', ('mn',), 'TDOT')
+((1, 0), frozenset({'i', 'p'}), 'mpi,inp->mn', ('mn',), 'TDOT')
+((1, 0), frozenset({'s'}), 'msp,is->mpi', ('inp', 'mpi'), 'TDOT')
+((1, 0), frozenset({'s'}), 'msp,is->mpi', ('inp', 'mpi'), 'TDOT')
+((1, 0), frozenset({'i', 'p'}), 'mpi,inp->mn', ('mn',), 'TDOT')
+((1, 0), frozenset({'i', 'p'}), 'mpi,inp->mn', ('mn',), 'TDOT')
+[3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - sqrt(3)*X**(3/2)*p/9
+[3**(3/4)*Ss**(1/4)/3, 1024, 1024, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 1 processors.
+
+[3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - sqrt(3)*X**(3/2)*p/9
+[3**(3/4)*Ss**(1/4)/3, 1024, 1024, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 2 processors.
+
+[3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - sqrt(3)*X**(3/2)*p/9
+[3**(3/4)*Ss**(1/4)/3, 1024, 1024, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 4 processors.
+
+[3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - sqrt(3)*X**(3/2)*p/9
+[3**(3/4)*Ss**(1/4)/3, 1024, 1024, 3**(3/4)*Ss**(1/4)/3]
+S0*S2*S3*S4 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+
+Warning!!!
+Using 6 out of 8 processors
+
+
+[sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2*S3 - sqrt(3)*X**(3/2)*p/9
+[1024, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, 1024]
+S0*S1*S2*S3 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 1 processors.
+
+[sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2*S3 - sqrt(3)*X**(3/2)*p/9
+[1024, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, 1024]
+S0*S1*S2*S3 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 2 processors.
+
+[sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2*S3 - sqrt(3)*X**(3/2)*p/9
+[1024, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, 1024]
+S0*S1*S2*S3 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+Using all 4 processors.
+
+[sqrt(3)*sqrt(Ss)/3, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2*S3 - sqrt(3)*X**(3/2)*p/9
+[1024, 3**(3/4)*Ss**(1/4)/3, 3**(3/4)*Ss**(1/4)/3, 1024]
+S0*S1*S2*S3 - 1048576*sqrt(3)*sqrt(X)*p/3
+
+
+Warning!!!
+Using 6 out of 8 processors
+
+
+['msp', 'is', 'mpi']
+[('inp1', 'msp'), ('inp0', 'is')]
+['mpi', 'inp', 'mn']
+[('out0', 'mpi'), ('inp2', 'inp')]

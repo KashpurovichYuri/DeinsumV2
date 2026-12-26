@@ -1,4 +1,6 @@
-/mnt/beegfs/home/kashpur/DeinsumV2/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+/home/kashpur/projects/deinsum/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+  warn('SDG could not be drawn. Please install the pydot module')
+/home/kashpur/projects/deinsum/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
   warn('SDG could not be drawn. Please install the pydot module')
 ((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')
 ((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')
@@ -8,3 +10,11 @@
 ((0, 1), frozenset({'k'}), 'ijk,k->ij', ('j', 'ij'), 'GEMM')
 ((1, 0), frozenset({'j'}), 'ij,j->i', ('i',), 'GEMM')
 ((1, 0), frozenset({'j'}), 'ij,j->i', ('i',), 'GEMM')
+((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')
+((2, 1), frozenset(), 'j,k->jk', ('ijk', 'jk'), 'OUTER/EINSUM')
+((1, 0), frozenset({'j', 'k'}), 'jk,ijk->i', ('i',), 'GEMM')
+((0, 1), frozenset({'j', 'k'}), 'ijk,jk->i', ('i',), 'GEMM')
+['j', 'k', 'jk']
+[('inp2', 'j'), ('inp1', 'k')]
+['ijk', 'jk', 'i']
+[('inp0', 'ijk'), ('out0', 'jk')]

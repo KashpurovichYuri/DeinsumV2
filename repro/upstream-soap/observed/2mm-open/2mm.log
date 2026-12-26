@@ -1,0 +1,54 @@
+/home/kashpur/projects/deinsum/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+  warn('SDG could not be drawn. Please install the pydot module')
+((1, 0), frozenset({'j'}), 'jk,ij->ki', ('kl', 'ki'), 'GEMM')
+((0, 1), frozenset({'j'}), 'ij,jk->ik', ('kl', 'ki'), 'GEMM')
+((1, 0), frozenset({'k'}), 'ki,kl->il', ('il',), 'GEMM')
+((1, 0), frozenset({'k'}), 'ik,kl->il', ('il',), 'GEMM')
+((1, 0), frozenset({'j'}), 'jk,ij->ki', ('kl', 'ki'), 'GEMM')
+((0, 1), frozenset({'j'}), 'ij,jk->ik', ('kl', 'ki'), 'GEMM')
+((1, 0), frozenset({'k'}), 'ki,kl->il', ('il',), 'GEMM')
+((1, 0), frozenset({'k'}), 'ik,kl->il', ('il',), 'GEMM')
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S2*S3 - sqrt(3)*X**(3/2)*p/9
+
+Using all 1 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S2*S3 - sqrt(3)*X**(3/2)*p/9
+
+Using all 2 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S2*S3 - sqrt(3)*X**(3/2)*p/9
+
+Using all 4 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S2*S3 - sqrt(3)*X**(3/2)*p/9
+
+Using all 8 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2 - sqrt(3)*X**(3/2)*p/9
+
+Using all 1 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2 - sqrt(3)*X**(3/2)*p/9
+
+Using all 2 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2 - sqrt(3)*X**(3/2)*p/9
+
+Using all 4 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S1*S2 - sqrt(3)*X**(3/2)*p/9
+
+Using all 8 processors.
+
+['ij', 'jk', 'ik']
+[('inp0', 'ij'), ('inp1', 'jk')]
+['ik', 'kl', 'il']
+[('out0', 'ik'), ('inp2', 'kl')]

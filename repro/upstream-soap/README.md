@@ -188,12 +188,15 @@ return has no reply, no variables and empty tile fields.
   sequential order on our path, which is an interpretation and not an observation, its recorded tile
   is tiled in `i` and would make `x` again in each row block; [research note
   4](../../papers/notes/recomputation.tex) replays that schedule.
-- The committed records under `observed/{gemm,fusion,mttkrp}-open/` were captured on `host01`, each
-  by `./run.sh --example NAME --solver open --out observed/NAME-open`; each names its day, its host
-  and the harness commit it ran from. [`test_records.py`](test_records.py) holds them to the
-  observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
-  keeps and to that commit with a clean tree, and fails when a record attests nothing or
-  disagrees; recapturing restates the commit there. Upstream iterates sets, and Python's
+- The committed records under `observed/{gemm,fusion,mttkrp,2mm,chain,ritk}-open/` were captured on one
+  host, each by `./run.sh --example NAME --solver open --out observed/NAME-open`; each names its
+  day, its host and the harness commit it ran from. [`test_records.py`](test_records.py) holds
+  them to the observations [spec 06](../../.scratch/specs/06-upstream-soap.md#findings-and-what-we-reuse)
+  and the engine plan's captures keep, and to that commit with a clean tree, and fails when a
+  record attests nothing or disagrees; recapturing restates the commit there. Fusion's record is
+  the one that is not complete: given the string alone, the public generator builds the other
+  program and then fails in its driver, and that stage is the record's only failure. Upstream
+  iterates sets, and Python's
   per-process hash seed decides their order, so `run.sh` fixes that seed. Two captures of one
   commit then differ only in `started`, `finished` and the output directory. A capture into a
   directory inside the repository also lists its own staging directory in

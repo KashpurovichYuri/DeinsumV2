@@ -1,0 +1,68 @@
+/home/kashpur/projects/deinsum/repro/upstream-soap/build/dace/dace/transformation/estimator/soap/sdg.py:980: UserWarning: SDG could not be drawn. Please install the pydot module
+  warn('SDG could not be drawn. Please install the pydot module')
+((2, 1), frozenset(), 'ka,ja->kaj', ('ijk', 'al', 'kaj'), False)
+((2, 1), frozenset(), 'ka,ja->kaj', ('ijk', 'al', 'kaj'), False)
+((2, 0), frozenset({'j', 'k'}), 'kaj,ijk->ai', ('al', 'ai'), 'TDOT')
+((2, 0), frozenset({'j', 'k'}), 'kaj,ijk->ai', ('al', 'ai'), 'TDOT')
+((1, 0), frozenset({'a'}), 'ai,al->il', ('il',), 'GEMM')
+((0, 1), frozenset({'a'}), 'al,ai->il', ('il',), 'GEMM')
+((2, 1), frozenset(), 'ka,ja->kaj', ('ijk', 'al', 'kaj'), False)
+((2, 1), frozenset(), 'ka,ja->kaj', ('ijk', 'al', 'kaj'), False)
+((2, 0), frozenset({'j', 'k'}), 'kaj,ijk->ai', ('al', 'ai'), 'TDOT')
+((2, 0), frozenset({'j', 'k'}), 'kaj,ijk->ai', ('al', 'ai'), 'TDOT')
+((1, 0), frozenset({'a'}), 'ai,al->il', ('il',), 'GEMM')
+((0, 1), frozenset({'a'}), 'al,ai->il', ('il',), 'GEMM')
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S3*S4 - sqrt(3)*X**(3/2)*p/9
+
+Using all 1 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S3*S4 - sqrt(3)*X**(3/2)*p/9
+
+Using all 2 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S3*S4 - sqrt(3)*X**(3/2)*p/9
+
+Using all 4 processors.
+
+[sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3, sqrt(3)*sqrt(Ss)/3]
+S0*S3*S4 - sqrt(3)*X**(3/2)*p/9
+
+Using all 8 processors.
+
+[2**(2/3)*5**(1/3)*Ss**(2/3)/10, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25
+[1024, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2048*X*p/5
+
+Using all 1 processors.
+
+[2**(2/3)*5**(1/3)*Ss**(2/3)/10, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25
+[1024, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2048*X*p/5
+
+Using all 2 processors.
+
+[2**(2/3)*5**(1/3)*Ss**(2/3)/10, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25
+[1024, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2048*X*p/5
+
+Using all 4 processors.
+
+[2**(2/3)*5**(1/3)*Ss**(2/3)/10, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2**(2/3)*5**(1/3)*X**(5/3)*p/25
+[1024, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5, 2**(1/3)*5**(2/3)*Ss**(1/3)/5]
+S0*S1*S2*S3 - 2048*X*p/5
+
+Using all 8 processors.
+
+['ka', 'ja', 'kaj']
+[('inp2', 'ka'), ('inp1', 'ja')]
+['kaj', 'ijk', 'ai']
+[('out0', 'kaj'), ('inp0', 'ijk')]
+['al', 'ai', 'il']
+[('inp3', 'al'), ('out1', 'ai')]
