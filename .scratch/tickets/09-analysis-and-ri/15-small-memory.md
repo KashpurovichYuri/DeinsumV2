@@ -5,7 +5,9 @@ TJK case that exposed a family miss. [Spec 09](../../specs/09-analysis-and-ri.md
 
 **Blocked by:** [RI-01](../09-ri-sequences/01-declare-the-six-sequences.md).
 
-**Status:** ready-for-agent
+**Status:** parked on 2026-12-26; before that, ready-for-agent
+
+**Parked 2026-12-26.** The RI pilot waits for the [engine plan's](../../plans/soap-engine.md) fundamentals; this ticket keeps its path and reopens with it.
 
 - [ ] Reproduce or explain `NoFit` for two-output `(2,2,1), S=3` under both rules. Check the planning witness: all statements boxed in one `BoxSequence`, 74 transfers. Record exact sides, moves, signed outputs and peak.
 - [ ] Generate a fitting alternative by a structural rule, without a kernel name or unbounded Cartesian search. Exercise a relabelled case and keep the previous simple orders.

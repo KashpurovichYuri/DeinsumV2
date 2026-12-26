@@ -6,7 +6,9 @@
 
 **Blocked by:** [01 — Declare the six RI sequences](01-declare-the-six-sequences.md).
 
-**Status:** blocked by 01.
+**Status:** parked on 2026-12-26; before that, blocked by 01.
+
+**Parked 2026-12-26.** RI waits for the [engine plan's](../../plans/soap-engine.md) fundamentals. This ticket keeps its path and reopens when they land; RI-TK already runs through the engine as a control.
 
 - [ ] Prove or correct `M+2` when `P=1`, `2M+2` when `P=2` and `3M+1` when `P≥3`, under the strict rule. `report.threshold` names the rule, cut and reason each word is resident there. Include a unit AO extent. [09/12](../09-analysis-and-ri/12-permitted-threshold.md) examines permission separately.
 - [ ] The p-slab order is offered as a candidate and replays at the threshold to the floor `PM+2M` with the right numbers, peaking at the threshold: 10 words at `(N_AO,P)=(2,2)`; 13, 28, 49 and 193 at `(2,3)`, `(3,3)`, `(4,5)` and `(8,8)`. One word fewer refuses it.

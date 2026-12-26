@@ -1,0 +1,195 @@
+# SOAP engine · fundamentals, then chains
+
+**Agreed plan, 2026-12-26.** Starting point: `main` after the RI pilot was
+fast-forwarded into it, with [09/01–09/05](../specs/09-analysis-and-ri.md)
+closed. This plan amends [09–20](09-20.md) from stage 09's remaining work
+onward: the RI pilot and the RI controls are parked, the
+[stage 10](../specs/10-native-soap.md) tickets are superseded, and stages 11
+and 12 are re-pointed. It is a map, not a spec: decisions are recorded, the
+work is listed as typed tickets, and what is still fog is listed as such.
+Translate it with `to-spec` and `to-tickets`, one mathematical milestone at
+a time. Ticket types: **research** reads code or papers to surface a fact,
+**grilling** settles a decision in conversation, **prototype** makes a small
+artifact to react to, **task** is work that must happen first.
+
+## Destination
+
+Given a statically analyzable loop-nest program, single or multi-statement,
+the package runs SOAP's pipeline natively in DaCe's shape: front end, SDG,
+subgraph enumeration, solve, tile and decomposition record. Each number
+either matches the pinned pipeline's record or names the difference. Each
+bound names its **execution contract** and carries a certificate. Each
+schedule replays.
+
+The first controls are 2MM (`ij,jk,kl->il`), the chain Deinsum works through
+in its §II (`ijk,ja,ka,al->il`), RI-TK (`is,msp->imp` then `imp,inp->mn`),
+and, for the single-statement layers, GEMM, a stencil and LU from SOAP's
+Table 2.
+
+## Decisions so far
+
+1. **Pipeline shape.** Rebuild the pinned estimator's stages and names inside
+   the package, fed by an einsum front end, backed by the existing certified
+   solver, counts and replay. The pinned DaCe itself is not forked: it needs
+   Python 3.10 and carries the DaCe core, SymPy and a MATLAB process.
+2. **Two execution contracts.** The ordered model stays. SOAP's class, any
+   topological order with recomputation free, becomes a named contract with
+   its own schedules and checks. Every bound names its contract. So `4N³/√S`
+   for 2MM and the pin's fused result are statements about different
+   contracts, and neither is read as a bound on the other's traces.
+3. **Front end.** Einsum text: one multi-operand expression or several
+   statements. The contraction path comes from the user or from opt_einsum,
+   becomes an explicit `Program` and is recorded as a decision.
+4. **Dependencies.** Allowed, each behind a seam so it can be swapped.
+   Assumed until a ticket says otherwise: SymPy is a regular dependency for
+   symbolic expressions; certificates and replay stay on exact rationals
+   from the standard library, so a symbolic backend never touches a proof;
+   opt_einsum and HiGHS stay optional.
+5. **Layout.** Modules mostly mirror the pin: a `soap/` subpackage named
+   after its modules (`deinsum.py`, `sdg.py`, `soap.py`, `io_analysis.py`,
+   `solver.py`), on top of the existing verified modules.
+6. **Decomposition.** Recorded from the pin first, then implemented as data:
+   grid, local domain, ownership, reduction sets and redistribution points.
+   No MPI code and no communication replay in this plan.
+7. **RI parked.** RI waits for the fundamentals. Its tickets keep their
+   paths; see [Parked](#parked).
+8. **Chains are controls, fundamentals come first.** Exploring how 2MM and
+   RI-TK can be analysed through our framework, DaCe's or both is the work.
+   `4N³/√S` and about `3W/√S` for RI-TK, with `W = N_o·N_aux·N_AO²`, are
+   references to compare against. The contract or rule each statement needs
+   is an output, not a premise.
+
+## Notes
+
+### What the engine needs before it can analyse any program
+
+| Layer | SOAP paper | Pin | Ours today | Missing |
+|---|---|---|---|---|
+| 1. Execution model | CDAG, red-blue pebbling, any order, recomputation free (§2.1) | inherited | ordered traces, recomputation by rule | a second contract; unordered schedules that replay can check |
+| 2. X-partition framework | cut every X−S moves; dominator and minimum sets (§2.2) | inherited | phase counts per statement | the program-level version for parts that span statements |
+| 3. Statement model | access vectors with constant offsets, n-ary, domains depending on outer loops (§3) | from the SDFG | binary statements, one axis per dimension, rectangular domains | offsets, n-ary, triangular and parametric domains, versions |
+| 4. Single-statement theory | Lemmas 1–4, problem (8), budget minimisation, inequality (9) (§4) | MATLAB | cover LP and AM–GM; exact for monomial data | non-monomial data (stencils), extent caps, integrality, symbolic solve |
+| 5. Projections | disjoint sets, version dimension, non-injective overlap (§5) | partly | union charge for a tensor read twice | the three rules as checkable transformations |
+| 6. Multi-statement | SDG, subgraph statement, Lemma 5, Theorem 1, all subgraphs (§6) | recursion with exclusion rules | graph, connected sets, group reference, maximum over groups | restatement and proof in our terms; subgraph statement's domain and work; validity rules; enumeration |
+| 7. Bound to schedule | tile from X₀, may be invalid (§4.5) | `create_schedule`, `init_decomposition`, MPI code | integer boxes checked by replay | X versus S, legality under dependencies, decomposition as data, communication model |
+| 8. Front end | Python and C through DaCe | SDFG → SDG | hand-written `Program` | einsum text now; loop nests later |
+| 9. Solver | symbolic | MATLAB | exact LP, HiGHS optional | a symbolic backend for layers 4 and 6 |
+
+Three facts fix the order:
+
+- **Layer 6 is not a drop-in.** The paper defines a subgraph statement as "a
+  single SOAP statement", but two statements with different loop domains are
+  not one loop nest. The pin merges their ranges and takes the largest
+  member's work. That is where a fused 2MM group gets an intensity no legal
+  schedule attains.
+- **Layer 7 is acknowledged as open.** The paper says the derived tiling
+  "might be invalid" because loop-carried dependencies are ignored. Our
+  ordered contract is where that bites: its replay rejects the (J,K)-tiled
+  MTTKRP order as out of order, and the best legal orders scale as `N⁴/√S`,
+  not `N⁴/S^{2/3}` ([note 3](../../papers/notes/mttkrp.tex)).
+- **"Any program" means SOAP plus the three projections.** Everything else
+  needs assumptions, as the paper says in its Section 3.
+
+Our cover inequality already bounds the work of any point set by its
+projections ([note 5](../../papers/notes/certified-covers.tex)). It
+coincides with the paper's problem (8) wherever each access is a projection
+with no offsets; it says nothing about stencil offsets, and the paper's exact
+finite expressions say nothing about arbitrary sets. A2 states this precisely.
+
+### What the exploratory work should settle
+
+| Question | Settled by | What is known before the work |
+|---|---|---|
+| Which optimization problems does Deinsum pose for 2MM, which subgraphs are considered or excluded, and on what grounds? | R2, A6, A7 | The pin's recursion merges siblings that share an input and producers into consumers. It stops at a reduction edge, at an array read through two base accesses, at a set that is not compact, and by two pruning rules. Unverified reading: it fuses 2MM's two GEMMs and reports an `N³/S`-type Q; the paper's Table 2 says `4N³/√S`. |
+| How is `4N³/√S` derived, and what role does the intermediate play? | A8, control on 2MM | SOAP's Table 2 gives `4N³/√S` and, for 3MM, `6N³/√S`, the sums of per-GEMM bounds. Its Theorem 1 takes each array's best intensity over the subgraphs containing it, which is where the intermediate enters. Unverified derivation: under one shared phase budget the two GEMM caps add to at most `(X/3)^(3/2)`, which gives `4N³/√S` when the intermediate is made once. This is the joint cap the package now refuses. |
+| How is a distributed schedule for the chain obtained, and are the grids optimised jointly? | R1, R2, B2, B3 | Each selected group gets its own grid from `init_decomposition`, computed independently, for p in {1, 2, 4, 8} at size 1024 and S=1024, in a memory-dependent and a memory-independent mode. Deinsum's §II shows two groups, two grids, an allreduce and a redistribution. |
+| Is redistribution costed when the solution is selected? | R1, R2, B3 | `compare_st` scores groups by `Q = V/ρ` sampled at S=10000. Redistribution, allreduce and subgrids are emitted afterwards in code generation. |
+| How does the same analysis apply to RI-TK? | A7, A8, B2 | The second statement reads `H` through two base accesses, which is where the pin's rule stops fusion, so it should keep two groups. The package's covers give `ρ = √S/2` for the first statement and `ρ = √S` for the second. Under the ordered contract's strict rule their counts are certified; under its default rule none is, because `H` is a reduced intermediate. |
+
+## Tickets
+
+| # | Ticket | Type | Blocked by | Deliverable |
+|---|---|---|---|---|
+| A0 | Merge the RI pilot into `main`, park the RI tickets, write this plan | task | – | Done on 2026-12-26 |
+| A1 | Execution contract | grilling | – | Decided on 2026-12-26. To write: what a trace is in SOAP's class, what replay checks there, how a result names its contract, and the least arithmetic permission the class needs |
+| R1 | Captures of 2MM, the §II chain and RI-TK on the pin | research | – | Under `repro/upstream-soap/observed/`: path, candidate and selected groups, data and work expressions, requests and replies, tiles, grid per group, emitted collectives, any failure; the three controls recaptured in the same run. Fire now. Refocuses [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md) |
+| R2 | The pin's rules read with 2MM and RI-TK as examples | research | – | Adopt, adapt or replace per mechanism with source lines: subgraph enumeration, fusion, dominator, work, group comparison, schedule, decomposition, code emission. Fire now. Refocuses [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) |
+| A2 | SOAP §§2–5 restated in our terms | research | – | A note: CDAG, pebbling, X-partition, Lemmas 1–4, problem (8), inequality (9), and where our inequality coincides, is stronger or weaker. Fire now |
+| A3 | General statement model | prototype | A1, A2 | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces |
+| A4 | General single-statement solver | prototype | A3 | Symbolic problem (8) with its budget minimisation; closed forms and a certified check; GEMM and a stencil reproduce SOAP's Table 2; extent caps and integrality stated |
+| A5 | Projections | prototype | A3 | The three rules as checkable transformations, with LU and a convolution as controls and a conditional intensity where access is not injective |
+| A6 | Multi-statement generalization | research, then grilling | A2, R1, R2 | Definitions 5 and 6, Lemma 5 and Theorem 1 in our terms; the subgraph statement's domain and work; which subgraphs are valid in theory and at the pin; the arithmetic constraint on fusion; an enumeration procedure |
+| A7 | SDG engine and enumeration | prototype | A6, A3 | Candidate groups for 2MM, the §II chain, RI-TK, fusion and MTTKRP; each difference from the pin's record explained |
+| A8 | Program-level accounting | prototype | A6, A7 | Theorem 1 for SOAP's class and joint phase counts for the ordered contract, selected by contract. Absorbs [09/14](../tickets/09-analysis-and-ri/14-proof-selection.md) |
+| B1 | Tiles to legal schedules | prototype | A4, A8 | X versus S; legality under ordered reductions; a cost formula for a derived schedule, checked by replay on small inputs |
+| B2 | Decomposition as data | prototype | R2, A7 | Grid, local domain, ownership, reduction sets and redistribution points for both chains, equal to the pin's record or different with the reason |
+| B3 | Grids and communication cost | research, then prototype | B2 | Whether grids are chosen jointly or independently; what each collective and redistribution costs; what is charged |
+| C1 | Einsum front end | prototype | A7 | Text and opt_einsum as a convenience; records equal to the pin's. Not needed by phase A |
+| C2 | Loop-nest front end | later | A3, A7 | Python or C programs; whether DaCe's front end is reused in its own environment |
+
+Where the existing tickets go:
+
+| Existing | Becomes |
+|---|---|
+| [09/06](../tickets/09-analysis-and-ri/06-upstream-controls.md), [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) | R1 and R2 |
+| [09/14](../tickets/09-analysis-and-ri/14-proof-selection.md) | A8, without its RI dependency |
+| [10/01–10/05](../tickets/10-native-soap/01-problem.md) | Superseded. The cap inversion, constrained tiles and finite integration return after A4 and B1 |
+| [11/01](../tickets/11-reductions/01-partials.md), [11/02](../tickets/11-reductions/02-repeat-work.md) | The least permission SOAP's class needs, moved ahead of the chain work |
+| [12/01](../tickets/12-schedules/01-ordered.md), [12/02](../tickets/12-schedules/02-relaxed.md) | B1 |
+| [12/03](../tickets/12-schedules/03-upstream-grid.md) | B3 |
+| [12/04–12/09](../tickets/12-schedules/04-contract.md), [16/01–16/03](../tickets/16-distributed-bounds/01-model.md) | After B2 and B3, re-pointed then |
+
+## Parked
+
+| Parked | Kept for |
+|---|---|
+| [RI-01…RI-08](../tickets/09-ri-sequences/01-declare-the-six-sequences.md) | When the fundamentals land; RI-TK already runs through the engine as a control |
+| [09/07](../tickets/09-analysis-and-ri/07-upstream-paths.md), [09/08](../tickets/09-analysis-and-ri/08-fixed-paths.md), [09/10](../tickets/09-analysis-and-ri/10-virtual-ranks.md), [09/11](../tickets/09-analysis-and-ri/11-ri-cross-check.md), [09/12](../tickets/09-analysis-and-ri/12-permitted-threshold.md), [09/13](../tickets/09-analysis-and-ri/13-three-auxiliaries.md), [09/15](../tickets/09-analysis-and-ri/15-small-memory.md), [09/16](../tickets/09-analysis-and-ri/16-comparison.md) | The RI pilot; the benchmark cases and reference under `benchmarks/ri/` stay versioned |
+| [11/03](../tickets/11-reductions/03-signed-output.md), [11/04](../tickets/11-reductions/04-connected-graph.md) | `J − K` and its connected graph |
+| Stage 19 | RI integration |
+
+Parking RI changes no closed record. `benchmarks/ri/` keeps the paragraph
+it has in the project instructions.
+
+## Not yet specified
+
+- The subgraph statement's domain and work when its members have different
+  loop domains (A6).
+- Which subgraphs are valid in theory and at the pin, and what fusion costs
+  in extra arithmetic (A6).
+- How SOAP's class is scheduled and checked: its least arithmetic permission
+  and what its replay verifies (A1).
+- Extent caps, integrality and non-monomial data in the solver (A4).
+- X versus S and legality under ordered reductions (B1).
+- Joint or independent grids, and what is charged (B3).
+- Whether the loop-nest front end reuses DaCe's (C2).
+- Stage and ticket numbering once translated to specs.
+
+## Out of scope
+
+Executable MPI code, communication replay on ranks, general SDFG programs
+beyond the loop nests SOAP defines, sparse and data-dependent accesses,
+symmetry and packed storage, thresholds and excess below compulsory traffic,
+PAR-07 and PAR-08 research, and stages 14, 15, 17, 18 and 20, which stay
+with the roadmap. Stage 13's domains enter through A3.
+
+## Lines the plan makes stale in the project instructions
+
+Change each when its ticket lands and the user agrees.
+
+- "MTTKRP is the mathematical benchmark… Start with RI-TJ": the chains are
+  now the first controls and RI is parked.
+- "Follow the 09–20 roadmap": this plan governs until its phases land.
+- "Keep the standard-library baseline", and the roadmap's "The installed
+  default needs only the Python standard library": SymPy becomes a regular
+  dependency (decision 4); certificates and replay keep the baseline.
+- "Defer raw RI threshold and excess tickets until after stage 17": every RI
+  ticket is parked.
+
+## Closing a phase
+
+The [roadmap's gates](09-20.md#closing-a-stage) apply: one mathematical
+milestone per review, `to-spec` then `to-tickets` before implementation, a
+pinned range reviewed by `code-review` on both axes, and commands, inputs,
+revisions, independent checks, failed controls and residual questions linked
+from the tickets. Never close a research claim on numerical agreement alone.

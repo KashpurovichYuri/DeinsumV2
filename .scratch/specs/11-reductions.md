@@ -1,6 +1,9 @@
 # 11 · Verify reduction arithmetic and signed results
 
-**Status:** planned. [Roadmap](../plans/09-20.md) · [ordered model](03-ordered-contractions.md)
+**Status:** planned; re-pointed 2026-12-26. [01](../tickets/11-reductions/01-partials.md) and
+[02](../tickets/11-reductions/02-repeat-work.md) move forward as the least permission [SOAP's class](../plans/soap-engine.md)
+needs, and [03](../tickets/11-reductions/03-signed-output.md) and [04](../tickets/11-reductions/04-connected-graph.md) are
+parked with RI. [Roadmap](../plans/09-20.md) · [ordered model](03-ordered-contractions.md)
 · [recomputation](07-recomputation.md) · [benchmark](09-analysis-and-ri.md#benchmark-contract).
 
 ## Problem and solution

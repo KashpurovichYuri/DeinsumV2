@@ -1,6 +1,7 @@
 # 16 · Generalize distributed analysis and test the memory regimes
 
-**Status:** planned. [Roadmap](../plans/09-20.md) · [eight-rank demonstrator](12-schedules.md)
+**Status:** planned; from 2026-12-26 it follows the [engine plan's](../plans/soap-engine.md)
+decomposition work. [Roadmap](../plans/09-20.md) · [eight-rank demonstrator](12-schedules.md)
 · [general verification follows in 17](../plans/09-20.md#17--distributed-verification).
 
 ## Problem and solution

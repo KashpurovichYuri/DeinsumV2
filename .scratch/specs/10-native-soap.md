@@ -1,6 +1,7 @@
 # 10 · Derive SOAP work, data and tile results natively
 
-**Status:** planned. [Roadmap](../plans/09-20.md) · [09 evidence](09-analysis-and-ri.md)
+**Status:** superseded 2026-12-26 by the [engine plan](../plans/soap-engine.md),
+which rewrites this stage after its fundamentals; none of its tickets has started. [Roadmap](../plans/09-20.md) · [09 evidence](09-analysis-and-ri.md)
 · [existing certified covers](../../papers/notes/certified-covers.tex).
 
 ## Problem and solution

@@ -6,7 +6,9 @@ into a reusable, source-linked comparison before settling new interfaces.
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent (refocused on 2026-12-26).
+
+**Refocused 2026-12-26.** This is the engine plan's reading R2, with [2MM and RI-TK as the examples](../../plans/soap-engine.md#tickets). It is to be rewritten from the plan.
 
 - [ ] For each row below, trace one example at the [pin](https://github.com/spcl/dace/tree/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/dace/transformation/estimator/soap). Record **adopt**, **adapt** or **replace**, precise source, observed behavior, changed assumptions and a check. Distinguish code inspection from executed evidence.
 

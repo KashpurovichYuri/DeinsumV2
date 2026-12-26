@@ -6,7 +6,9 @@
 
 **Blocked by:** [09/03](../09-analysis-and-ri/03-baseline.md), [09/04](../09-analysis-and-ri/04-benchmark.md).
 
-**Status:** ready-for-agent, transformed first.
+**Status:** parked on 2026-12-26; before that, ready-for-agent, transformed first.
+
+**Parked 2026-12-26.** RI waits for the [engine plan's](../../plans/soap-engine.md) fundamentals. This ticket keeps its path and reopens when they land; RI-TK already runs through the engine as a control.
 
 - [ ] `ri(variant, nao, naux, nocc)` builds the declarations of the spec's table for `TJ`, `TK`, `TJK`, `J`, `K` and `JK`, refuses any other variant and any extent that is not a positive integer as the other declarations do, and records the changes of assumption against the paper in its docstring with a runnable example.
 - [ ] At `N_AO=N_aux=8` and `N_occ=2` the floors are 640, 592, 720, 704, 656 and 848 in that order, and each report names every Coulomb statement of exponent one and every exchange statement of exponent `3/2`, the last exchange statement's weights summed by tensor to `(1, 1/2)`.

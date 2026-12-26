@@ -5,7 +5,9 @@ with explicit placement, contributions and local storage.
 
 **Blocked by:** [09/05](05-reference.md).
 
-**Status:** ready-for-agent
+**Status:** parked on 2026-12-26; before that, ready-for-agent
+
+**Parked 2026-12-26.** The RI pilot waits for the [engine plan's](../../plans/soap-engine.md) fundamentals; this ticket keeps its path and reopens with it.
 
 - [ ] Verify `p=1,2,3,4` with disjoint complete auxiliary coverage, uneven and empty slices. Compare local sums, global J and K and observable Y against independent index sums. Account for supplied D,C copies and any charged alignment.
 - [ ] Compare two calls, one packed pair and one combined result. Exercise replicated, root and sharded placement or explain unimplemented variants. Enforce separate consumers, arithmetic and compatible communicators before combining.

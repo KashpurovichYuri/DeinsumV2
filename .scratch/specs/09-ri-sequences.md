@@ -1,6 +1,7 @@
 # RI controls · Six contraction sequences, thresholds and excess
 
-**Status:** supporting spec, originally drafted 2026-12-19. Its path and
+**Status:** parked 2026-12-26, until the [engine plan's](../plans/soap-engine.md)
+fundamentals land. A supporting spec, originally drafted 2026-12-19. Its path and
 eight tickets stay stable as [RI-01 through RI-08](../plans/09-20.md#ri-integration).
 [Stage 09](09-analysis-and-ri.md) governs the primary benchmark. These are
 ordered diagnostic controls, transformed first. RI-05 and RI-07 follow

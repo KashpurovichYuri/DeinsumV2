@@ -6,7 +6,9 @@
 
 **Blocked by:** [01 — Declare the six RI sequences](01-declare-the-six-sequences.md).
 
-**Status:** blocked by 01.
+**Status:** parked on 2026-12-26; before that, blocked by 01.
+
+**Parked 2026-12-26.** RI waits for the [engine plan's](../../plans/soap-engine.md) fundamentals. This ticket keeps its path and reopens when they land; RI-TK already runs through the engine as a control.
 
 - [ ] For `TJ`, streaming by `p` and blocks of separated `V[p]` are candidates counted at equal capacities with actual widths, edge blocks and final stores. The plan's leading estimates `5PM` and `(2+3/S)PM` are printed beside the measured costs and marked as estimates.
 - [ ] For `TJ`, the paper's own loop is a candidate too: Algorithm 4's two passes over the AO index with every auxiliary together. Replayed in two passes it reads the integrals twice, 38, 134, 304 and 1,168 transfers at `(N_AO,P)` of `(2,3)`, `(4,3)`, `(4,8)` and `(8,8)`, in `P+2` words; with the integrals resident it attains the floor and peaks at `PM+P+1`. The p-slab order is printed beside it at the same capacities.

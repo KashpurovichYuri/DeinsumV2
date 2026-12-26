@@ -6,7 +6,9 @@
 
 **Blocked by:** [RI-03](03-thresholds-of-ri-tk-and-ri-tjk.md) and [17 — distributed verification](../../plans/09-20.md#17--distributed-verification).
 
-**Status:** deferred to stage 19.
+**Status:** parked on 2026-12-26; before that, deferred to stage 19.
+
+**Parked 2026-12-26.** RI waits for the [engine plan's](../../plans/soap-engine.md) fundamentals. This ticket keeps its path and reopens when they land; RI-TK already runs through the engine as a control.
 
 - [ ] `report.threshold` reproduces the tiny exact thresholds: `J` needs 12, 17 and 22 words at two AOs and one occupied orbital for `P=2, 3, 4`, and 22 at three AOs and `P=2`; `K` needs 8, 11, 13 and 11 at the same four points; `JK` needs 12 at `2, 2, 1`.
 - [ ] Prove or correct `PM+P+2` for `J`: the first completed `W` needs every `V` complete, so at compulsory traffic all integrals are resident before the **first** J update. Justify any additional simultaneous words.

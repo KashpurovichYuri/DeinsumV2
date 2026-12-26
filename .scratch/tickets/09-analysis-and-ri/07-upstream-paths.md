@@ -5,7 +5,9 @@
 
 **Blocked by:** [09/04](04-benchmark.md), [09/06](06-upstream-controls.md).
 
-**Status:** ready-for-agent
+**Status:** parked on 2026-12-26; before that, ready-for-agent
+
+**Parked 2026-12-26.** The RI pilot waits for the [engine plan's](../../plans/soap-engine.md) fundamentals; this ticket keeps its path and reopens with it.
 
 - [ ] Record the public entry point's capability separately from `sdfg_gen` plus open SDG. Exercise unit and nonunit shapes, including unequal dimensions, without forcing a contraction path.
 - [ ] Inspect descriptors, symbolic extents, access maps, contractions and actual identities of repeated G, C and any H. Specify how the half factor is handled. Retain requests, choices, raw outputs and graph or construction script.

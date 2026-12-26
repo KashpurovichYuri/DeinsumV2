@@ -1,6 +1,7 @@
 # 12 · Construct schedules and attain a parallel MTTKRP bound
 
-**Status:** planned. The constructions and counts below are targets for
+**Status:** planned; re-pointed 2026-12-26 to follow the [engine plan](../plans/soap-engine.md),
+whose phases A and B come first. The constructions and counts below are targets for
 proof, implementation and independent review. [Roadmap](../plans/09-20.md) ·
 [native SOAP](10-native-soap.md) · [arithmetic](11-reductions.md).
 

@@ -2,7 +2,7 @@
 
 **Status:** ready for the first tickets. [Roadmap](../plans/09-20.md) ·
 [08 closure](../tickets/08-analyze-io/04-shared-products.md#verification) ·
-[RI controls](09-ri-sequences.md). This is the active stage 09.
+[RI controls](09-ri-sequences.md). Amended 2026-12-26: 09/01–09/05 are closed; the RI pilot tickets and the RI controls are [parked](../plans/soap-engine.md#parked), 09/06 and 09/09 are refocused on the chains, and 09/14 is absorbed by the [engine plan](../plans/soap-engine.md), which now sets the order.
 
 ## Problem and solution
 
