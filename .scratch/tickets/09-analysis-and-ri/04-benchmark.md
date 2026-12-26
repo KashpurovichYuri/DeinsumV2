@@ -126,6 +126,6 @@ Both axes reviewed `748cf5f..4f2e50a`. They agreed that it closed every earlier 
 | Every published case against the reader at `a8d8803` | 126 identical. |
 | `python papers/notes/sequential_controls.py`; `python papers/notes/strongest_budget.py --all` | 106 of 106 in 170 seconds; exit status zero. |
 
-A later review of this range found two refusals still unreached, no iteration at all and a value beyond a shape; both are reached in `05b9a00`.
+A later review of this range found two refusals still unreached, no iteration at all and a value beyond a shape; both are reached in `05b9a00`, and a confirmation on both axes found every item above held.
 
 **Accepted as recorded.** The tests and the pilot's reference read the revision; no isolated capture does until the upstream tickets, from [09/07](07-upstream-paths.md) on. A copied reader guards its floor only as far as its own checks go; the tests hold the published manifest, and a copy beside a changed manifest relies on the revision pin and that clause. The body of the records commit `4f2e50a` names review rounds by ordinal; it is left as committed, because the records of 09/05 pin the hashes that follow it.

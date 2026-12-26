@@ -5,7 +5,7 @@ on the [benchmark cases](../../specs/09-analysis-and-ri.md#shared-cases).
 
 **Blocked by:** [09/04](04-benchmark.md).
 
-**Status:** implemented on `ri_tjk_pilot` through `05b9a00`. One review on both axes read `4f2e50a..98ffa1a`; its corrections are in `05b9a00`, which awaits confirmation.
+**Status:** closed on `ri_tjk_pilot` at `f7fcd9b`. One review on both axes read `4f2e50a..98ffa1a` and a confirmation read `98ffa1a..cd41aa5`; their corrections are in `05b9a00`, `d41ced6` and `f7fcd9b`.
 
 - [x] Compare NumPy contractions with independent index loops on `(1,1,1)`, `(3,5,2)`, `(4,2,3)`. Verify `G,V,J,H,K,Y` individually, a supplied-G start and `h+Y`. Keep package declarations, planning and replay out of both references.
 - [x] Catch `G[s,m,P]` substituted for `G[m,s,P]` on nonsymmetric data. On physically symmetric data compare the literal RI equations with the shared-H formula.
@@ -14,7 +14,7 @@ on the [benchmark cases](../../specs/09-analysis-and-ri.md#shared-cases).
 
 ## Decisions
 
-The reference is [`reference.py`](../../../benchmarks/ri/reference.py), beside the cases it reads, and the [reader guide](../../../benchmarks/ri/README.md#reference-values) documents it. It takes a loaded case and imports neither the installed package nor NumPy when it is imported; `numpy_contractions` brings in NumPy when called. Its [tests](../../../tests/test_ri_reference.py) are in the main suite. The three that need NumPy skip where it is absent, as the SciPy test does.
+The reference is [`reference.py`](../../../benchmarks/ri/reference.py), beside the cases it reads, and the [reader guide](../../../benchmarks/ri/README.md#reference-values) documents it. It takes a loaded case and imports neither the installed package nor NumPy when it is imported; `numpy_contractions` brings in NumPy when called. Its [tests](../../../tests/test_ri_reference.py) are in the main suite. The five that need NumPy skip where it is absent, as the SciPy test does.
 
 | Pinned source inspected | Decision and check |
 |---|---|
@@ -61,21 +61,25 @@ PYTHONPATH=src python -B -m unittest discover -s tests -v
 
 ## Verification
 
-| Check at `05b9a00` | Result |
+| Check at `f7fcd9b` | Result |
 |---|---|
-| Python 3.12.9 with NumPy 2.2.3, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **335** passed, none skipped. |
-| `python -m unittest tests.test_ri_reference` on Python 3.12.9 with NumPy 2.2.3, on 3.10.20 with 2.0.2 and on 3.10.22 with 1.23.5 | **20** passed on each: the tests and the reference's three docstring examples. |
-| `python -EBS -m unittest tests.test_ri_reference` on the same three interpreters | 19 run on each: 14 passed and the 5 that need NumPy skipped, so the exact sums ran with site packages disabled. |
+| Python 3.12.9 with NumPy 2.2.3, from the repository root: `PYTHONPATH=src python -B -m unittest discover -s tests -v` | All **338** passed, none skipped. |
+| `python -m unittest tests.test_ri_reference` on Python 3.12.9 with NumPy 2.2.3, on 3.10.20 with 2.0.2 and on 3.10.22 with 1.23.5 | **23** passed on each: the tests and the reference's three docstring examples. |
+| `python -EBS -m unittest tests.test_ri_reference` on the same three interpreters | 22 run on each: 17 passed and the 5 that need NumPy skipped, so the exact sums ran with site packages disabled. |
 | `python -EBS -m unittest tests.test_ri_cases` on Python 3.12.9 and 3.10.22 | 23 passed, the reader guide's two blocks among them. |
 | One wrong reading per copy of the tree: a transposed integral in each equation, the half factor omitted or applied twice, `J + K`, `F = Y`, a diagonal exchange sum, the as-printed reading collapsed into the shared one four ways, an exclusive tolerance, an index off by one, a tolerance without its relative part, a wrong storage order, and a non-finite value treated as agreeing | Twenty-one edits of the implementing session and twelve re-applied from the two reviews, each caught by a named test. The lists are not kept. |
 | `G[s,m,P]` substituted for `G[m,s,P]` in the shared factor | NumPy still agrees on `symmetric` and `unit`, and disagrees on `odd`, `unequal`, `eight` and `rounding`. |
-| All sequential cases, six fixtures and fifteen routes each | 90 agree under their declared tolerances and 76 with none, in 0.3 seconds. The exact ones are the integer fixtures' cases and `rounding`'s transform, whose `G = B L` has no rounding. |
+| All sequential cases: six fixtures, thirteen routes and fifteen cases each | 90 agree under their declared tolerances and 76 with none, in 0.3 seconds. The exact ones are the integer fixtures' cases and `rounding`'s transform, whose `G = B L` has no rounding. |
 | Type checker | None ran: none is installed. |
 
 ## Review
 
-Two independent reviewers read `4f2e50a..98ffa1a`, one per axis. The Spec reviewer wrote its own implementation of Eqs. 5–10 from the paper alone and compared 1,248 tensors under both readings; none differed. Of its 40 single-value edits one survived, a transposed reading of the supplied metric, which no published fixture can show because each supplies a symmetric one. The Standards reviewer made 264 further edits; six survived the whole suite. The corrections are in `05b9a00`, where each survivor is caught by a named test. Neither edit list is kept.
+Two independent reviewers read `4f2e50a..98ffa1a`, one per axis. The Spec reviewer wrote its own implementation of Eqs. 5–10 from the paper alone and compared 1,248 tensor records, the 732 of the 126 published cases under the shared reading and the 516 of the 90 sequential cases as printed; none differed. Of its 40 single-value edits one survived, a transposed reading of the supplied metric, which no published fixture can show because each supplies a symmetric one. The Standards reviewer made 264 further edits; six survived the whole suite. The corrections are in `05b9a00`, where each survivor is caught by a named test. Neither edit list is kept.
 
 **Spec.** Every checkbox held, and every equation matched the paper index by index: both exchange readings, the half factor applied once, `Y = J − K` and `F = h + Y`. Three figures in the records did not reproduce as written. The cases exact with no tolerance were undercounted, `rounding`'s transform being one; the site-packages-disabled run was said to pass tests it skips; and the 09/04 follow-up had held fewer fixture kinds than it said. The loops follow the declared reduction order and nothing checked it; that is now said, in the module and the guide.
 
 **Standards.** The tolerance test passed with its relative part scaled by the value under test and with the two tolerances swapped. The as-printed exchange sum was held on its diagonal only, so either factor could come first. The NumPy record's axes and shape were compared by nothing. The supplied inverse metric could be read transposed, because every fixture supplies a symmetric one. A split case's record was stated and not held, and two reader refusals were given by conditions no test reached. Each now has a test that catches the edit. In the sequential controls the label test carried a second claim under its name and is two tests.
+
+**Confirmation.** Both axes then read `98ffa1a..cd41aa5`. Each of the survivors above fails a named test, the three functions compute what they did before the follow-up on all 90 cases, and every figure the records give reproduces on the three interpreters. That round left three figures in this record wrong as written and two claims sharing a test's name; both are corrected in `f7fcd9b`. Left as committed: the subject of `05b9a00` names three changes where the rule asks for one or two, and its body does not name the splitting of a test in the sequential controls.
+
+Several machine restarts interrupted this work and its reviews. What each review found is recorded here; the reviewers' scratch copies and edit lists were lost each time.
