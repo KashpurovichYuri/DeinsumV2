@@ -123,8 +123,8 @@ record; the contract above is what it must express.
   form and refuses the general one with a reason until its own milestone moves it to the queries.
 - **The class proved for is stated in the declaration.** Accesses are coordinate selections plus
   integer offsets after one fixed permutation of coordinates, the class the paper's proofs cover
-  (restatement §4.2); a non-injective or general affine access is refused and belongs to A5's
-  §5.3 rule.
+  (restatement §4.2); a non-injective or general affine access cannot be
+  written in it and belongs to A5's §5.3 rule.
 - **Two conventions the paper leaves open are decided here.** An access translated outside its
   array does not name a vertex: the declaration is refused, where the paper counts it
   (restatement §5.6). A fresh result's version 0 is the free zero, without a read; an
