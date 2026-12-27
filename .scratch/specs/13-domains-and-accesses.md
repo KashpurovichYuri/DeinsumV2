@@ -4,7 +4,8 @@
 rows and the interface; from the [engine plan](../plans/soap-engine.md)'s A3 and the
 [SOAP restatement](../../papers/notes/soap-restatement.md)'s §4, §5.7 and §8.1. It takes the
 roadmap's [stage 13](../plans/09-20.md#13--domains-and-accesses), whose criteria it keeps, and
-comes before the solver (A4) and the projections (A5).
+comes before the solver (A4) and the projections (A5). Tickets 01 and 02 closed on
+2026-12-27 after a review on both axes and a confirmation read.
 [Roadmap](../plans/09-20.md) · [reading of the pin's statement model](../tickets/09-analysis-and-ri/09-dace-decisions.md).
 
 **Tickets:** [01 — Declare the chain controls](../tickets/13-domains-and-accesses/01-declare-the-chain-controls.md) ·

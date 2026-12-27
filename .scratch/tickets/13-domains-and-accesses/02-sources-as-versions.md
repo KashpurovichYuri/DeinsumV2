@@ -9,7 +9,8 @@ let a statement update a program input in place, its first step costing one read
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** closed on 2026-12-27 at `c5affac`, after a review on both axes and a confirmation
+read. Implementation `9faa3e1` and `a94a00f`; its corrections `dbe415b` and `c5affac`.
 
 - [x] `program.sources(point)` returns, in operand order, the update whose value each operand reads and then the accumulator's: for every existing declaration exactly what it returns today (inputs as `Word`s, completed elements as the last update of their chain, the output's own `Word` at the first step and the previous step's update afterwards, that word being the free zero for a fresh result and the input value for an update in place). Replay decides an update's legality from those sources and versions; `drop` and `finish` still read the per-statement chain length (`reduction_lengths`, with the operand-use count), which a ruled domain replaces in a later ticket.
 - [x] `Statement` has no `start`. A statement whose output array `Program(..., in_place=...)` names updates that program input in place, its first step reading the address's input value; every other statement's output is a fresh result. An unknown, repeated or unwritten name is refused, naming the rule, and a `start` argument is refused as unknown.
@@ -119,7 +120,7 @@ Counts derived by hand from the emitter, each stated in its test:
 
 ## Review
 
-`9faa3e1` and `f5c0c55` were reviewed on two axes, correctness and one idea with one spelling,
+`9faa3e1` and `a94a00f` were reviewed on two axes, correctness and one idea with one spelling,
 and the findings were applied on 2026-12-27. The reviewers re-derived every count the tests
 assert by hand from how the emitter holds words: the asserted numbers are right, and one
 comment's derivation was wrong where its number was not. After the changes,
@@ -158,3 +159,14 @@ before, and the three module commands print the same output as at the commit bef
 - `_underived` returns a frozen feature naming the array, its sentence rendered from it, and
   `_certificate` de-duplicates by that value; the private helper's doctest is gone.
 - `_read_source` tests membership in the mapping `readers_before` returns and rebuilds nothing.
+
+**Confirmation read, 2026-12-27.** `dbe415b` was read against both reviews by a fresh reader:
+all but four items fixed, the full suite passing at 378 and the module commands identical to the
+commit before the ticket. The four are closed in `c5affac`: the glossary's Order entry now
+excepts a permitted intermediate's new pass, as the Pass entry does; three tests that still
+carried a second claim were split and one renamed for the version vocabulary; and an explanation
+now says that an array updated in place is stored as well as loaded. Both ranges are cited above
+in the hashes `main` has after two commit subjects were reworded without a change of tree. A
+note for ticket 05: a statement that reads its own array through an operand, the shape of LU's
+update, is accepted by the declaration today and refused by the statement order, which is that
+ticket's work.

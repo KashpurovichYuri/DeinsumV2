@@ -9,7 +9,8 @@ later ticket writes a declaration of its own.
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** closed on 2026-12-27 at `f4e9cfc`, after a review on both axes and a confirmation
+read. Implementation `d729969..83b8533`; its corrections `f4e9cfc`.
 
 - [x] `two_mm(i, j, k, l)` declares `X[i,k] = Σⱼ A[i,j]·B[j,k]` then `C[i,l] = Σₖ X[i,k]·D[k,l]`, `C` the only output; `three_mm` the chain of three such GEMMs; `deinsum_chain(i, j, k, a, l)` declares the §II path `J[j,a]·K[k,a] → X[j,k,a]`, `Σⱼₖ T[i,j,k]·X[j,k,a] → Y[i,a]`, `Σₐ Y[i,a]·L[a,l] → Z[i,l]`; `ri_tk(i, m, s, p, n)` declares RI-TK, `B[i,m,p] = Σₛ C[i,s]·X[m,s,p]` then `K[m,n] = Σₚᵢ B[i,m,p]·B′[i,n,p]`, reduced over `p` then `i` as the benchmark contract's `K2` reduces it, with the second operand of the second statement a distinct input; `syrk(m, n)` declares `C[i,j] = Σₖ A[i,k]·A[j,k]`. 2MM, the §II chain and RI-TK spell the paths the reproduction's records chose (`ij,jk->ik` then `ik,kl->il`; `ja,ka->jka`, `ijk,jka->ia`, `ia,al->il`; `is,msp->imp` then `imp,inp->mn`; the records spell the same contractions `ka,ja->kaj → kaj,ijk->ai → al,ai->il` and `msp,is->mpi → mpi,inp->mn`); 3MM and SYRK have no record and spell their standard paths (`ij,jk->ik`, `ik,kl->il`, `il,lm->im`; `ik,jk->ij`). A test compares the three recorded controls with their records as contractions, and the other two with the standard nests.
 - [x] Each replays in statement order with values against a plain-loop reference at small unequal extents, and reads, writes and peak equal hand counts stated in the test; the floor is inputs plus outputs. By default the statement-order trace retains live words across statements and moves the compulsory floor at capacity `total_words`; with `release_between_statements=True` it moves the floor plus each intermediate's store and reload.
@@ -54,7 +55,7 @@ the order left over. The parameters keep the order the ticket and the records sp
 
 ## Review
 
-The range `d729969..478465a` was reviewed on two axes, and both reviews confirmed every count,
+The range `d729969..83b8533` was reviewed on two axes, and both reviews confirmed every count,
 reference and declaration by independent re-derivation. The findings, and what changed:
 
 1. **An overclaim, in five places.** Only 2MM, the §II chain and RI-TK have records
@@ -96,3 +97,10 @@ reference and declaration by independent re-derivation. The findings, and what c
     `test_a_count_above_the_floor_is_claimed_and_still_below_a_replayed_trace` asserts each bound
     above the floor with its hand derivation, a proof other than the floor named, and the bound at
     most the selected candidate's traffic at the same capacity, the fallback fitting none of them.
+
+**Confirmation read, 2026-12-27.** `f4e9cfc` was read against both reviews by a fresh reader:
+every finding above is fixed, with the first-reached peaks verified by running `peak_at` and the
+counts above the floor re-derived under the strict rule; the full suite passed at 378 tests and
+the three module commands printed output identical to the commit before the ticket. The one note
+it left was this section's own range, re-cited above after two commit subjects were reworded
+without a change of tree.
