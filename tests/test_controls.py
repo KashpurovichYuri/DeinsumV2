@@ -6,7 +6,7 @@ import unittest
 
 from deinsum import (
     Access, Candidate, Infeasible, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
-    st1, symbolic_graph, symmetrized_product, syrk, three_mm, trace_in_statement_order, two_mm,
+    st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, trace_in_statement_order, two_mm,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -271,6 +271,56 @@ class SyrkTests(unittest.TestCase):
         self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 15, 9, 16, 45))
 
 
+def symm_reference(m, n):
+    """Compute SYMM's symmetric input, its other input and their product by plain nested loops."""
+    triangle = entries((m, m), 1)
+    A = [[triangle[max(i, k)][min(i, k)] for k in range(m)] for i in range(m)]  # A[i,k] = A[k,i]: symmetric.
+    B = entries((m, n), 2)
+    return {"A": A, "B": B}, {"C": matmul(A, B)}
+
+
+class SymmTests(unittest.TestCase):
+    def test_symm_declares_the_dense_symmetric_product_as_one_gemm_shaped_statement_on_a_square_a(self):
+        # C[i,j] = Σₖ A[i,k]·B[k,j], the positional two-operand product, with no function and no offsets: A is the square
+        # symmetric operand, m by m, and B and C are m by n, so the statement makes the kernel's M²N multiply–accumulates,
+        # M the extent of i and k and N that of j, 3·3·2 here. SOAP's Table 2 gives its leading term as 2M²N/√S. The
+        # declaration reads every word of A: PolyBench's kernel reads only the lower triangle and scales C by β, which
+        # are omitted here. The floor reads A 9 and B 6 and stores C 6; there is no intermediate, so the floor is also
+        # the capacity that admits every trace. One edge per reading access and the accumulator's self-edge.
+        p = symm(3, 2)
+        self.assertEqual((p.inputs, p.intermediates, p.outputs), (("A", "B"), (), ("C",)))
+        self.assertEqual([p.tensors[name].shape for name in "ABC"], [(3, 3), (3, 2), (3, 2)])
+        self.assertEqual((p.work, p.compulsory, p.total_words), (3 * 3 * 2, 9 + 6 + 6, 9 + 6 + 6))
+        s, = p.statements.values()
+        self.assertEqual(((s.left.axes, s.right.axes, s.output.axes, s.reduction), s.function, p.loop_order("C")), (("ik", "kj", "ij", "k"), None, "ijk"))
+        self.assertEqual((p.sources(Point("C", (1, 1, 0))), p.sources(Point("C", (1, 1, 2)))[-1]),
+                         ((Word("A", (1, 0)), Word("B", (0, 1)), Word("C", (1, 1))), Point("C", (1, 1, 1))))
+        self.assertEqual([(edge.source, edge.target) for edge in symbolic_graph(p).edges], [("A", "C"), ("B", "C"), ("C", "C")])
+
+    def test_statement_order_replays_symm_and_moves_what_the_emitter_holds(self):
+        # One statement, so one group either way: A and B are read once and C stored once, the compulsory floor, with no
+        # intermediate to store or reload; updates is the prescribed work, 3·2·3. In (i, j, k) order each A[i,k] is loaded
+        # at (i, 0, k) and last read at (i, 1, k), each B[k,j] at (0, j, k) and last read at (2, j, k), and each C[i,j] is
+        # the only accumulator of its (i,j), created at (i, j, 0) and stored at (i, j, 2). The first row loads B column by
+        # column and holds at most 8, first at (0, 1, 0): B[0..2,0], B[0,1], A[0,0..2] and C[0,1]. From (0, 1, 2) on every
+        # B stays resident to the end, so a later row i holds most after the load of A[i,2], before (i, 0, 2), with C[i,0]
+        # still resident: 6 + 3 + 1, 10, first reached at the load of A[1,2]; (i, 1, 0) ties, with A[i,0..2] and C[i,1]
+        # for A[i,0] leaves right after it. The last row holds at most 9, B[0,0] and B[1,0] having left at (2, 0, 0) and
+        # (2, 0, 1). Reads: A 9 and B 6, each once, 15. Writes: C 6. Updates 18.
+        p = symm(3, 2)
+        inputs, outputs = symm_reference(3, 2)
+        self.assertEqual(inputs["A"], [list(column) for column in zip(*inputs["A"])])  # The reference's A is symmetric.
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(retained, Replay(outputs, reads=15, writes=6, peak=10, updates=18))
+        self.assertEqual(retained.traffic, p.compulsory)
+        self.assertEqual((retained.resident_at_peak, retained.peak_at),
+                         (tuple(Word("A", (1, k)) for k in range(3)) + tuple(Word("B", (k, j)) for k in range(3) for j in range(2)) + (Word("C", (1, 0)),),
+                          Move("load", Word("A", (1, 2)))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 15, 6, 10, 18))
+        # Released between statements there is still one group: the same trace.
+        self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)), retained)
+
+
 class ControlTests(unittest.TestCase):
     def test_the_recorded_controls_declare_the_paths_their_records_chose(self):
         # 2MM, the §II chain and RI-TK are the controls the pinned reproduction recorded. Its records spell the
@@ -283,14 +333,16 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual([contraction(einsum) for einsum in recorded_path(control)],
                                  [contraction(einsum) for einsum in path(declared)])
 
-    def test_three_mm_and_syrk_have_no_record_and_declare_the_standard_nests(self):
-        # The reproduction kept a record of six examples, none of them 3MM or SYRK. Each is declared on its
-        # standard path, 3MM the three products PolyBench chains and SYRK the square of one matrix, and each
-        # reducing statement nests its free axes outermost and its reduction innermost, the nest PolyBench writes.
-        for control in ("3mm", "syrk"):
+    def test_three_mm_syrk_and_symm_have_no_record_and_declare_the_standard_nests(self):
+        # The reproduction kept a record of six examples, none of them 3MM, SYRK or SYMM. Each is declared on its
+        # standard path, 3MM the three products PolyBench chains, SYRK the square of one matrix and SYMM the dense
+        # symmetric product, and each reducing statement nests its free axes outermost and its reduction innermost, the
+        # nest PolyBench writes.
+        for control in ("3mm", "syrk", "symm"):
             self.assertFalse((OBSERVED / f"{control}-open").exists(), control)
         for declared, standard in (
             (three_mm(2, 3, 4, 5, 7), ("ij,jk->ik", "ik,kl->il", "il,lm->im")), (syrk(5, 3), ("ik,jk->ij",)),
+            (symm(3, 2), ("ik,kj->ij",)),
         ):
             with self.subTest(path=standard):
                 self.assertEqual(path(declared), standard)
@@ -307,6 +359,7 @@ class ControlTests(unittest.TestCase):
             ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), [("X",), ("Y",), ("Z",), ("X", "Y"), ("Y", "Z"), ("X", "Y", "Z")]),
             ("ri_tk", ri_tk(2, 3, 5, 7), [("B",), ("K",), ("B", "K")]),
             ("syrk", syrk(5, 3), [("C",)]),
+            ("symm", symm(3, 2), [("C",)]),
         ]:
             fallback = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
             for capacity in (fallback.peak, p.total_words):
@@ -344,7 +397,8 @@ class ControlTests(unittest.TestCase):
         # 42, under the floor. No generated order of the chain fits three words: a box of Y or Z runs X's
         # statement whole or in lines, and its shortest line holds four (J 1, K 2 and one X), so the chain is
         # taken at four. At X=6 two updates of Z's 385 fill 192 full phases of 2 marks, 384 less 35 for
-        # creating Y, 349, which no other budget exceeds. The fallback fits none of these capacities, so the
+        # creating Y, 349, which no other budget exceeds. SYMM's C is a final output, so its 18 updates fill 8
+        # full phases of two at X=6 with no artificial charge: 24 marks. The fallback fits none of these capacities, so the
         # candidate is the replayed trace the bound is compared with.
         for name, p, capacity, statement, bound in [
             ("two_mm", two_mm(2, 3, 5, 7), 3, "C", 92),
@@ -352,6 +406,7 @@ class ControlTests(unittest.TestCase):
             ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), 4, "Z", 349),
             ("ri_tk", ri_tk(2, 3, 5, 7), 3, "B", 270),
             ("syrk", syrk(5, 3), 3, "C", 25),
+            ("symm", symm(3, 2), 3, "C", 24),
         ]:
             with self.subTest(control=name, capacity=capacity):
                 report = analyze_io(p, capacity, recomputation=False)
@@ -364,7 +419,7 @@ class ControlTests(unittest.TestCase):
 
     def test_readme_names_every_published_declaration_in_its_section(self):
         section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
-        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symmetrized_product", "st1", "fixed_tap_filter"):
+        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symm", "symmetrized_product", "st1", "fixed_tap_filter"):
             with self.subTest(declaration=name):
                 self.assertIn(f"`{name}`", section)
 
@@ -435,7 +490,7 @@ class SymmetrizedProductTests(unittest.TestCase):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]: the output's access is the last operand, so the function accumulates
         # through it and no implicit accumulator read follows. A is read as A[i,k] and A[k,j] and B as B[k,j] and B[i,k],
         # which forces one extent on i, j and k. It is a control of several operands, compared with no row of SOAP's
-        # Table 2. The floor reads A 4 and B 4 and stores C 4, 12. One
+        # Table 2: the row symm is the dense symmetric product, `symm`. The floor reads A 4 and B 4 and stores C 4, 12. One
         # dependence edge per reading component: the four operands, then the listed C, whose self-edge is the accumulator's.
         p = symmetrized_product(2)
         self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("A", "B"), ("C",), 8, 12))

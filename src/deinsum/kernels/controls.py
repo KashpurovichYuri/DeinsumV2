@@ -1,13 +1,14 @@
-"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, the symmetrized product, Figure 2's St1, a fixed-tap filter, and RI-TK.
+"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, the symmetrized product, Figure 2's St1, a fixed-tap filter, and RI-TK.
 
 2MM, the §II chain and RI-TK are declared on the paths the pinned reproduction's
 harness requested for them; the records under ``repro/upstream-soap/observed``
 confirm that upstream chose the same contractions, spelled with other operand
-and result orders. The reproduction kept no record of 3MM, SYRK, the
+and result orders. The reproduction kept no record of 3MM, SYRK, SYMM, the
 symmetrized product, St1 or the filter: each is declared on its standard path,
-the three products PolyBench chains, the square of one matrix, a symmetrized
-product of several operands that no row of SOAP's Table 2 compares with,
-Figure 2's assignment with offsets, and a filter whose taps are scalar inputs.
+the three products PolyBench chains, the square of one matrix, SOAP's Table 2
+row of a symmetric product, a symmetrized product of several operands that no
+row compares with, Figure 2's assignment with offsets, and a filter whose taps
+are scalar inputs.
 Extents are bound in the order that gives every reducing statement the nest
 PolyBench writes for its kernels, its free axes outermost and its reduction
 innermost, so that statement order is the paper's program;
@@ -135,6 +136,34 @@ def syrk(m: int, n: int) -> Program:
     ), outputs=("C",))
 
 
+def symm(m: int, n: int) -> Program:
+    """Declare SOAP's Table 2 row symm, the dense symmetric product `C[i,j] = Σₖ A[i,k]·B[k,j]`, the standard `ik,kj->ij` with a square `A`.
+
+    A is m by m and symmetric, B m by n and C m by n, so the one statement makes
+    the kernel's M²N multiply–accumulates, M the extent of i and k and N that
+    of j, and SOAP's Table 2 gives its leading term as 2M²N/√S. PolyBench's
+    kernel reads only the lower triangle of A, through two products over
+    triangles, and scales C by β: those statements are of compulsory-traffic
+    order, are omitted here and return when several statements can write one
+    array. The declaration reads every word of A, since it states no symmetry
+    of values; reading only the triangle is stage 14's. C is the only output
+    and k is the innermost loop, the nest PolyBench writes. The reproduction
+    kept no record of SYMM.
+
+    >>> p = symm(3, 2)
+    >>> p.inputs, p.outputs, p.tensors["A"].shape, p.tensors["B"].shape, p.tensors["C"].shape
+    (('A', 'B'), ('C',), (3, 3), (3, 2), (3, 2))
+    >>> s, = p.statements.values()
+    >>> (s.left.axes, s.right.axes, s.output.axes, s.reduction), p.loop_order("C"), p.work
+    (('ik', 'kj', 'ij', 'k'), 'ijk', 18)
+    >>> p.compulsory, p.total_words
+    (21, 21)
+    """
+    return Program(dict(i=m, j=n, k=m), (
+        Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k"),
+    ), outputs=("C",))
+
+
 def symmetrized_product_sum(a, b, c, d, previous):
     """Add the two products of the symmetrized product to the previous value: the function of the symmetrized product control."""
     return previous + a * b + c * d
@@ -147,9 +176,10 @@ def symmetrized_product(n: int) -> Program:
     so it accumulates through the listed operand. A is read as A[i,k] and A[k,j]
     and B as B[k,j] and B[i,k], which forces one extent on i, j and k. C is the
     only output and k is the innermost loop, the nest PolyBench writes. It is
-    not a row of SOAP's Table 2: of work 2N³ and of the order of two GEMMs'
-    traffic, it is compared with no row, and the solver stage derives its own
-    term. The reproduction kept no record.
+    not a row of SOAP's Table 2, whose symm is the dense symmetric product
+    ``symm`` declares: of work 2N³ and of the order of two GEMMs' traffic, it
+    is compared with no row, and the solver stage derives its own term. The
+    reproduction kept no record.
 
     >>> from deinsum import Point
     >>> p = symmetrized_product(2)

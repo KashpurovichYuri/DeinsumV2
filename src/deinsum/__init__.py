@@ -16,7 +16,7 @@ from .graphs import (
     AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
     symbolic_graph,
 )
-from .kernels.controls import deinsum_chain, fixed_tap_filter, ri_tk, st1, symmetrized_product, syrk, three_mm, two_mm
+from .kernels.controls import deinsum_chain, fixed_tap_filter, ri_tk, st1, symmetrized_product, symm, syrk, three_mm, two_mm
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
 from .kernels.gemm import gemm, tile_gemm_output
 from .kernels.mttkrp import (
@@ -45,7 +45,7 @@ __all__ = [
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
     "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows", "ri_tk",
-    "schedule_in_statement_order", "st1", "store_x_then_tile_u", "symmetrized_product", "syrk", "symbolic_graph", "tensor_weights", "three_mm",
+    "schedule_in_statement_order", "st1", "store_x_then_tile_u", "symmetrized_product", "symm", "syrk", "symbolic_graph", "tensor_weights", "three_mm",
     "three_projection_bound",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "two_mm", "uncovered_axes", "WorkCap",
     "each_intermediate_feeds_one_consumer",

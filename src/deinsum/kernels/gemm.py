@@ -23,7 +23,7 @@ def _check_gemm(statement: Statement) -> None:
     maps = statement.accesses
     if (statement.reduction != "k" or len({a.name for a in maps}) != 3
             or any(sorted(a.axes) != sorted(axes) for a, axes in zip(maps, ("ik", "kj", "ij")))
-            or statement.function is not None or any(any(a.offsets) for a in maps)):
+            or statement.function is not None or any(a.has_offsets for a in maps)):
         raise ValueError("expected three distinct GEMM accesses on ik, kj, ij reduced over k, with no offsets and no function")
 
 
