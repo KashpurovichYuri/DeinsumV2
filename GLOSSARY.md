@@ -10,11 +10,17 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Indexed statement**: A computation specified over an **iteration domain**, with **access maps** for its operands and result and an order for any reduction. For GEMM the statement is $C_{ij}\gets C_{ij}+A_{ik}B_{kj}$, in increasing $k$ for each $(i,j)$.
 
+**Function**: The pure callable a general **indexed statement** applies to its operands' values at each update, `function(*operands)`; the I/O analysis never inspects it and numerical **replay** applies it in exact arithmetic. A statement without one is the n-ary multiply–accumulate `previous + ∏ operands`, which reads its accumulator implicitly. With one the statement assigns, replacing the address's **value version**, unless the output's **access** is among the operands: the statement then *lists* its output, and that operand reads the version before the update, the previous step's value or, at the first step, the free zero of a fresh array or the input value of one **updated in place**. A function that reduces without listing its output is refused, since every step but the last would be overwritten.
+
 **Iteration domain**: The set of legal **iteration points** for an **indexed statement**. For an $m\times d$ by $d\times n$ product it is $[m]\times[n]\times[d]$, where $[r]=\{0,\ldots,r-1\}$.
 
 **Iteration point**: The coordinates of one execution of an **indexed statement**. The GEMM point $(i,j,k)$ identifies one multiply–accumulate, not one stored matrix entry.
 
 **Access map**: A map from an **iteration point** to a **logical address**, such as $(i,j,k)\mapsto A_{ik}$.
+
+**Component**: One part of an **access map**, an `Access`: a selection of one loop coordinate per tensor dimension, with one **offset** per dimension. A statement reads each operand through one component, in the order it declares them; a statement reading one array at two positions, as $A[i]$ and $A[i+1]$, lists two components of it. The output is written through one component, listed again among the operands when the statement reads the address it writes. `incidence` has a row per component and `symbolic_graph` an edge per reading component.
+
+**Offset**: The integer a **component** adds to the coordinate it selects on one tensor dimension, as `I[i+1]` adds one on `i`; zero on every dimension unless given. Every access of every array must lie inside the array at every point of the domain, which the bounds of a rectangular domain decide without a visit; one that leaves it is refused, naming the access, where the paper counts the translated access as a vertex (restatement §5.6). An array some access **offsets** has its shape stated once by the caller (`Program`'s `shapes`); an array none does has the extents of its axes.
 
 **Free axis, reduction axis**: Of a statement, the axes its output is indexed by are its free axes (`Program.free_axes`), and the axes it sums over are its reduction axes; a point's coordinates name both. A **box** or a **line** is laid over the free axes, and the spans a box order is offered name reduction axes.
 

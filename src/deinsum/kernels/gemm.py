@@ -19,11 +19,12 @@ def gemm(rows: int, cols: int, depth: int, *, left: Access = Access("A", "ik"),
 
 
 def _check_gemm(statement: Statement) -> None:
-    """Check the access and reduction assumptions of the GEMM schedule."""
+    """Check the access and reduction assumptions of the GEMM schedule: two unshifted operands accumulated in order."""
     maps = statement.accesses
     if (statement.reduction != "k" or len({a.name for a in maps}) != 3
-            or any(sorted(a.axes) != sorted(axes) for a, axes in zip(maps, ("ik", "kj", "ij")))):
-        raise ValueError("expected three distinct GEMM accesses on ik, kj, ij reduced over k")
+            or any(sorted(a.axes) != sorted(axes) for a, axes in zip(maps, ("ik", "kj", "ij")))
+            or statement.function is not None or any(any(a.offsets) for a in maps)):
+        raise ValueError("expected three distinct GEMM accesses on ik, kj, ij reduced over k, with no offsets and no function")
 
 
 def tile_gemm_output(program: Program, width: int) -> Iterator[Move | Point]:

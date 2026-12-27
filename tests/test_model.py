@@ -335,3 +335,85 @@ class GeneralStatementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "A needs a preceding producer of A"):
             Program(dict(i=2, j=2, k=2), [lu], ("A",))
         Program(dict(i=2, j=2, k=2), [lu], ("A",), in_place=("A",))
+
+
+def shifted_sum(previous, left, right):
+    """Add two neighbours to the previous value, as the function of a stencil-like statement."""
+    return previous + left + right
+
+
+class OffsetTests(unittest.TestCase):
+    def test_an_access_adds_one_offset_per_tensor_dimension_to_the_selected_coordinate(self):
+        # The default is no offset, spelled zero on every dimension; an access with zero offsets is the access every
+        # declaration uses, and compares equal to one. The repr leaves zero offsets out and spells the others.
+        self.assertEqual(Access("A", "it").offsets, (0, 0))
+        self.assertEqual(Access("A", "it", offsets=(0, 0)), Access("A", "it"))
+        self.assertEqual(hash(Access("A", "it", offsets=(0, 0))), hash(Access("A", "it")))
+        shifted = Access("A", "it", offsets=(-1, 1))
+        self.assertEqual(shifted.coordinates(indices=(2, 3), axes="it"), (1, 4))
+        self.assertEqual(Access("A", "ti", offsets=(1, -1)).coordinates(indices=(2, 3), axes="it"), (4, 1))
+        self.assertEqual(repr(Access("A", "ij")), "Access(name='A', axes='ij')")
+        self.assertEqual(repr(shifted), "Access(name='A', axes='it', offsets=(-1, 1))")
+        self.assertEqual(Access("s", "").offsets, ())
+
+    def test_an_offset_that_is_not_integral_or_has_the_wrong_arity_is_refused_naming_the_rule(self):
+        for axes, offsets in (("it", (1,)), ("it", (0, 1, 0)), ("it", (0, 0.5)), ("it", (0, True)), ("i", ("1",)), ("", (0,))):
+            with self.subTest(axes=axes, offsets=offsets), self.assertRaisesRegex(ValueError, "one integer offset per tensor dimension"):
+                Access("A", axes, offsets=offsets)
+
+    def test_the_shape_of_an_array_some_access_offsets_is_stated_once_by_the_caller_and_every_access_fits_it(self):
+        # C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1]) over i < 2 and j < 3: A and B are read one past the extent of i and
+        # j, so their shapes are stated as one more, and the update at (1, 2) reads A[1], A[2], B[2] and B[3].
+        st1 = Statement(output=Access("C", "ij"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,)), Access("B", "j"), Access("B", "j", offsets=(1,))),
+                        reduction="", function=lambda a0, a1, b0, b1: (a0 + a1) * (b0 + b1))
+        p = Program({"i": 2, "j": 3}, [st1], ("C",), shapes={"A": (3,), "B": (4,)})
+        self.assertEqual((p.tensors["A"].shape, p.tensors["B"].shape, p.tensors["C"].shape), ((3,), (4,), (2, 3)))
+        self.assertEqual(p.words(Point("C", (1, 2))), (Word("A", (1,)), Word("A", (2,)), Word("B", (2,)), Word("B", (3,)), Word("C", (1, 2))))
+        self.assertEqual(p.sources(Point("C", (1, 2))), (Word("A", (1,)), Word("A", (2,)), Word("B", (2,)), Word("B", (3,))))
+        # The floor reads the stated shapes once: A 3, B 4 and C 6.
+        self.assertEqual((p.inputs, p.compulsory, p.total_words), (("A", "B"), 13, 13))
+        # A stated shape for an array no access offsets must agree with the one its axes give.
+        agreeing = Program({"i": 2, "j": 3}, [st1], ("C",), shapes={"A": (3,), "B": (4,), "C": (2, 3)})
+        self.assertEqual((agreeing.tensors["C"].shape, agreeing.same_as(p)), ((2, 3), True))  # same_as compares statements, not shapes.
+
+    def test_an_access_that_leaves_its_array_at_any_point_of_the_domain_is_refused_naming_the_access(self):
+        # The paper's stencil reads A[i-1,t] over a rectangle in i: at i = 0 the read is A[-1,t], outside A, so the
+        # declaration is refused from the bounds of the domain alone, at any extent, naming the access.
+        stencil = Statement(output=Access("C", "it"), operands=(Access("A", "it", offsets=(-1, 0)), Access("A", "it", offsets=(0, -1)), Access("B", "i")),
+                            reduction="", function=shifted_sum)
+        with self.assertRaisesRegex(ValueError, r"access A\[i-1,t\] leaves A: .*i = 0"):
+            Program({"i": 2, "t": 2}, [stencil], ("C",), shapes={"A": (2, 3)})
+        with self.assertRaisesRegex(ValueError, r"access A\[i-1,t\] leaves A"):
+            Program({"i": 10**9, "t": 10**9}, [stencil], ("C",), shapes={"A": (10**9, 10**9 + 1)})
+        # The filter's I[i+1] over the full extent i < N reaches I[N] at i = N - 1.
+        tap = Statement(output=Access("O", "i"), operands=(Access("k", ""), Access("I", "i"), Access("k", ""), Access("I", "i", offsets=(1,))),
+                        reduction="", function=lambda a, x, b, y: a * x + b * y)
+        with self.assertRaisesRegex(ValueError, r"access I\[i\+1\] leaves I: .*i = 3"):
+            Program({"i": 4}, [tap], ("O",), shapes={"I": (4,)})
+        Program({"i": 3}, [tap], ("O",), shapes={"I": (4,)})  # Over i < N - 1 every access lands inside I.
+        # Without a stated shape the array has the extents of its axes, which an offset access leaves at once.
+        with self.assertRaisesRegex(ValueError, r"access A\[i\+1\] leaves A: .*state the shape of A"):
+            Program({"i": 4}, [Statement(output=Access("C", "i"), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a)], ("C",))
+
+    def test_a_stated_shape_is_refused_unless_it_fits_the_accesses_declaring_the_array(self):
+        st1 = Statement(output=Access("C", "ij"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))), reduction="", function=lambda a, b: a + b)
+        for shapes, message in [
+            ({"A": (2, 1)}, "A\\[i\\] needs 1 dimension, but the stated shape of A is \\(2, 1\\)"),
+            ({"A": (2,)}, "access A\\[i\\+1\\] leaves A"),  # Too short for the shifted read.
+            ({"A": (0,)}, "stated shapes are positive integral extents per dimension, not A: \\(0,\\)"),
+            ({"A": (2.0,)}, "stated shapes are positive integral extents per dimension, not A: \\(2.0,\\)"),
+            ({"A": (2, True)}, "stated shapes are positive integral extents per dimension, not A: \\(2, True\\)"),
+            ({"Z": (2,)}, "shapes names 'Z', which no access declares"),
+            ({"A": (3,), "C": (3, 3)}, "stated shape \\(3, 3\\) of C disagrees with the shape \\(2, 2\\) its accesses' axes give"),  # No access offsets C.
+        ]:
+            with self.subTest(shapes=shapes), self.assertRaisesRegex(ValueError, message):
+                Program({"i": 2, "j": 2}, [st1], ("C",), shapes=shapes)
+
+    def test_producer_inverts_the_output_accesss_offsets(self):
+        # O[i+1] is written at the point i, so the address O[3] is produced at i = 2 and its chain has one step.
+        shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: 2 * a)
+        p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)})
+        self.assertEqual(p.producer(Word("O", (3,))), Point("O", (2,)))
+        self.assertEqual(p.words(Point("O", (2,))), (Word("I", (2,)), Word("O", (3,))))
+        with self.assertRaisesRegex(ValueError, "no update of O writes"):
+            p.producer(Word("O", (0,)))  # Never written: the address O[0] is no point's output.

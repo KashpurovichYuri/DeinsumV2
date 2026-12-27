@@ -108,7 +108,10 @@ def _consumers(program: Program, point: Point, result: Word) -> Iterator[Point]:
         for access in statement.operands:
             if access.name != result.array:
                 continue
-            fixed = dict(zip(access.axes, result.indices, strict=True))
+            # A reader fixes the coordinate of each axis it names to the address's coordinate less the access's offset.
+            fixed = {axis: index - offset for axis, index, offset in zip(access.axes, result.indices, access.offsets, strict=True)}
+            if any(not 0 <= coordinate < program.extents[axis] for axis, coordinate in fixed.items()):
+                continue  # The address lies outside what this access selects over the domain.
             choices = [(fixed[a],) if a in fixed else range(program.extents[a]) for a in program.axes[name]]
             for indices in product(*choices):
                 yield Point(name, indices)

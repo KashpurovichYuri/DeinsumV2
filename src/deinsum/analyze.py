@@ -499,7 +499,7 @@ def _analyze_group(
 
     A group holding a feature whose capacity term is not derived (``_underived``)
     is counted in no phase: the compulsory floor bounds it, its explanation
-    names the feature, and no tile or finite count is derived from its
+    names the features, and no tile or finite count is derived from its
     reference.
     """
     statements = tuple(program.statement(name) for name in group)
@@ -539,15 +539,19 @@ class _Feature:
 def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
     """Name the features of a group whose capacity term is not derived, one per statement and array they concern; ``()`` for a group without one.
 
-    A statement of other than two operands is one: the counts are derived
-    for two, with or without a function. A statement that updates its array
-    in place is another: its first step reads a word instead of creating one,
-    and no phase count has been derived for that. Every group holding the
-    statement has the feature, alone or with other statements.
+    A statement reading an array through an access with offsets is one: the
+    size of a translated projection is not derived. A statement of other
+    than two operands is another: the counts are derived for two, with or
+    without a function. A statement that updates its array in place is a
+    third: its first step reads a word instead of creating one, and no
+    phase count has been derived for that. Every group holding the statement
+    has its features, alone or with other statements.
     """
     features = []
     for name in group:
-        count = len(program.statement(name).operands)
+        statement = program.statement(name)
+        features.extend(_Feature(OFFSETS, array) for array in dict.fromkeys(a.name for a in statement.accesses if any(a.offsets)))
+        count = len(statement.operands)
         if count > 2:
             features.append(_Feature(SEVERAL_OPERANDS, name))
         elif count == 1:

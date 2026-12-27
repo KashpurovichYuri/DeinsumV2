@@ -1036,6 +1036,32 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertIn("No capacity term is derived for one operand (C), so no phase count is taken of C.", report.certificate.explanation)
         self.assertEqual(replay(single, {"A": [3, 5]}, 2, report.candidate_trace()).outputs, {"C": [4, 6]})
 
+    def test_a_statement_with_an_offset_access_claims_the_floor_and_names_the_offsets(self):
+        # C[i] = A[i] + A[i+1] over i < 2, A of stated shape (3,): two operands, but one access is shifted, and no
+        # capacity term is derived for an access with offsets. The floor reads A 3 and stores C 2, 5, and the
+        # selected order's fresh trace replays to the plain-loop result.
+        p = Program({"i": 2}, [Statement(output=Access("C", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))),
+                                           reduction="", function=lambda a, b: a + b)], ("C",), shapes={"A": (3,)})
+        for capacity in (3, p.total_words):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(p, capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (5, "compulsory floor", 5))
+                self.assertIn("No evaluated phase count covers every trace under this rule. No capacity term is derived for an access "
+                              "with offsets (A), so no phase count is taken of C.", report.certificate.explanation)
+                (group,) = report.groups
+                self.assertEqual((group.bound, group.tile), (None, None))
+                self.assertIn("Compulsory traffic only for C: an access with offsets (A), whose capacity term is not derived, so no "
+                              "phase count is taken.", group.explanation)
+                run = replay(p, {"A": [3, 5, 7]}, capacity, report.candidate_trace(), report.recomputation)
+                self.assertEqual(run.outputs, {"C": [8, 12]})
+        self.assertEqual(analyze_io(p, 2).candidate(), Infeasible(Point("C", (0,)), (Word("A", (0,)), Word("A", (1,)), Word("C", (0,)))))
+        # Several features of one statement are named in the spec's order: offsets, then the operands, then an update in place.
+        both = Program({"i": 2}, [Statement(output=Access("A", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,)), Access("A", "i")),
+                                        reduction="", function=lambda a, b, c: a + b + c)], ("A",), in_place=("A",), shapes={"A": (3,)})
+        report = analyze_io(both, 2)
+        self.assertIn("No capacity term is derived for an access with offsets (A), several operands (A) and an update in place (A), "
+                      "so no phase count is taken of A.", report.certificate.explanation)
+
     def test_a_two_operand_statement_with_a_function_is_counted_as_before(self):
         # C[i,j] = f(A[i,j], B[i,j]) is an assignment of two operands: counted under its own cover as any two-operand
         # statement is, with or without a function. A function that accumulates lists its output, which makes a

@@ -22,7 +22,7 @@ final store.
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from itertools import product
+from itertools import combinations, product
 from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
@@ -79,26 +79,66 @@ class Tensor:
         return prod(self.shape)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Access:
-    """Project a point (or extents) onto a tensor's ordered axes.
+    """Project a point (or extents) onto a tensor's ordered axes, one component of an access function vector.
 
     Labels select iteration coordinates for successive tensor dimensions.
     Different accesses to one tensor may use different labels, but must
     agree on its ordered shape (e.g. A[i,k] and A[k,j] in a matrix square).
+    ``offsets`` adds one integer to the selected coordinate of each tensor
+    dimension, as ``A[i+1]`` reads the word after the one ``A[i]`` selects;
+    no offsets is zero on every dimension, the access every declaration
+    without offsets uses. An offset that is not integral, or one per
+    dimension not given, is refused here, naming the rule. Whether the
+    translated access stays inside its array is ``Program``'s to check,
+    since the array's shape is its to state.
 
     >>> Access("T", "jk").coordinates(indices=(1, 2, 4), axes="ijk")
     (2, 4)
     >>> Access("T", "kj").coordinates(indices=(1, 2, 4), axes="ijk")
     (4, 2)
+    >>> Access("A", "it", offsets=(-1, 1)).coordinates(indices=(2, 3), axes="it")
+    (1, 4)
+    >>> Access("A", "i"), Access("A", "i", offsets=(0,)) == Access("A", "i")
+    (Access(name='A', axes='i'), True)
+    >>> Access("A", "it", offsets=(1,))
+    Traceback (most recent call last):
+      ...
+    ValueError: an access carries one integer offset per tensor dimension: A[it] has 2 dimensions and offsets (1,)
+    >>> Access("A", "i", offsets=(0.5,))
+    Traceback (most recent call last):
+      ...
+    ValueError: an access carries one integer offset per tensor dimension: A[i] has 1 dimension and offsets (0.5,)
     """
 
     name: str
     axes: str
+    offsets: tuple[int, ...] = ()  # One integer per tensor dimension; none is zero on each.
+
+    def __post_init__(self) -> None:
+        """Refuse an offset that is not an integer or not one per dimension, and spell no offsets as zeros."""
+        offsets = () if self.offsets is None else tuple(self.offsets)
+        dimensions = len(self.axes) if isinstance(self.axes, str) else None
+        if any(type(offset) is not int for offset in offsets) or dimensions is not None and len(offsets) not in (0, dimensions):
+            count = "?" if dimensions is None else f"{dimensions} dimension{'s' if dimensions != 1 else ''}"
+            raise ValueError(f"an access carries one integer offset per tensor dimension: {self.name}[{self.axes}] has "
+                             f"{count} and offsets {offsets}")
+        object.__setattr__(self, "offsets", offsets or (0,) * (dimensions or 0))
+
+    def __repr__(self) -> str:
+        """Spell the access as declared, leaving out offsets that are all zero."""
+        shown = f", offsets={self.offsets!r}" if any(self.offsets) else ""
+        return f"Access(name={self.name!r}, axes={self.axes!r}{shown})"
 
     def coordinates(self, indices: tuple[int, ...], axes: str) -> tuple[int, ...]:
-        """Select coordinates in the access's declared tensor-axis order."""
-        return tuple(indices[axes.index(axis)] for axis in self.axes)
+        """Select coordinates in the access's declared tensor-axis order, each with its offset added."""
+        return tuple(indices[axes.index(axis)] + offset for axis, offset in zip(self.axes, self.offsets))
+
+
+def _spelled(access: Access) -> str:
+    """Spell an access with its offsets as a subscript, such as ``A[i-1,t+1]`` or ``I[i]``."""
+    return f"{access.name}[{','.join(axis if not offset else f'{axis}{offset:+d}' for axis, offset in zip(access.axes, access.offsets))}]"
 
 
 @dataclass(frozen=True)
@@ -233,7 +273,12 @@ class Program:
     then updates in place, each address's first step reading the array's
     input value. ``updates_in_place`` answers whether a statement does, and
     ``readers_before`` maps the earlier statements reading that value to how
-    often each reads one address.
+    often each reads one address. ``shapes`` states the shape of an array
+    some access offsets, one positive extent per dimension; every access of
+    the array must lie inside it at every point of the domain, which the
+    bounds of the rectangular domain decide without a visit, and an access
+    that leaves it is refused by name. An array no access offsets has the
+    extents of its axes, and a stated shape for one must agree with them.
 
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
@@ -250,10 +295,15 @@ class Program:
     >>> outer_product = Program({"i": 2, "j": 3}, [outer], ("C",))
     >>> outer_product.inputs, outer_product.compulsory, outer_product.sources(Point("C", (1, 2)))
     (('a', 'b'), 11, (Word(array='a', indices=(1,)), Word(array='b', indices=(2,))))
+    >>> pair = Statement(output=Access("C", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
+    >>> shifted = Program({"i": 2}, [pair], ("C",), shapes={"A": (3,)})
+    >>> shifted.tensors["A"].shape, shifted.words(Point("C", (1,)))
+    ((3,), (Word(array='A', indices=(1,)), Word(array='A', indices=(2,)), Word(array='C', indices=(1,))))
     """
 
     def __init__(
         self, extents: Mapping[str, int], statements: Iterable[Statement], outputs: Iterable[str], *, in_place: Iterable[str] = (),
+        shapes: Mapping[str, tuple[int, ...]] | None = None,
     ):
         self.extents = MappingProxyType(dict(extents))
         if any(not isinstance(axis, str) or len(axis) != 1 or not axis.isalpha() or type(n) is not int or n < 1
@@ -273,6 +323,15 @@ class Program:
         declared = {a.name for s in statements for a in s.accesses}
         if not set(updated) <= declared:
             raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in declared)}, which no access declares")
+        stated = {} if shapes is None else dict(shapes)
+        for array, shape in stated.items():
+            if (not isinstance(shape, (tuple, list)) or not shape or any(type(n) is not int or n < 1 for n in shape)):
+                raise ValueError(f"stated shapes are positive integral extents per dimension, not {array}: {shape!r}")
+        stated = {array: tuple(shape) for array, shape in stated.items()}
+        if not set(stated) <= declared:
+            raise ValueError(f"shapes names {', '.join(repr(name) for name in stated if name not in declared)}, which no access declares")
+        # An array some access offsets has its shape stated by the caller; every other array takes the extents of its axes.
+        shifted = {a.name for s in statements for a in s.accesses if any(a.offsets)}
         if not set(updated) <= writers.keys():
             # Naming an array no statement writes would say nothing: every such array is an input already.
             raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in writers)}, which no statement "
@@ -301,10 +360,30 @@ class Program:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
                         or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
                     raise ValueError(f"invalid access {a} in {name}")
-                shape = tuple(self.extents[axis] for axis in a.axes)
+                derived = tuple(self.extents[axis] for axis in a.axes)
+                shape = derived
+                if a.name in stated:
+                    shape = stated[a.name]
+                    if len(shape) != len(a.axes):
+                        raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs {len(a.axes)} dimension"
+                                         f"{'s' if len(a.axes) != 1 else ''}, but the stated shape of {a.name} is {shape}")
+                    if a.name not in shifted and shape != derived:
+                        raise ValueError(f"stated shape {shape} of {a.name} disagrees with the shape {derived} its accesses' axes give")
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
                     raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
+                # Every access lies inside its array at every point of the rectangular domain: each coordinate runs
+                # over its axis's extent shifted by the offset, so the bounds settle it without a visit.
+                for axis, offset, n in zip(a.axes, a.offsets, shape):
+                    extent = self.extents[axis]
+                    if offset < 0:
+                        leaving = f"its {axis} coordinate reaches {offset} at {axis} = 0"
+                    elif extent + offset > n:
+                        leaving = f"its {axis} coordinate reaches {extent - 1 + offset} at {axis} = {extent - 1}"
+                    else:
+                        continue
+                    raise ValueError(f"access {_spelled(a)} leaves {a.name}: {leaving}, outside the shape {shape}" + (
+                        "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
             for a in s.operands:
                 reads[a.name][name] = reads[a.name].get(name, 0) + volume // tensors[a.name].size
             if self.updates_in_place(name):
@@ -474,6 +553,8 @@ class Program:
         """Identify the producer of a word's value at a zero-based reduction step.
 
         ``step=-1`` names the completed value that later statements may read.
+        The address is read back through the output access, its offsets
+        taken off, so an address no point of the statement writes has none.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> p = Program({"i": 2, "j": 3, "k": 5}, [h], ("h",))
@@ -485,12 +566,19 @@ class Program:
         Traceback (most recent call last):
         ...
         ValueError: no producer for Word(array='v', indices=(2,))
+        >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        >>> Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}).producer(Word("O", (3,)))  # O[i+1] is written at i = 2.
+        Point(statement='O', indices=(2,))
         """
         if word.array not in self.statements:
             raise ValueError(f"no producer for {word}")
         self.validate_word(word)
         s = self.statements[word.array]
-        coords = dict(zip(s.output.axes, word.indices, strict=True))
+        # The output access writes the address its selected coordinate gives with the offset added, so the point's
+        # coordinate is the address's less the offset.
+        coords = {axis: index - offset for axis, index, offset in zip(s.output.axes, word.indices, s.output.offsets)}
+        if any(not 0 <= coords[axis] < self.extents[axis] for axis in s.output.axes):
+            raise ValueError(f"no update of {word.array} writes {word}: the address is outside its output access")
         size = self.reduction_lengths[word.array]
         if step == -1:
             step = size - 1
@@ -667,11 +755,21 @@ class Program:
         """
         self.statement(name)
         axes = self.axes[name]
-        components = len(self.statements[name].accesses)
+        accesses = self.statements[name].accesses
+        components = len(accesses)
         best: tuple[Point, tuple[Word, ...]] | None = None
         # Every pattern of agreement among the coordinates appears with values below the number of axes: any partition of the
-        # axes into classes of equal coordinates that the extents allow can be numbered by its classes' least extents.
-        for coordinates in product(*(range(min(len(axes), self.extents[axis])) for axis in axes)):
+        # axes into classes of equal coordinates that the extents allow can be numbered by its classes' least extents. Where
+        # two components of one array name different axes on a dimension and differ in offset there, they agree when the two
+        # coordinates differ by that offset's difference, so the values near each such difference are visited too.
+        values = {axis: set(range(min(len(axes), self.extents[axis]))) for axis in axes}
+        for a, b in combinations(accesses, 2):
+            for axis_a, axis_b, offset_a, offset_b in zip(a.axes, b.axes, a.offsets, b.offsets):
+                difference = offset_b - offset_a
+                if a.name == b.name and axis_a != axis_b and difference:
+                    for axis in (axis_a, axis_b):
+                        values[axis] |= {difference + k for k in range(-len(axes), len(axes) + 1) if 0 <= difference + k < self.extents[axis]}
+        for coordinates in product(*(sorted(values[axis]) for axis in axes)):
             point = Point(name, coordinates)
             words = tuple(dict.fromkeys(self.words(point)))
             if best is None or len(words) > len(best[1]):

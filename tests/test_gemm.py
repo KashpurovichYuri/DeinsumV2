@@ -5,7 +5,7 @@ from math import factorial
 import unittest
 
 from deinsum import (
-    Access, Move, Replay, Word, emit_moves_for_grouped_updates, gemm, legal_orders, peak_histogram, replay,
+    Access, Move, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, gemm, legal_orders, peak_histogram, replay,
     tile_gemm_output,
 )
 
@@ -58,6 +58,17 @@ class GemmTests(unittest.TestCase):
         for right in (Access("A", "kj"), Access("T", "kk"), Access("T", "ij")):
             with self.subTest(right=right), self.assertRaises(ValueError):
                 gemm(2, 3, 5, right=right)
+
+    def test_the_tiler_refuses_a_shifted_or_functional_look_alike_of_gemm(self):
+        # The hand tiler was written for two unshifted operands accumulated in order: a shifted operand or a function
+        # makes a look-alike it refuses by name, before any move is emitted.
+        shifted = Statement(Access("A", "ik"), Access("B", "kj", offsets=(1, 0)), Access("C", "ij"), "k")
+        functional = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k",
+                               function=lambda a, b, previous: previous + a * b)
+        for statement, shapes in ((shifted, {"B": (6, 3)}), (functional, None)):
+            p = Program({"i": 2, "j": 3, "k": 5}, [statement], ("C",), shapes=shapes)
+            with self.subTest(statement=statement.operands), self.assertRaisesRegex(ValueError, "no offsets and no function"):
+                list(tile_gemm_output(p, 2))
 
     def test_replaying_all_tiny_orders_reproduces_the_lifetime_histogram(self):
         for right, values in [(Access("B", "kj"), [[5, 6], [7, 8]]), (self.right, [[5, 7], [6, 8]])]:
