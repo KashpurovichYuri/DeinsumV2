@@ -13,16 +13,15 @@ everywhere over it empties the projection; the rest, once only selected axes
 remain, name selected axes alone or nothing and become bounds on the latest
 axis each names. What remains is a ``Rule`` on the selected axes, which
 ``count`` counts. The same projection takes the intersection of the images of
-several accesses of one array: ``copies`` builds one copy of each access's
-statement's domain into one system, names each copy's axes apart and gives
-as conditions the equalities that make the copies agree in array
-coordinates. A condition that cannot be read as a bound on one axis raises
+several accesses of one array: ``concatenate`` builds one copy of each access's
+statement's domain into one system over the array's coordinates, every
+copy's bounds written in them, so that the copies select the same addresses. A condition that cannot be read as a bound on one axis raises
 ``ValueError``, and the caller counts by enumeration instead. Only ``model``
 imports this module.
 
 >>> from deinsum._domain_count import count
 >>> from deinsum._domain_rules import parse_rule
->>> from deinsum._domain_image import copies, projection
+>>> from deinsum._domain_image import concatenate, projection
 >>> trmm = parse_rule("C", "ijk", "ijk", {"i": 1000, "j": 1000, "k": 1000}, (("k", (0, "i+1")),))
 >>> count(projection(trmm, (0, 2))), count(projection(trmm, (1, 2))), count(projection(trmm, (0, 1)))  # A's triangle, B and C whole.
 (500500, 1000000, 1000000)
@@ -33,8 +32,6 @@ imports this module.
 """
 
 from collections.abc import Sequence
-from itertools import combinations
-
 from ._domain_count import as_bound
 from ._domain_rules import Affine, Bound, Rule, intervals
 
@@ -62,6 +59,8 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     >>> a.axes, [tuple(b.text for b in bounds) for bounds in a.upper], count(a)
     (('i', 'k'), [('i < 4',), ('k < 4', 'k <= i')], 10)
     """
+    if rule.empty:
+        return None
     order = sorted(selected)
     ranks = {position: rank for rank, position in enumerate(order)}
     n = len(rule.axes)
@@ -117,64 +116,78 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     return Rule(rule.name if name is None else name, axes, extents, tuple(lower), tuple(upper), intervals(lower, upper, extents), True)
 
 
-def copies(
-    rules: Sequence[Rule], selections: Sequence[Sequence[int]], offsets: Sequence[Sequence[int]], name: str,
-) -> tuple[Rule, list[int], list[Affine]]:
-    """Concatenate one copy of each domain into one system, naming each copy's axes apart, and equate the copies' selected coordinates in array coordinates.
+def concatenate(
+    rules: Sequence[Rule], selections: Sequence[Sequence[int]], offsets: Sequence[Sequence[int]], shape: Sequence[int], name: str,
+) -> tuple[Rule, list[Affine]]:
+    """Build the system whose projection onto an array's coordinates counts the addresses in the intersection of several accesses' images of the array.
 
-    ``selections`` and ``offsets`` give, per copy, the position in its
-    domain of the axis each tensor dimension selects, and the access's
-    offset on that dimension. The copies' axes follow one another in the
-    system, each named for its copy where there are several, and a copy's
-    bounds keep their axes. Answer the system, the selected positions in
-    loop order and the conditions that make every pair of copies agree in
-    array coordinates, each equality as the condition ``g >= 0`` and its
-    negation; projecting the system onto the selected positions counts the
-    addresses the accesses' images share.
+    ``selections`` and ``offsets`` give, per copy of a domain, the position
+    in it of the axis each tensor dimension selects and the access's offset
+    on that dimension, and ``shape`` the array's. The system's first axes
+    are the array's coordinates, one per dimension, cut to the shape; each
+    copy follows with the axes its access leaves free, its bounds written
+    over the array's coordinates, less the offsets, where they named a
+    selected axis, so that every copy selects the same address. Answer the
+    system and the conditions, one per bound of a selected axis, that keep
+    each copy's selected coordinates inside its domain; projecting the
+    system onto the array's coordinates counts what the images share.
 
     >>> from deinsum._domain_count import count
     >>> from deinsum._domain_rules import parse_rule
     >>> trmm = parse_rule("C", "ijk", "ijk", {"i": 4, "j": 4, "k": 4}, (("k", (0, "i+1")),))
-    >>> system, selected, conditions = copies((trmm, trmm), ((0, 2), (2, 0)), ((0, 0), (0, 0)), "A")
-    >>> system.axes, selected, len(conditions)  # A[i,k] and A[k,i], two copies of the triangular domain.
-    (('i_1', 'j_1', 'k_1', 'i_2', 'j_2', 'k_2'), [0, 2, 3, 5], 4)
-    >>> projected = projection(system, selected, conditions, "A")
-    >>> count(projected)  # The lower and the upper triangle share the diagonal: four addresses.
+    >>> system, conditions = concatenate((trmm, trmm), ((0, 2), (2, 0)), ((0, 0), (0, 0)), (4, 4), "A")
+    >>> system.axes, len(conditions)  # A[i,k] and A[k,i]: the array's two coordinates, then each copy's free axis j; twelve conditions, three per selected axis.
+    (('A0', 'A1', 'j_1', 'j_2'), 12)
+    >>> count(projection(system, (0, 1), conditions, "A"))  # The lower and the upper triangle share the diagonal: four addresses.
     4
     """
-    starts = [0]
-    for rule in rules[:-1]:
-        starts.append(starts[-1] + len(rule.axes))
-    total = starts[-1] + len(rules[-1].axes)
-    names: list[str] = []
-    extents: list[int] = []
-    lower: list[tuple[Bound, ...]] = []
-    upper: list[tuple[Bound, ...]] = []
-    boxes: list[tuple[int, int]] = []
-    selected: list[int] = []
-    for copy, (rule, start) in enumerate(zip(rules, starts)):
-        suffix = f"_{copy + 1}" if len(rules) > 1 else ""
-        names += [axis + suffix for axis in rule.axes]
-        extents += rule.extents
-        lower += [tuple(Bound(_widened(bound.value, start, total), bound.text) for bound in bounds) for bounds in rule.lower]
-        upper += [tuple(Bound(_widened(bound.value, start, total), bound.text) for bound in bounds) for bounds in rule.upper]
-        boxes += rule.intervals
-        selected += [start + position for position in selections[copy]]
+    rank = len(shape)
+    placements: list[list[int | None]] = []  # Per copy, the system's position of each of its axes; None for a selected one, which the array's coordinate stands for.
+    total = rank
+    for rule, selection in zip(rules, selections):
+        placement: list[int | None] = []
+        for position in range(len(rule.axes)):
+            if position in selection:
+                placement.append(None)
+            else:
+                placement.append(total)
+                total += 1
+        placements.append(placement)
+
+    def placed(value: Affine, copy: int) -> Affine:
+        """Write a function of one copy's axes over the system's, a selected coordinate standing for the array's less the offset."""
+        terms = [0] * total
+        constant = value.constant
+        for position, coefficient in enumerate(value.terms):
+            if not coefficient:
+                continue
+            if placements[copy][position] is None:
+                dimension = selections[copy].index(position)
+                terms[dimension] += coefficient
+                constant -= coefficient * offsets[copy][dimension]
+            else:
+                terms[placements[copy][position]] = coefficient
+        return Affine(constant, tuple(terms))
+
+    names = [f"{name}{dimension}" for dimension in range(rank)]
+    extents = list(shape)
+    lower = [[Bound(Affine(0, _unit(dimension, total)), f"{names[dimension]} >= 0")] for dimension in range(rank)]
+    upper = [[Bound(Affine(extent - 1, _unit(dimension, total)), f"{names[dimension]} < {extent}")] for dimension, extent in enumerate(shape)]
     conditions: list[Affine] = []
-    for a, b in combinations(range(len(rules)), 2):
-        for position_a, offset_a, position_b, offset_b in zip(selections[a], offsets[a], selections[b], offsets[b]):
-            terms = [0] * total
-            terms[starts[a] + position_a] = 1
-            terms[starts[b] + position_b] = -1
-            equal = Affine(offset_a - offset_b, tuple(terms))
-            conditions += [equal, -equal]
-    system = Rule(name, tuple(names), tuple(extents), tuple(lower), tuple(upper), tuple(boxes), True)
-    return system, sorted(selected), conditions
-
-
-def _widened(value: Affine, start: int, total: int) -> Affine:
-    """Place a function of one copy's axes among ``total`` axes, starting at ``start``."""
-    return Affine(value.constant, (0,) * start + value.terms + (0,) * (total - start - len(value.terms)))
+    for copy, rule in enumerate(rules):
+        suffix = f"_{copy + 1}" if len(rules) > 1 else ""
+        for position, axis in enumerate(rule.axes):
+            if placements[copy][position] is not None:
+                names.append(axis + suffix)
+                extents.append(rule.extents[position])
+                lower.append(tuple(Bound(placed(bound.value, copy), bound.text) for bound in rule.lower[position]))
+                upper.append(tuple(Bound(placed(bound.value, copy), bound.text) for bound in rule.upper[position]))
+            else:
+                coordinate = Affine(-offsets[copy][selections[copy].index(position)], _unit(selections[copy].index(position), total))
+                conditions += [coordinate - placed(bound.value, copy) for bound in rule.lower[position]]
+                conditions += [placed(bound.value, copy) - coordinate for bound in rule.upper[position]]
+    system = Rule(name, tuple(names), tuple(extents), tuple(lower), tuple(upper), intervals(lower, upper, extents), True)
+    return system, conditions
 
 
 def _unit(position: int, n: int) -> tuple[int, ...]:

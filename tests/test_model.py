@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from itertools import islice, product
+from math import prod
 import re
 from time import perf_counter
 from random import Random
@@ -846,6 +847,45 @@ def nest_points(axes, extents, bounds):
     return points
 
 
+def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
+    """Apply the floor's rule address by address to a program whose statements run over ``extents`` in their binding order.
+
+    Each statement's points are its nest's by plain loops, and ``shapes``
+    states an array's shape where the declaration does, another having the
+    extents of the first access's axes. An address of an input is charged
+    when a reader declared before its writer reads it, when the writer's
+    first step reads it, it accumulating, or when a later reader reads an
+    address no update writes; an address of an output is charged when an
+    update writes it, or always where the output is fresh.
+    """
+    loop = "".join(extents)
+    order = {name: position for position, name in enumerate(statements)}
+    points = {name: nest_points(loop, extents, dict(statement.bounds)) for name, statement in statements.items()}
+    arrays = {access.name for statement in statements.values() for access in statement.accesses}
+    read = {(reader, array): {selected_address(q, loop, access) for q in points[reader] for access in statements[reader].operands if access.name == array}
+            for reader in statements for array in arrays}
+    written = {name: {selected_address(q, loop, statement.output) for q in points[name]} for name, statement in statements.items()}
+    total = 0
+    for array in arrays:
+        first = next(a for s in statements.values() for a in s.accesses if a.name == array)
+        shape = tuple(shapes.get(array, tuple(extents[axis] for axis in first.axes)))
+        if array not in statements or array in in_place:
+            writer = statements.get(array)
+            for index in product(*(range(n) for n in shape)):
+                before = any(index in read[reader, array] for reader in statements if order[reader] < order.get(array, len(order)))
+                later = any(index in read[reader, array] for reader in statements if reader == array or order[reader] > order.get(array, -1))
+                w = writer is not None and index in written[array]
+                total += before or (w and writer.accumulates) or (later and not w and not before)
+        if array in outputs:
+            total += len(written[array]) if array in in_place else prod(shape)
+    return total
+
+
+def selected_address(point, axes, access):
+    """Give the address an access selects at a point over ``axes``: each selected coordinate with its offset added."""
+    return tuple(point[axes.index(axis)] + offset for axis, offset in zip(access.axes, access.offsets))
+
+
 def random_bound(random, outer, axes):
     """Spell a random bound: signed outer axes, an extent of any axis and a constant that often falls outside the extent's range."""
     parts = [sign + axis for axis in outer if random.random() < 0.4 and (sign := random.choice("+-"))]
@@ -1038,6 +1078,11 @@ class RuledChainTests(unittest.TestCase):
         later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
         q = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
         self.assertEqual((q.sources(Point("t", (0,)))[0], q.sources(Point("t", (5,)))[0]), (Word("s", (0,)), Point("s", (5, 2))))  # s[5] sums j < 3.
+        # The image is compared with the size first, and only where they differ is the first unwritten address looked for:
+        # here the last row of a fresh square that a rule leaves out, C[2,0] and not C[0,0].
+        rows = Statement(Access("a", "ik"), Access("b", "kj"), Access("C", "ij"), "k", bounds={"i": (0, "I-1")})
+        with self.assertRaisesRegex(ValueError, r"no update of C writes C\[2,0\]: no point of the ruled domain selects it through C\[i,j\]"):
+            Program({"i": 3, "j": 3, "k": 3}, [rows], ("C",))
 
 
 def three_tap(n, **options):
@@ -1181,18 +1226,88 @@ class RuledImageTests(unittest.TestCase):
                 refused += any(not p.image_size("s", a).formula for a in operands)
         self.assertLess(refused, checked // 10)
 
-    def test_trmms_three_images_at_a_thousand_are_counts_taken_in_milliseconds(self):
-        # A's triangle m(m+1)/2, and B and C whole, mn each: the elimination costs what the bounds are worth, not what
-        # the extents are, where enumerating A's half a million addresses took seconds. Declared in place so that the
-        # construction's fresh-output check, which still enumerates, stays out of the measurement.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 1000, "j": 1000, "k": 1000}, [trmm], ("C",), in_place=("C",))
+    def test_trmm_at_a_thousand_constructs_states_its_floor_and_takes_its_images_in_milliseconds(self):
+        # Construction checks the fresh output by its image and the floor counts the images, so each costs what the bounds are
+        # worth and not what the extents are, where enumerating A's half a million addresses took seconds: A's triangle
+        # m(m+1)/2, B and C whole, mn each, the floor their sum with nothing enumerated.
+        started = perf_counter()
+        p = trmm(1000, 1000)
+        constructed = perf_counter() - started
+        taken = []
         for access, closed in zip(p.statements["C"].accesses, (1000 * 1001 // 2, 10**6, 10**6)):
-            with self.subTest(access=access):
-                started = perf_counter()
-                size = p.image_size("C", access)
-                self.assertEqual(size, ImageSize(closed, True))
-                self.assertLess(perf_counter() - started, 0.1)
+            started = perf_counter()
+            taken.append(p.image_size("C", access) == ImageSize(closed, True))
+            self.assertLess(perf_counter() - started, 0.1)
+        started = perf_counter()
+        floor = p.compulsory
+        stated = perf_counter() - started
+        self.assertEqual((all(taken), floor, p.enumerated_images), (True, 1000 * 1001 // 2 + 2 * 10**6, ()))
+        self.assertLess(max(constructed, stated), 0.1)
+
+    def test_a_floor_beyond_the_budget_of_terms_is_still_exact_by_visiting_the_addresses(self):
+        # a[i,j] += Σₖ a[i,j+k] over nine shifted accesses, in place over i < I-1: the later reads' images with the
+        # written one make nine groups, whose union of pairwise intersections splits into more terms than the budget
+        # allows, so the array's addresses are visited instead and the same rule decides each: exact, and quick at
+        # this size where the counts would not be. Nothing is claimed about a large array of this shape.
+        shifted = tuple(Access("a", "ij", offsets=(0, k)) for k in range(9))
+        statement = Statement(output=Access("a", "ij"), operands=(*shifted, Access("a", "ij")), reduction="",
+                              function=lambda *values: sum(values), bounds={"i": (0, "I-1")})
+        extents = {"i": 3, "j": 3}
+        p = Program(extents, [statement], ("a",), in_place=("a",), shapes={"a": (3, 11)})
+        started = perf_counter()
+        self.assertEqual(p.compulsory, floor_by_rule({"a": statement}, extents, ("a",), ("a",), {"a": (3, 11)}))
+        self.assertLess(perf_counter() - started, 1.0)
+
+    def test_a_triangular_syrk_reads_its_matrix_once_through_two_accesses(self):
+        # C[i,j] += A[i,k]·A[j,k] over j <= i, C updated in place: each access of A covers the whole square, i being free to
+        # take max(j, k), so their union is A once, N², found by inclusion and exclusion over the two images and their
+        # intersection, each a count on copies of the domain; C's triangle is read at its first step and stored, N(N+1).
+        syrk = Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k", bounds={"j": (0, "i+1")})
+        for n in (4, 6):
+            p = Program({"i": n, "j": n, "k": n}, [syrk], ("C",), in_place=("C",))
+            with self.subTest(n=n):
+                self.assertEqual((p.compulsory, p.enumerated_images), (n * n + n * (n + 1), ()))
+                self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)).traffic, p.compulsory)
+
+    def test_on_random_programs_reading_one_array_through_several_accesses_the_floor_is_the_rule_applied_address_by_address(self):
+        # One square array a is read through two or three accesses of one ruled statement, the same selection twice or
+        # different ones, by a rectangular and a ruled statement, and updated in place off its diagonal by a ruled statement
+        # that reads it through another access; readers are declared before and after the writer. The independent reference
+        # lists each statement's nest by plain loops and applies the floor's rule address by address to every array. The floor
+        # is that count, each union and difference of images being inclusion and exclusion over intersections counted on
+        # copies of the domains, and statement order's replayed traffic is at least the floor.
+        random = Random(23)
+        checked = 0
+        while checked < 300:
+            n = random.randint(1, 4)
+            extents = {"i": n, "j": n}
+            reads = [Access("a", random.choice(("ij", "ji"))) for _ in range(random.randint(2, 3))]
+            bounds = {axis: tuple(random_bound(random, outer, "ij") for _ in range(2)) for axis, outer in (("i", ""), ("j", "i")) if random.random() < 0.8}
+            ruled = (Statement(reads[0], reads[1], Access("s", "i"), "j", bounds=bounds) if len(reads) == 2
+                     else Statement(output=Access("s", "i"), operands=tuple(reads), reduction="j", bounds=bounds))
+            members = {"s": ruled}
+            if random.random() < 0.6:
+                window = {"j": (0, random.choice(("i+1", "i+2", "I", "J", "2")))} if random.random() < 0.5 else None
+                members["r"] = Statement(Access("a", "ij"), Access("u", "j"), Access("r", "i"), "j", bounds=window)
+            if random.random() < 0.6:
+                members["w"] = Statement(Access("a", "ji"), Access("c", ""), Access("a", "ij"), "",
+                                         bounds={"j": (0, "i"), "i": tuple(random_bound(random, "", "ij") for _ in range(2))})
+            if "w" in members and random.random() < 0.7:
+                members["t"] = Statement(Access("a", "ij"), Access("d", "j"), Access("t", "i"), "j")
+            before = [name for name in ("r", "s") if name in members]
+            random.shuffle(before)
+            names = [*before, *(["w"] if "w" in members else []), *(["t"] if "t" in members else [])]
+            statements = {members[name].output.name: members[name] for name in names}
+            in_place = ("s", "a") if "w" in members else ("s",)
+            outputs = tuple(members[name].output.name for name in names)
+            try:
+                p = Program(extents, list(statements.values()), outputs, in_place=in_place)
+            except ValueError:
+                continue  # A rule whose bounds cannot be ordered: the declaration is refused, nothing is claimed of it.
+            checked += 1
+            with self.subTest(names=names, extents=extents, bounds={name: statement.bounds for name, statement in statements.items()}):
+                self.assertEqual(p.compulsory, floor_by_rule(statements, extents, outputs, in_place))
+                self.assertLessEqual(p.compulsory, replay(p, None, p.total_words, trace_in_statement_order(p)).traffic)
 
     def test_a_projection_refused_on_two_axes_is_enumerated_exactly_and_the_access_is_listed(self):
         # s runs from p+o-2 with o from p: eliminating o against the upper bound it gives s leaves s-2p+2 >= 0, which

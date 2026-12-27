@@ -57,8 +57,22 @@ class Condition:
     bounds: tuple[str, str] | None = None
 
 
+class Budget:
+    """Cap the cases a summation may split into, for a caller that has another way to its answer where the cap is reached."""
+
+    def __init__(self, cases: int):
+        self.cases = cases  # The cases still allowed, across the calls that share the budget.
+
+    def spend(self, cases: int) -> None:
+        """Take cases from the budget and refuse where fewer remain."""
+        self.cases -= cases
+        if self.cases < 0:
+            raise ValueError("the count splits into more cases than its budget allows")
+
+
 def count(
     rule: Rule, lower: Sequence[tuple[int, Bound]] = (), upper: Sequence[tuple[int, Bound]] = (), conditions: Sequence[Condition] = (),
+    budget: Budget | None = None,
 ) -> int:
     """Count the integer points of a ruled domain under further inclusive bounds and conditions, exactly and without visiting them.
 
@@ -70,7 +84,9 @@ def count(
     dropped, and one whose sign the bounding box leaves open is read as a
     bound on the latest axis it names. The count is exact: every accepted
     domain's points are summed once. A condition that cannot be read raises
-    ``ValueError`` naming the two bounds whose order it decides.
+    ``ValueError`` naming the two bounds whose order it decides; so does a
+    ``budget`` the cases of a level exhaust, which bounds the work on a
+    system of many copies where a caller can count otherwise.
     """
     n = len(rule.axes)
     lows = [list(bounds) for bounds in rule.lower]
@@ -134,7 +150,11 @@ def count(
                             carried.append(Condition(value, pair))
                     if not dead:
                         following.append((tuple(carried), _summed(poly, level, n, low.value, high.value)))
+                        if budget is not None and len(following) > budget.cases:
+                            raise ValueError(f"cannot count {rule.name}: a level splits into more cases than the budget of {budget.cases} allows")
         cases = following
+        if budget is not None:
+            budget.cases -= len(following)
     total = Fraction(0)
     for held, poly in cases:
         if all(condition.value.constant >= 0 for condition in held):  # Every condition is constant once the outermost axis is summed.

@@ -32,8 +32,8 @@ from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from ._domain_count import count
-from ._domain_image import projection
+from ._domain_count import Budget, count
+from ._domain_image import concatenate, projection
 from ._domain_rules import Affine, Bound, parse_rule
 
 
@@ -275,6 +275,10 @@ def _rule(bounds):
     except TypeError:
         raise ValueError(f"bounds maps each axis of the statement to a pair (lower, upper), not {bounds!r}") from None
     return pairs
+
+
+_CASES = 5000  # The cases the intersections of one array's images may split into, in all, before the array's addresses are visited instead.
+_TERMS = 255  # The most terms a union of images is split into by inclusion and exclusion: eight groups of accesses.
 
 
 def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed: Sequence[tuple[range, ...]] = ()) -> int:
@@ -657,6 +661,7 @@ class Program:
         self._chains: dict[Word, int] = {}  # The length of each address's chain, as it is asked for.
         self._steps: dict[Point, int] = {}  # The position of each update in its chain, as it is asked for.
         self._images: dict[tuple[str, Access], ImageSize] = {}  # The image of each access of a ruled statement, as it is asked for.
+        self._shared_images: dict[frozenset[tuple[str, Access]], int] = {}  # The addresses each set of accesses of one array share, as it is asked for.
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
         self.uses_per_word = MappingProxyType(uniform)
@@ -681,14 +686,18 @@ class Program:
     def _require_fresh_output(self, statement: Statement) -> None:
         """Refuse a fresh output of a ruled statement that leaves an address unwritten, naming the first in index order.
 
-        Each address of the array is read back through the output access and
-        kept when some point of the ruled domain selects it, which a search
-        over the other axes decides exactly. Every address of a fresh array
-        must be written by some update; an array updated in place keeps its
+        The output's image (``image_size``) is compared with the array's
+        size; where they differ, each address is read back through the
+        output access, from the first, and kept when some point of the ruled
+        domain selects it, which a search over the other axes decides
+        exactly, until one is not. Every address of a fresh array must be
+        written by some update; an array updated in place keeps its
         unwritten addresses at their input value.
         """
         output = statement.output
         name, rule = output.name, self._rules[statement.output.name]
+        if self.image_size(name, output).addresses == self.tensors[name].size:
+            return
         for indices in product(*(range(n) for n in self.tensors[name].shape)):
             if not self._selects(rule, output, indices):
                 raise ValueError(f"no update of {name} writes {_address(Word(name, indices))}: no point of the ruled domain selects it "
@@ -715,12 +724,13 @@ class Program:
         overwrites unread. Each address of a final output that its statement
         writes costs a store, so one updated in place leaves its unwritten
         addresses in slow memory. Intermediates are charged nothing. Every
-        count is exact over rectangular and ruled domains and visits no
-        update: a rectangular domain gives boxes whose unions and
-        differences are counted by box arithmetic, and where a ruled
-        statement reads or writes an array, each address of the array is
-        kept when a search over the axes a read leaves free finds a point of
-        the domain selecting it (``image_size``). Where arrays are read and
+        count is exact and visits no update: over rectangular domains the
+        images are boxes and their unions and differences are box
+        arithmetic, and where a ruled statement reads or writes an array,
+        each image is the projection of its domain (``image_size``), their
+        unions and differences inclusion and exclusion over intersections
+        counted on copies of the domains; only where one of these counts is
+        refused are the array's addresses visited. Where arrays are read and
         written whole it is the sum of the inputs' and outputs' sizes.
 
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
@@ -822,15 +832,19 @@ class Program:
         version 0 only at an address no update writes. So the addresses read
         first are the earlier reads' images with the written image where the
         statement accumulates, and the later reads' images outside the
-        written image and the earlier ones, each union counted once. Over
-        rectangular domains the images are boxes and the unions and
-        differences are box arithmetic; where a ruled statement reads or
-        writes the array, each address of the array is kept by the same rule
-        with ``image_size``'s membership deciding each image.
+        written image and the earlier ones. Where every statement concerned
+        is rectangular the images are boxes and the unions and differences
+        are box arithmetic; otherwise each image is an access's
+        (``image_size``), each union is inclusion and exclusion over its
+        images, and each intersection is one count over a copy of each
+        access's domain per access, the copies made to agree in array
+        coordinates (``_shared``). Where any of these counts is refused the
+        array's addresses are visited instead and the same rule decides
+        each, exact either way.
         """
         shape = self.tensors[name].shape
-        images = tuple((statement.output.name, access) for statement in self.statements.values()
-                       for access in statement.operands if access.name == name)
+        images = tuple(dict.fromkeys((statement.output.name, access) for statement in self.statements.values()
+                                     for access in statement.operands if access.name == name))
         writer = self.statements.get(name)
         if name not in self._ruled and all(reader not in self._ruled for reader, _ in images):
             boxes = [(reader, self._image(access)) for reader, access in images]
@@ -841,9 +855,55 @@ class Program:
             later = [image for reader, image in boxes if not self.precedes(reader, name)]
             first = [*before, written] if writer.accumulates else before
             return _box_size(shape, first) + _box_size(shape, later, [*before, written])
+        try:
+            return self._counted_reads(images, writer, Budget(_CASES))
+        except ValueError:
+            return self._visited_reads(name, images, writer)
 
+    def _counted_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None, budget: Budget) -> int:
+        """Count an array's addresses read at version 0 from the images of its reads: the unions and the difference by inclusion and exclusion, each intersection a count sharing the budget of cases; refuse where one is or the budget is spent."""
+        if writer is None:
+            return self._united(([image] for image in images), budget)
+        written = (writer.output.name, writer.output)
+        before = [image for image in images if self.precedes(image[0], writer.output.name)]
+        later = [image for image in images if not self.precedes(image[0], writer.output.name)]
+        first = [*before, written] if writer.accumulates else before
+        # A later reader of a written address sees a later version: what it adds is its image outside the written one and the earlier reads'.
+        return (self._united(([image] for image in first), budget) + self._united(([image] for image in later), budget)
+                - self._united(([late, early] for late in later for early in [*before, written]), budget))
+
+    def _united(self, groups: Iterable[Sequence[tuple[str, Access]]], budget: Budget) -> int:
+        """Count the addresses in some group's intersection of images by inclusion and exclusion over the groups, each intersection counted once; refuse where the terms are more than the budget of terms."""
+        groups = tuple(tuple(group) for group in groups)
+        if 2 ** len(groups) - 1 > _TERMS:
+            raise ValueError(f"the union of {len(groups)} groups of images splits into more terms than {_TERMS}")
+        total = 0
+        for size in range(1, len(groups) + 1):
+            for chosen in combinations(range(len(groups)), size):
+                total += (-1) ** (size + 1) * self._shared(frozenset(image for group in chosen for image in groups[group]), budget)
+        return total
+
+    def _shared(self, accesses: frozenset[tuple[str, Access]], budget: Budget) -> int:
+        """Count the addresses in the intersection of the images of several accesses of one array, once per set of accesses."""
+        if accesses not in self._shared_images:
+            declared = tuple(self.statements)
+            ordered = sorted(accesses, key=lambda image: (declared.index(image[0]), self.statements[image[0]].accesses.index(image[1])))
+            self._shared_images[accesses] = self._intersection(ordered, budget)
+        return self._shared_images[accesses]
+
+    def _intersection(self, copies: Sequence[tuple[str, Access]], budget: Budget) -> int:
+        """Count the addresses several accesses of one array share: one copy of each access's statement's domain per access, built over the array's coordinates so that every copy selects the same address, with every other axis eliminated and what remains counted; refuse where either is."""
+        rules = [self._rules[reader] for reader, _ in copies]
+        selections = [[rule.axes.index(axis) for axis in access.axes] for rule, (_, access) in zip(rules, copies)]
+        shape = self.tensors[copies[0][1].name].shape
+        system, conditions = concatenate(rules, selections, [access.offsets for _, access in copies], shape, copies[0][1].name)
+        projected = projection(system, range(len(shape)), conditions, copies[0][1].name)
+        return 0 if projected is None else count(projected, budget=budget)
+
+    def _visited_reads(self, name: str, images: Sequence[tuple[str, Access]], writer: Statement | None) -> int:
+        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule, through each read's fibre."""
         read = 0
-        for address in product(*(range(n) for n in shape)):
+        for address in product(*(range(n) for n in self.tensors[name].shape)):
             if writer is None:
                 read += any(self._selects(self._rules[reader], access, address) for reader, access in images)
                 continue
