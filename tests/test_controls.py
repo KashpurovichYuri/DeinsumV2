@@ -5,8 +5,9 @@ from pathlib import Path
 import unittest
 
 from deinsum import (
-    Access, Candidate, Infeasible, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
-    st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, trace_in_statement_order, two_mm,
+    Access, BoxOrder, BoxSequence, Candidate, Infeasible, Miss, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain,
+    fixed_tap_filter, replay, ri_tk, st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, trace_in_statement_order,
+    two_mm,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -305,8 +306,10 @@ class SymmTests(unittest.TestCase):
         # column and holds at most 8, first at (0, 1, 0): B[0..2,0], B[0,1], A[0,0..2] and C[0,1]. From (0, 1, 2) on every
         # B stays resident to the end, so a later row i holds most after the load of A[i,2], before (i, 0, 2), with C[i,0]
         # still resident: 6 + 3 + 1, 10, first reached at the load of A[1,2]; (i, 1, 0) ties, with A[i,0..2] and C[i,1]
-        # for A[i,0] leaves right after it. The last row holds at most 9, B[0,0] and B[1,0] having left at (2, 0, 0) and
-        # (2, 0, 1). Reads: A 9 and B 6, each once, 15. Writes: C 6. Updates 18.
+        # for A[i,0] leaves right after it. The last row holds at most 8, as the first: at (2, 0, 0) every B, A[2,0] and
+        # C[2,0]; through (2, 0, 2) each B[k,0] leaves right after its last read as A[2,k] arrives, and (2, 1, 0) holds
+        # 7 with the three A of the row, the three B of column 1 and C[2,1]. So the rows hold 8, 10 and 8.
+        # Reads: A 9 and B 6, each once, 15. Writes: C 6. Updates 18.
         p = symm(3, 2)
         inputs, outputs = symm_reference(3, 2)
         self.assertEqual(inputs["A"], [list(column) for column in zip(*inputs["A"])])  # The reference's A is symmetric.
@@ -398,24 +401,29 @@ class ControlTests(unittest.TestCase):
         # statement whole or in lines, and its shortest line holds four (J 1, K 2 and one X), so the chain is
         # taken at four. At X=6 two updates of Z's 385 fill 192 full phases of 2 marks, 384 less 35 for
         # creating Y, 349, which no other budget exceeds. SYMM's C is a final output, so its 18 updates fill 8
-        # full phases of two at X=6 with no artificial charge: 24 marks. The fallback fits none of these capacities, so the
-        # candidate is the replayed trace the bound is compared with.
-        for name, p, capacity, statement, bound in [
-            ("two_mm", two_mm(2, 3, 5, 7), 3, "C", 92),
-            ("three_mm", three_mm(2, 3, 4, 5, 7), 3, "C", 92),
-            ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), 4, "Z", 349),
-            ("ri_tk", ri_tk(2, 3, 5, 7), 3, "B", 270),
-            ("syrk", syrk(5, 3), 3, "C", 25),
-            ("symm", symm(3, 2), 3, "C", 24),
+        # full phases of two at X=6 with no artificial charge: 24 marks. The fallback fits none of these capacities, so
+        # the replayed trace is the family's selection at each, written here from its label and replayed directly rather
+        # than selected by scanning the family, which ``papers/notes/capacities_above_the_floor.py`` does once: every
+        # member boxed update by update, since a box holds one update's words where a whole statement reads across.
+        # The §II chain keeps X whole, its statement fitting four (J 1, K 2 and one X), and boxes Y by i 1, a 2 (one T,
+        # one X and the two Y of the slab) and Z by i 1, l 2.
+        for name, p, capacity, statement, bound, witness in [
+            ("two_mm", two_mm(2, 3, 5, 7), 3, "C", 92, BoxSequence((BoxOrder("X", {"i": 1, "k": 1}), BoxOrder("C", {"i": 1, "l": 1})))),
+            ("three_mm", three_mm(2, 3, 4, 5, 7), 3, "C", 92,
+             BoxSequence((BoxOrder("X", {"i": 1, "k": 1}), BoxOrder("Y", {"i": 1, "l": 1}), BoxOrder("C", {"i": 1, "m": 1})))),
+            ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), 4, "Z", 349, BoxSequence((BoxOrder("Y", {"i": 1, "a": 2}), BoxOrder("Z", {"i": 1, "l": 2})))),
+            ("ri_tk", ri_tk(2, 3, 5, 7), 3, "B", 270, BoxSequence((BoxOrder("B", {"m": 1, "i": 1, "p": 1}), BoxOrder("K", {"m": 1, "n": 1})))),
+            ("syrk", syrk(5, 3), 3, "C", 25, BoxOrder("C", {"i": 1, "j": 1})),
+            ("symm", symm(3, 2), 3, "C", 24, BoxOrder("C", {"i": 1, "j": 1})),
         ]:
             with self.subTest(control=name, capacity=capacity):
                 report = analyze_io(p, capacity, recomputation=False)
                 self.assertEqual((report.lower_bound, report.certificate.claimed), (bound, f"phase count of {statement}"))
                 self.assertGreater(report.lower_bound, p.compulsory)
                 self.assertTrue(names_its_proof(report))
-                fallback = report.fallback
-                replayed = fallback.counted.traffic if isinstance(fallback, Candidate) else report.candidate().counted.traffic
-                self.assertLessEqual(report.lower_bound, replayed)
+                self.assertIsInstance(report.fallback, Miss)
+                replayed = replay(p, None, capacity, witness.trace(p), recomputation=False)
+                self.assertLessEqual(report.lower_bound, replayed.traffic)
 
     def test_readme_names_every_published_declaration_in_its_section(self):
         section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
