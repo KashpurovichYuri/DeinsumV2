@@ -23,7 +23,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 ## Verification
 
-Done on 2026-12-27, implementation `af5fb51..49a6702` in eight commits, one per part and two tidy-ups. `PYTHONPATH=src python3 -m
+Done on 2026-12-27, implementation `af5fb51..49a6702` in eight commits, one per part and two tidy-ups, then corrected on review in `ae96721..3c356c5`, six commits, with 443 tests at the end of them. `PYTHONPATH=src python3 -m
 unittest discover -s tests`: 426 tests, all passing, from 382 before: forty test methods and four doctests are new, and every existing test passes with its assertions
 unchanged, its two renamed calls following the renames below. The three module commands print output identical
 to the commit before, diffed whole. Each control's counts are derived by hand in a comment beside its assertion
@@ -152,4 +152,38 @@ or functional look-alike.
 - The decision "a two-operand statement without offsets, with or without a function, is analysed as today" can
   cover only an assignment: a function that reduces must list its output, which makes a third operand.
 - `symm` cannot be declared at `M ≠ N` under the package's shape agreement; the solver stage should know that the
-  paper's row does not state its arrays' extents.
+  paper's row does not state its arrays' extents. (Superseded the same day: the paper's row is the dense symmetric product, which the spec now says; this
+  statement is renamed `symmetrized_product` and stays a control of several operands.)
+
+## Review
+
+The range `e14776c..49a6702` was reviewed on 2026-12-27 on two axes, and the findings were
+applied in `ae96721..3c356c5`, six commits. Both reviewers re-derived the controls' counts from
+the emitter and found them right, every pre-existing assertion unchanged and the module commands
+identical; the defects were in generality the controls did not exercise:
+
+1. **Replay took the accumulator's previous value from the last operand** when a statement
+   without a function listed its output, computing wrong values for a declaration that
+   `sources` and the emitter accepted. One predicate, `Statement.accumulates`, now decides what a
+   statement reads, at `sources`, the graph, the emitter and replay; and a statement without a
+   function no longer lists its output, listing it being how a statement with a function declares
+   that it reads its own version.
+2. **Uses of an address were a volume divided by a size**, giving zero for `y[i] = A[i] + A[i+1]`
+   over four words, so replay's protection of a live word and its wait for earlier readers both
+   failed with offsets. `Program.uses_of`, `readers_of` and `precedes` count exactly per address,
+   and the per-reader count of ticket 02 is gone.
+3. **A fresh array with addresses no update writes** was accepted and broke `sources`, replay and
+   the report later; it is refused at declaration, while an array updated in place may leave
+   addresses at their input value.
+4. The positional form silently ignored a `function`; `left=` and `right=` beside `operands=`
+   formed a third call form that worked by an accident of `dataclasses.replace` on one Python
+   version; `same_as` ignored `shapes`; `offsets=None` was tolerated; one refusal was spelled two
+   ways; an access was spelled without offsets in one place; a false sentence stood beside two
+   true counts; several checks were repeated; three commit messages carried counts.
+5. The search for the update with the most words missed a pattern (`A[j+3]`, `A[i+2]`, `A[j+2]`
+   over `i < 5, j < 1` names three words where four are needed); it is replaced by a grid an
+   exchange argument shows sufficient, checked on random tiny declarations.
+
+The standards axis found the rule spelled four times and a predicate nothing called; the spec
+axis demonstrated each wrong value and each raise. RI-TK's control was corrected in the same
+range to read the same tensor twice, as the benchmark contract does; ticket 01's record says so.
