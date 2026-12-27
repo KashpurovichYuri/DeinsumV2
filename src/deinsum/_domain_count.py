@@ -35,10 +35,11 @@ Traceback (most recent call last):
 ValueError: cannot order the bounds k >= j+1 and k < i-j+1 of s: i-2j-1 >= 0 holds at some points of the bounding box and fails at others
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
+from math import prod
 
 from ._domain_rules import Affine, Bound, Rule, intervals
 
@@ -71,9 +72,22 @@ def count(
         lows[position].append(bound)
     for position, bound in upper:
         highs[position].append(bound)
+    # An axis held at one coordinate by a constant lower and upper bound makes every bound's term on it a constant, so
+    # the sums below it, a chain's, a step's or a fibre's, run in integer arithmetic.
+    fixed = {position: bound.value.constant for position, bound in lower
+             if not any(bound.value.terms) and any(b.value == bound.value and not any(b.value.terms) for b in highs[position])}
+    if fixed:
+        lows = [[_settled(bound, fixed) for bound in bounds] for bounds in lows]
+        highs = [[_settled(bound, fixed) for bound in bounds] for bounds in highs]
     lows = tuple(tuple(bounds) for bounds in lows)
     highs = tuple(tuple(bounds) for bounds in highs)
     boxes = intervals(lows, highs, rule.extents)
+    if any(least > greatest for least, greatest in boxes):
+        return 0  # The bounding box is empty, so no case needs ordering.
+    if not any(coefficient for bounds in (*lows, *highs) for bound in bounds for coefficient in bound.value.terms) and not any(
+            coefficient for condition in conditions for coefficient in condition.value.terms):
+        # Every bound is a constant, as in a chain, a step or a fibre: each axis runs over its own range and the counts multiply.
+        return prod(greatest - least + 1 for least, greatest in boxes) if all(c.value.constant >= 0 for c in conditions) else 0
     cases: list[tuple[tuple[Condition, ...], Poly]] = [(tuple(conditions), {(0,) * n: Fraction(1)})]
     for level in range(n - 1, -1, -1):
         following = []
@@ -119,6 +133,15 @@ def count(
         if all(condition.value.constant >= 0 for condition in held):  # Every condition is constant once the outermost axis is summed.
             total += sum(poly.values())
     return int(total)
+
+
+def _settled(bound: Bound, fixed: Mapping[int, int]) -> Bound:
+    """Rewrite a bound with the axes held at a coordinate substituted by it."""
+    if not any(bound.value.terms[position] for position in fixed):
+        return bound
+    value = Affine(bound.value.constant + sum(bound.value.terms[position] * coordinate for position, coordinate in fixed.items()),
+                   tuple(0 if position in fixed else coefficient for position, coefficient in enumerate(bound.value.terms)))
+    return Bound(value, bound.text)
 
 
 def _distinct(bounds: Sequence[Bound]) -> tuple[Bound, ...]:
@@ -175,6 +198,10 @@ def _refusal(rule: Rule, condition: Condition) -> str:
 
 def _summed(poly: Poly, level: int, n: int, low: Affine, high: Affine) -> Poly:
     """Sum a polynomial over the axis at ``level`` from ``low`` to ``high``, both affine in the axes outside it, by Faulhaber's power sums."""
+    constant = (0,) * n
+    if not any(low.terms) and not any(high.terms) and set(poly) <= {constant}:  # Everything is numeric, as in a chain, a step or a fibre: no polynomial is needed.
+        length = high.constant - low.constant + 1
+        return {constant: poly.get(constant, Fraction(0)) * length} if length > 0 and poly else {}
     by_degree: dict[int, Poly] = {}
     for exponents, coefficient in poly.items():
         rest = exponents[:level] + (0,) * (n - level)
