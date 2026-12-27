@@ -32,6 +32,7 @@ from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
+from ._domain_count import count
 from ._domain_rules import parse_rule
 
 
@@ -571,6 +572,8 @@ class Program:
             for a in s.operands:
                 if a.name not in shifted:  # Each address of such an array is selected at as many points as any other.
                     uniform[a.name] = uniform.get(a.name, 0) + prod(self.extents[axis] for axis in axes if axis not in a.axes)
+        # The work of every statement is counted at construction, so a declaration whose bounds cannot be ordered is refused here.
+        self._work = MappingProxyType({name: count(rule) for name, rule in rules.items()})
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
         self._rules = MappingProxyType(rules)
@@ -693,19 +696,28 @@ class Program:
         return self.statements[name]
 
     def work_of(self, name: str) -> int:
-        """Count the prescribed scalar updates of one statement.
+        """Count the prescribed scalar updates of one statement: the points of its domain, in closed form where it is ruled.
+
+        A rectangular domain gives the product of its extents. A ruled one is
+        summed from the innermost axis outward, so the answer costs the same
+        at any extents; the count is taken when the program is built, and a
+        rule whose bounds cannot be ordered is refused there.
 
         >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
         >>> program = Program({"k": 3}, [dot], ("s",))
         >>> program.work_of("s"), program.work
         (3, 3)
-        >>> program.work_of("v")
+        >>> triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
+        >>> p = Program({"i": 1000, "j": 1000}, [triangular], ("s",))
+        >>> p.work_of("s"), 1000 * 1001 // 2
+        (500500, 500500)
+        >>> p.work_of("v")
         Traceback (most recent call last):
             ...
         ValueError: unknown statement 'v'; the program declares ('s',)
         """
         self.statement(name)
-        return prod(self.extents[axis] for axis in self.axes[name])
+        return self._work[name]
 
     def same_as(self, other: "Program") -> bool:
         """Compare two declarations by extents, statements, outputs, the arrays updated in place and the arrays' shapes, ignoring extent insertion order.

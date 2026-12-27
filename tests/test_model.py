@@ -809,3 +809,130 @@ class DomainRuleTests(unittest.TestCase):
         q = Program({"i": 2, "j": 2, "k": 2}, [ordered], ("C",))
         self.assertFalse(q.same_as(Program({"i": 2, "j": 2, "k": 2}, [product], ("C",))))
         self.assertTrue(q.same_as(Program({"i": 2, "j": 2, "k": 2}, [ordered], ("C",))))
+
+
+def bare(axes, extents, bounds=None):
+    """Declare a bare domain over scalar inputs: s = Σ a·b over the axes, the loop order being the axes' order, s kept in place so that an empty domain declares."""
+    return Program(extents, [Statement(Access("a", ""), Access("b", ""), Access("s", ""), axes, order=axes, bounds=bounds)], ("s",), in_place=("s",))
+
+
+def term_value(bound, coordinates, extents):
+    """Evaluate a declared bound by plain arithmetic: a sum of signed axes, of extents spelled in uppercase and of integers."""
+    if type(bound) is int:
+        return bound
+    return sum((-1 if term[0] == "-" else 1) * (extents[term[-1].lower()] if term[-1].isupper() else coordinates[term[-1]] if term[-1].islower() else int(term.lstrip("+-")))
+               for term in re.findall(r"[+-]?[^+-]+", bound))
+
+
+def nest_points(axes, extents, bounds):
+    """List the points of a nest by plain loops, each axis from its lower to its upper bound as declared, cut to its extent."""
+    points = []
+
+    def loop(level, coordinates):
+        """Run the axis at ``level`` over its clipped range and the axes inside it."""
+        if level == len(axes):
+            points.append(tuple(coordinates[axis] for axis in axes))
+            return
+        axis = axes[level]
+        lower, upper = bounds.get(axis, (0, extents[axis]))
+        for value in range(max(0, term_value(lower, coordinates, extents)), min(term_value(upper, coordinates, extents), extents[axis])):
+            coordinates[axis] = value
+            loop(level + 1, coordinates)
+
+    loop(0, {})
+    return points
+
+
+def random_bound(random, outer, axes):
+    """Spell a random bound: signed outer axes, an extent of any axis and a constant that often falls outside the extent's range."""
+    parts = [sign + axis for axis in outer if random.random() < 0.4 and (sign := random.choice("+-"))]
+    if random.random() < 0.3:
+        parts.append(random.choice("+-") + random.choice(axes).upper())
+    constant = random.randint(-3, 5)
+    if constant or not parts:
+        parts.append("+" + str(constant) if constant >= 0 else str(constant))
+    return "".join(parts).lstrip("+")
+
+
+class RuledWorkTests(unittest.TestCase):
+    def test_the_work_of_each_shape_is_its_closed_form_and_its_plain_loops(self):
+        # Work is the number of points of the ruled domain, counted in closed form: each shape against its closed form,
+        # the pin's count_V among them, and against plain loops written from the nest.
+        m, n, w = 6, 7, 3
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
+        uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
+        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
+                           reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
+        lu = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        cholesky = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
+        for name, p, closed, loops in [
+            ("C", Program({"i": m, "j": n, "k": m}, [trmm], ("C",)), n * m * (m + 1) // 2, sum(1 for i in range(m) for j in range(n) for k in range(i + 1))),
+            ("s", Program({"i": n, "j": n}, [triangular], ("s",)), n * (n + 1) // 2, sum(1 for i in range(n) for j in range(i + 1))),
+            ("s", Program({"i": n, "j": n, "w": w}, [uneven], ("s",)), sum(min(i + w, n) for i in range(n)), sum(1 for i in range(n) for j in range(min(i + w, n)))),
+            ("s", Program({"i": n, "j": n}, [short], ("s",), in_place=("s",)), sum(max(i - 2, 0) for i in range(n)), sum(1 for i in range(n) for j in range(max(i - 2, 0)))),
+            ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), n - 2, sum(1 for i in range(1, n - 1))),
+            ("A", example_one(8, 4), (4 - 1) * (8 - 4), sum(1 for t in range(1, 4) for i in range(t, 8 - t))),  # The window never closes: (T-1)(N-T).
+            ("U", Program({"i": n, "j": n, "k": n}, [lu], ("U",), in_place=("U",)), n * (n - 1) * (2 * n - 1) // 6,
+             sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n))),
+            ("u", Program({"i": n, "j": n, "k": n}, [cholesky], ("u",)), (n ** 3 - n) // 6, sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, i + 1))),
+        ]:
+            with self.subTest(statement=name, bounds=p.statements[name].bounds):
+                self.assertEqual((p.work_of(name), p.work, len(list(p.points(name)))), (closed, closed, loops))
+        # Where the window closes, at 2t > N, the loops count what is left and the closed form of the pin no longer applies.
+        self.assertEqual(example_one(8, 7).work_of("A"), sum(1 for t in range(1, 7) for i in range(t, 8 - t)))
+        # An empty domain declares: no point, no work, and the output it updates in place keeps its input.
+        empty = bare("ij", {"i": 3, "j": 3}, {"i": ("2", "I"), "j": ("i+1", "J")})
+        self.assertEqual((empty.work_of("s"), list(empty.points("s"))), (0, []))
+
+    def test_the_work_of_random_ruled_domains_equals_their_plain_loops_and_a_refusal_only_raises(self):
+        # The independent reference is plain loops over the nest, each axis from its declared lower to its upper bound,
+        # cut to its extent. Random bounds name outer axes with unit coefficients and constants that often fall outside
+        # the extent, so the clip binds. A domain the summation cannot order is refused, and nothing else is claimed of it.
+        random = Random(13)
+        accepted = refused = 0
+        while accepted < 2000:
+            axes = "ijkl"[:random.randint(1, 4)]
+            extents = {axis: random.randint(1, 6) for axis in axes}
+            bounds = {axis: tuple(random_bound(random, axes[:position], axes) for _ in range(2)) for position, axis in enumerate(axes) if random.random() < 0.8}
+            try:
+                p = bare(axes, extents, bounds)
+            except ValueError as error:
+                self.assertIn("cannot order the bounds", str(error), (axes, extents, bounds))
+                refused += 1
+                continue
+            accepted += 1
+            self.assertEqual(p.work_of("s"), len(nest_points(axes, extents, bounds)), (axes, extents, bounds))
+        self.assertGreater(refused, 0)
+
+    def test_the_work_of_a_ruled_domain_costs_the_same_at_a_thousand_as_at_four(self):
+        # The summation's cost follows the bounds, not the extents: each domain is declared and counted in well under the
+        # time enumerating it at a thousand would take.
+        for axes, extents, bounds, closed in [
+            ("ijk", lambda n: {"i": n, "j": n, "k": n}, {"k": (0, "i+1")}, lambda n: n * n * (n + 1) // 2),  # TRMM.
+            ("kij", lambda n: {"i": n, "j": n, "k": n}, {"i": ("k+1", "I"), "j": ("k+1", "J")}, lambda n: n * (n - 1) * (2 * n - 1) // 6),  # LU's domain.
+            ("ij", lambda n: {"i": n, "j": n, "w": 3}, {"j": (0, "i+W")}, lambda n: sum(min(i + 3, n) for i in range(n))),  # The uneven split.
+            ("ti", lambda n: {"i": n, "t": n}, {"t": ("1", "T"), "i": ("t", "I-t")}, lambda n: sum(max(n - 2 * t, 0) for t in range(1, n))),  # Example 1.
+        ]:
+            for size in (4, 1000):
+                with self.subTest(axes=axes, size=size):
+                    started = perf_counter()
+                    p = bare(axes, extents(size), bounds)
+                    self.assertEqual(p.work_of("s"), closed(size))
+                    self.assertLess(perf_counter() - started, 0.05)
+
+    def test_a_rule_whose_bounds_order_on_two_axes_is_refused_naming_the_two_bounds(self):
+        # k from j+1 to i-j: which of the lower and the upper bound wins depends on i - 2j, a condition on two axes
+        # that no bound on one of them gives, so the declaration is refused at construction and the message names both.
+        with self.assertRaisesRegex(ValueError, r"cannot order the bounds k >= j\+1 and k < i-j\+1 of s: i-2j-1 >= 0"):
+            bare("ijk", {"i": 8, "j": 8, "k": 8}, {"k": ("j+1", "i-j+1")})
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": ("j+1", "i-j+1")})
+        with self.assertRaisesRegex(ValueError, r"cannot order the bounds k >= j\+1 and k < i-j\+1 of C"):
+            Program({"i": 8, "j": 8, "k": 8}, [trmm], ("C",))
+        # Each alone orders on one axis and declares: the pin's k < j <= i among them.
+        bare("ijk", {"i": 8, "j": 8, "k": 8}, {"k": ("j+1", "I"), "j": (0, "i+1")})
+        # Whether a condition must be read depends on the extents: over a small enough box its sign is settled, here by
+        # i = 0 making k's range empty at every point, and the declaration is accepted with no work.
+        settled = bare("ijk", {"i": 1, "j": 6, "k": 6}, {"k": ("j+1", "i-j+1")})
+        self.assertEqual((settled.work_of("s"), list(settled.points("s"))), (0, []))

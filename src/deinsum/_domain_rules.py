@@ -47,6 +47,32 @@ class Affine:
             high += coefficient * (greatest if coefficient > 0 else least)
         return low, high
 
+    def __add__(self, other: "Affine") -> "Affine":
+        """Add two functions over the same axes."""
+        return Affine(self.constant + other.constant, tuple(a + b for a, b in zip(self.terms, other.terms, strict=True)))
+
+    def __sub__(self, other: "Affine") -> "Affine":
+        """Subtract another function over the same axes."""
+        return Affine(self.constant - other.constant, tuple(a - b for a, b in zip(self.terms, other.terms, strict=True)))
+
+    def __neg__(self) -> "Affine":
+        """Negate the function."""
+        return Affine(-self.constant, tuple(-coefficient for coefficient in self.terms))
+
+    def spell(self, names: str) -> str:
+        """Spell the function in the axes' names, its terms in loop order and then its constant, as ``i-2j-1`` or ``-j+3``.
+
+        >>> Affine(-1, (1, -2, 0)).spell("ijk")
+        'i-2j-1'
+        >>> Affine(0, (0,)).spell("i"), Affine(3, ()).spell("")
+        ('0', '3')
+        """
+        parts = [("-" if coefficient < 0 else "+", f"{abs(coefficient) if abs(coefficient) != 1 else ''}{name}")
+                 for name, coefficient in zip(names, self.terms) if coefficient]
+        if self.constant or not parts:
+            parts.append(("-" if self.constant < 0 else "+", str(abs(self.constant))))
+        return parts[0][0].replace("+", "") + parts[0][1] + "".join(sign + term for sign, term in parts[1:])
+
 
 @dataclass(frozen=True)
 class Bound:
@@ -115,19 +141,31 @@ def parse_rule(
         for side, bound, into, shift, sign in (("lower", pair[0], lower, 0, ">="), ("upper", pair[1], upper, -1, "<")):
             value = _affine(bound, side, axis, name, loop, position, extents)
             into[position[axis]].append(Bound(Affine(value.constant + shift, value.terms), f"{axis} {sign} {bound}"))
-    lower = tuple(tuple(bounds_) for bounds_ in lower)
-    upper = tuple(tuple(bounds_) for bounds_ in upper)
-    intervals = []
-    for p, axis in enumerate(loop):
-        least, greatest = 0, extents[axis] - 1
+    return Rule(name, loop, tuple(extents[axis] for axis in loop), tuple(tuple(b) for b in lower), tuple(tuple(b) for b in upper),
+                intervals(lower, upper, [extents[axis] for axis in loop]), bool(bounds))
+
+
+def intervals(
+    lower: Sequence[Sequence[Bound]], upper: Sequence[Sequence[Bound]], extents: Sequence[int],
+) -> tuple[tuple[int, int], ...]:
+    """Give per axis, in loop order, the least and greatest coordinate of the bounding box under inclusive bounds: by interval arithmetic over the axes outside, an over-estimate.
+
+    >>> from deinsum._domain_rules import intervals
+    >>> whole = lambda: Bound(Affine(4, (0, 0)), "")
+    >>> intervals(((Bound(Affine(0, (0, 0)), ""),), (Bound(Affine(1, (1, 0)), ""),)), ((whole(),), (whole(),)), (5, 5))
+    ((0, 4), (1, 4))
+    """
+    boxes = []
+    for p, extent in enumerate(extents):
+        least, greatest = 0, extent - 1
         # A bound names outer axes alone, so the axes inside the prefix keep their whole extent in the box it is read over.
-        box = intervals + [(0, extents[inner] - 1) for inner in loop[p:]]
+        box = boxes + [(0, extents[inner] - 1) for inner in range(p, len(extents))]
         for bound in lower[p]:
             least = max(least, bound.value.over(box)[0])
         for bound in upper[p]:
             greatest = min(greatest, bound.value.over(box)[1])
-        intervals.append((least, greatest))
-    return Rule(name, loop, tuple(extents[axis] for axis in loop), lower, upper, tuple(intervals), bool(bounds))
+        boxes.append((least, greatest))
+    return tuple(boxes)
 
 
 def _affine(bound, side: str, axis: str, name: str, loop: str, position: Mapping[str, int], extents: Mapping[str, int]) -> Affine:
