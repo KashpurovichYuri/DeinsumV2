@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from itertools import product
+from random import Random
 import unittest
 
 from deinsum import (
@@ -81,6 +82,41 @@ class DeclarationTests(unittest.TestCase):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         p = Program(dict(i=10**9, j=10**9, k=10**9), [square], ("C",))
         self.assertEqual(p.update_with_most_words("C")[1], (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0))))
+
+    def test_update_with_most_words_separates_components_whose_agreements_chain_through_offsets(self):
+        # A[j+3], A[i+2] and A[j+2] over i < 5 and j < 1: the first and third agree when i = j + 1, the second and
+        # third when i = j, and at i = 2 none does, four words with the output. A search of coordinates below the
+        # number of axes, 0 and 1, meets an agreement at every point and named three.
+        chained = Statement(output=Access("C", "ij"), operands=(Access("A", "j", offsets=(3,)), Access("A", "i", offsets=(2,)), Access("A", "j", offsets=(2,))),
+                            reduction="", function=lambda a, b, c: a + b + c)
+        p = Program(dict(i=5, j=1), [chained], ("C",), shapes={"A": (7,)})
+        self.assertEqual(p.update_with_most_words("C"), (Point("C", (2, 0)), (Word("A", (3,)), Word("A", (4,)), Word("A", (2,)), Word("C", (2, 0)))))
+
+    def test_update_with_most_words_agrees_with_a_visit_of_every_point_on_tiny_declarations_with_offsets(self):
+        # The independent reference is the maximum over every point of a tiny domain, for declarations of one array
+        # read through several shifted components: the search must name as many words at each, whatever the pattern
+        # of agreement. The shapes follow from the accesses; a component with no axis is given the first.
+        random = Random(7)
+        checked = 0
+        while checked < 400:
+            axes = "ijkm"[:random.randint(1, 3)]
+            extents = {axis: random.randint(1, 4) for axis in axes}
+            rank = random.randint(1, len(axes))
+            components = [Access("A", "".join(random.sample(axes, rank)), offsets=tuple(random.randint(0, 3) for _ in range(rank)))
+                          for _ in range(random.randint(1, 4))]
+            shape = tuple(max(extents[access.axes[d]] + access.offsets[d] for access in components) for d in range(rank))
+            statement = Statement(output=Access("C", axes), operands=tuple(components), reduction="",
+                                  function=(lambda *values: sum(values)) if len(components) > 1 else (lambda value: value))
+            try:
+                p = Program(extents, [statement], ("C",), shapes={"A": shape})
+            except ValueError:  # A declaration whose accesses disagree on the array's shape is refused, not searched.
+                continue
+            point, words = p.update_with_most_words("C")
+            visited = max(len(set(p.words(q))) for q in p.points("C"))
+            with self.subTest(components=[repr(a) for a in components], extents=extents):
+                self.assertEqual(len(words), visited)
+                self.assertEqual(len(set(p.words(point))), visited)  # The named point attains it.
+            checked += 1
 
     def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
         basic = fusion(3, 3, 2)

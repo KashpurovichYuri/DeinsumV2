@@ -37,7 +37,9 @@ a plain-loop reference in the test file:
   reference. Released between statements there is still one group: the same trace.
 - Figure 2's `St1` at `n = 2, m = 3`: reads 7 (`A` 3, `B` 4, each once), writes 6, peak 7, first reached at
   `(0, 2)`: `A[0]`, `A[1]`, `B[0..3]` and `C[0,2]`; `A[0]`, read in the first row only, is released right after
-  that update, and `(1, 0)`, `(1, 1)` and `(1, 2)` hold 7 again. Six updates; the traffic is the floor 13.
+  that update, and `(1, 0)` holds 7 again; `B[0]`, last read at `(1, 0)`, leaves right after it and `B[1]` at `(1, 1)`,
+  so `(1, 1)` holds 6 and `(1, 2)` 5. (Corrected on review, 2026-12-27: this line first said the three points of the
+  second row held 7 again.) Six updates; the traffic is the floor 13.
 - The filter at `N = 4`: reads 6 (`k0` 1, `k1` 1, `I` 4), writes 3, peak 5, first reached at `(0,)`, the two taps,
   `I[0]`, `I[1]` and `O[0]`; each point releases its `I[i]` clean and stores and releases its `O[i]`. Three updates;
   the traffic is the floor 9. Over the full extent `i < 4` the same accesses are refused: `I[i+1]` reaches 4 at
@@ -66,44 +68,74 @@ or functional look-alike.
   naming an array no access declares is refused.
 - **The two forms of `Statement`.** The fields are `output`, `operands`, `reduction` and `function`; a hand-written
   `__init__` takes the positional form `(left, right, output, reduction)` or the keyword form
-  `(output=…, operands=…, reduction=…, function=…)`, and refuses the two mixed except as `dataclasses.replace`
-  passes them: `replace(s, left=a)` or `right=b` replaces the first or second operand of a statement of exactly
-  two, so every existing `replace` call works unchanged. `left` and `right` are properties that name the operands of
-  a statement of exactly two and refuse another count by naming it. `accesses` and `words` are the operands in
-  order and then the output, so a listed output appears twice. `sources` gives one source per operand and appends
-  the accumulator's only for the n-ary multiply–accumulate whose output is not listed. `array_edges` yields one
-  edge per reading component and the implicit accumulator's self-edge; an assignment gets no self-edge and a listed
-  output one. A statement declares at least one operand: a constant needs no declaration, and no count, floor text
-  or data is stated for one (zero was first accepted and then refused for that reason).
+  `(output=…, operands=…, reduction=…, function=…)`, and refuses the two mixed: the positional form is the two-operand
+  multiply–accumulate and takes no `function`, and `left` and `right` beside `operands` are refused, so
+  `dataclasses.replace` spells a replaced operand through `operands`, the one field. `left` and `right` are properties
+  that name the operands of a statement of exactly two and refuse another count by naming it. A statement without a
+  function does not list its output, since it reads its accumulator implicitly; an operand that is the output's access
+  is refused, naming that rule, which removes a wrong value replay computed for such a statement. `accesses` and `words`
+  are the operands in order and then the output, so a listed output appears twice. `sources` gives one source per
+  operand and appends the accumulator's only where the read is implicit. `array_edges` yields one edge per reading
+  component and the implicit accumulator's self-edge; an assignment gets no self-edge and a listed output one. One
+  predicate, `Statement.accumulates`, decides whether an update reads the version before it, and `sources`,
+  `array_edges`, the emitter's `_touches` and replay's engine ask it; none re-derives the rule. A statement declares at
+  least one operand: a constant needs no declaration, and no count, floor text or data is stated for one (zero was
+  first accepted and then refused for that reason).
 - **The refusal of a reduction that neither accumulates nor lists its output** is raised where the statement is
   constructed, before any program sees it.
 - **The release flag** is `release`, as `StatementOrder.release` and the fallback's name spell it. The alias
-  `schedule_in_statement_order` accepts `release` and the former `release_between_statements`, and refuses the two
-  together when they disagree. `widest_update` keeps no alias.
-- **`Access.offsets`** defaults to `()` (or `None`), spelled as zero on every dimension once the access exists, so
-  an access with zero offsets is the access every declaration uses and compares equal to one declared with them.
-  The repr leaves zero offsets out, which keeps the two doctests that print an access unchanged; a non-integral
-  offset or one per dimension not given is refused where the access is constructed, naming the rule. An access that
-  leaves its array is refused by `Program`, naming the access, the coordinate, the point and the shape, and saying
-  that the shape is the extents of its axes when none was stated.
-- **The update with the most words** searches the points whose coordinates lie below the number of the statement's
-  axes, clipped at the extents, and near each offset difference where two components of one array name different
-  axes; it keeps the first with the most distinct words and stops when no two components share one. Every pattern
-  of equal coordinates the domain allows appears among such points, and for every existing declaration it names
-  the same words as before. The domain is never visited.
+  `schedule_in_statement_order` is the simplest alias: it takes the former `release_between_statements` only, the
+  new spelling belonging to the new name, and carries a docstring with a runnable example. `widest_update` keeps no
+  alias.
+- **`Access.offsets`** defaults to `()`; `None` is refused like any non-integral offset, naming the rule, and the
+  default is spelled as zero on every dimension once the access exists, so an access with zero offsets is the access
+  every declaration uses and compares equal to one declared with them. `has_offsets` says whether any offset is
+  nonzero, which the model and the report read; the GEMM tiler's own check still spells `any(a.offsets)` and is to
+  follow. The repr leaves zero offsets out, which keeps the two
+  doctests that print an access unchanged; a non-integral offset or one per dimension not given is refused where the
+  access is constructed, naming the rule. An access that leaves its array is refused by `Program`, naming the access,
+  the coordinate, the point and the shape, and saying that the shape is the extents of its axes when none was stated.
+- **The update with the most words** is found without visiting the domain. Two components of one array agree on a
+  dimension where they name the same axis always or never, and where they name different axes exactly when the two
+  coordinates differ by the difference of their offsets: one constraint on the point, on both axes. The search visits
+  the points whose coordinates lie in `0..constraints`, clipped at the extent, `constraints` counting per axis the
+  constraints naming it, keeps the first with the most distinct words and stops when no two components share one. The
+  check establishes the maximum: a point needing more words than any visited would, by moving each coordinate outside
+  the range into it in turn, lose no agreement it has, the range holding more values than there are constraints
+  forbidding one, and so would be visited too. A test compares it with a visit of every point on four hundred tiny
+  declarations with offsets, and for every existing declaration it names the same words as before. (Corrected on
+  review, 2026-12-27: the search first visited coordinates below the number of axes and windows near each offset
+  difference, and the decision claimed every pattern of equal coordinates appeared among them. The review's example,
+  `A[i]`, `A[j+3]`, `A[k+6]`, `A[m+9]`, is in fact visited, at `(9, 6, 3, 0)`, whenever the extents allow it; but
+  `A[j+3]`, `A[i+2]`, `A[j+2]` over `i < 5`, `j < 1` agreed at every visited point and the search named three words
+  where `i = 2` needs four, which a visit of tiny declarations found. The claim was false and the search was
+  replaced rather than the claim weakened.)
 - **What `analyze_io` names.** "an access with offsets (A)" for each array a statement reads through a shifted
   component; "several operands (C)" for more than two operands and "one operand (C)" for one; then "an update in
-  place (A)", in the spec's order. A function that accumulates lists its output and so has a third operand: the
+  place (A)", in the spec's order. The spec's list of features lacks "one operand"; the report keeps naming it, and
+  the spec's list is to gain it. A function that accumulates lists its output and so has a third operand: the
   GEMM-shaped `C = f(A, B, C)` is therefore named as several operands, and the two-operand statement analysed as
   today is the assignment `C = f(A, B)`.
 - **A statement reading its own array through another access**, the shape of LU's update, keeps today's treatment:
   a forward read unless `in_place` names the array, then a read of the completed version that the statement order
-  refuses; that is ticket 05's. `readers_before` no longer lists the statement among the readers of the array it
-  updates in place, so a listed output updated in place reads the input value at its first step and waits for no
-  read of its own.
-- **`producer`** takes the output access's offsets off the address it is asked about, and refuses an address no
-  point of the statement writes; an output access with offsets is accepted by the declaration, and what replay
-  makes of the boundary addresses no point writes is left to ticket 05's domain rules.
+  refuses; that is ticket 05's.
+- **Uses are counted per address.** `uses_of(word)` is the number of prescribed operand slots that read an address
+  over the points of every statement, and `readers_of(word)` maps each reading statement to its share; `precedes`
+  says which of two statements is declared first. Each is exact without a visit: per dimension, the one axis value
+  whose coordinate plus offset is the address's index exists or not, and the product over dimensions is multiplied by
+  the extents of the axes the access leaves free. Replay's `drop` asks `uses_of` whether a protected word is still
+  needed, and an update in place waits, at its address, for the reads `readers_of` counts for the statements that
+  precede it. They replace `readers_before` and the per-tensor count `uses_per_word` where offsets made both wrong,
+  a volume over a size giving `0` for a filter's input; `uses_per_word` remains only as the uniform count of a tensor
+  no access of which offsets, and is absent for any other. (Decided on review, 2026-12-27.)
+- **Every address of a fresh array is written.** A produced array not updated in place must have every address of its
+  stated shape written by some update, which makes every address a read names written or an input's; otherwise the
+  declaration is refused, naming the address and the range the output access reaches. An array updated in place may
+  keep addresses no update writes at their input value: `written(name)` gives the ranges a statement writes, a reader
+  of such an address sees the input word, and replay's final check asks for the written addresses only. `producer`
+  takes the output access's offsets off the address it is asked about and refuses an address no point writes; the
+  fresh-array refusal replaces the late error that used to be raised there. `same_as` compares the arrays' shapes.
+  (Decided on review, 2026-12-27.)
 - **The controls.** `symm(n)` takes one extent, since `A[i,k]` with `A[k,j]` and `B[k,j]` with `B[i,k]` force one
   extent on `i`, `j` and `k` (the paper's `2M²N/√S` reads `M = N`); `st1(n, m)` binds `i` then `j`; the filter's
   function is `two_taps(k0, sample, k1, successor)` with the taps as scalar inputs named `k0` and `k1`, and

@@ -19,7 +19,7 @@ final store.
 (Point(statement='h', indices=(1, 2, 4)), Word(array='w', indices=(2,)), Point(statement='y', indices=(1, 1)))
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import combinations, product
@@ -857,12 +857,18 @@ class Program:
 
         Two components of one array select the same word exactly where the
         coordinates they pick agree in every tensor dimension; components of
-        different arrays never do. Which pairs agree depends only on how the
-        point's coordinates compare, so the search visits the points whose
-        coordinates lie in ``0..axes-1``, clipped at the extents, where every
-        pattern of agreement the domain allows appears, keeps the first with
-        the most distinct words and stops as soon as no two components share
-        a word. The domain itself is never visited.
+        different arrays never do. On a dimension where two components name
+        the same axis they agree always or never; where they name different
+        axes they agree when the two coordinates differ by the difference of
+        their offsets, one constraint on the point. Which pairs agree depends
+        only on how the point's coordinates compare, and a coordinate outside
+        ``0..constraints`` can be moved into that range, which holds more
+        values than there are constraints forbidding one, without making a
+        pair agree that did not; so the search visits the points whose
+        coordinates lie in ``0..constraints``, clipped at the extent, where
+        ``constraints`` counts per axis the constraints naming it. It keeps
+        the first with the most distinct words and stops as soon as no two
+        components share a word. The domain itself is never visited.
 
         >>> square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("C")
@@ -883,18 +889,17 @@ class Program:
         accesses = self.statements[name].accesses
         components = len(accesses)
         best: tuple[Point, tuple[Word, ...]] | None = None
-        # Every pattern of agreement among the coordinates appears with values below the number of axes: any partition of the
-        # axes into classes of equal coordinates that the extents allow can be numbered by its classes' least extents. Where
-        # two components of one array name different axes on a dimension and differ in offset there, they agree when the two
-        # coordinates differ by that offset's difference, so the values near each such difference are visited too.
-        values = {axis: set(range(min(len(axes), self.extents[axis]))) for axis in axes}
+        # Each pair of components of one array gives one constraint per dimension where they name different axes, on
+        # both axes. A point with more words than any in the grid would agree with none of its pairs that the grid's
+        # points break: moving each of its coordinates into the grid in turn, the values forbidden are one per
+        # constraint naming the axis whose other constraints hold, fewer than the grid holds, so one is free.
+        constraints = Counter({axis: 0 for axis in axes})
         for a, b in combinations(accesses, 2):
-            for axis_a, axis_b, offset_a, offset_b in zip(a.axes, b.axes, a.offsets, b.offsets):
-                difference = offset_b - offset_a
-                if a.name == b.name and axis_a != axis_b and difference:
-                    for axis in (axis_a, axis_b):
-                        values[axis] |= {difference + k for k in range(-len(axes), len(axes) + 1) if 0 <= difference + k < self.extents[axis]}
-        for coordinates in product(*(sorted(values[axis]) for axis in axes)):
+            for axis_a, axis_b in zip(a.axes, b.axes):
+                if a.name == b.name and axis_a != axis_b:
+                    constraints[axis_a] += 1
+                    constraints[axis_b] += 1
+        for coordinates in product(*(range(min(constraints[axis] + 1, self.extents[axis])) for axis in axes)):
             point = Point(name, coordinates)
             words = tuple(dict.fromkeys(self.words(point)))
             if best is None or len(words) > len(best[1]):
