@@ -433,3 +433,96 @@ class ReaderBeforeInPlaceUpdateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"in-place update Point\(statement='A', indices=\(0, 1\)\) overwrites "
                                                 r"Word\(array='A', indices=\(0, 1\)\) before y read it"):
             replay(read_then_update_in_place(), READ_THEN_UPDATE_DATA, 6, other_address)
+
+
+def outer_product(x, y):
+    """Multiply two values, as the function of an outer product declared without a reduction."""
+    return x * y
+
+
+def double_and_add(a, previous):
+    """Add twice the operand to the previous value, as the function of an accumulating statement."""
+    return previous + 2 * a
+
+
+class GeneralStatementTest(unittest.TestCase):
+    def test_an_assignment_applies_its_function_and_loads_no_accumulator(self):
+        # C[i,j] = a[i]·b[j] declared with a function: each point assigns, so C is never read; the emitter loads each
+        # a[i] at its first j and holds it to its last, and each b[j] from i = 0 to i = 1. Reads: a 2 and b 3, 5.
+        # Writes: C 6. The peak is 5, first reached at (0, 2), the last j of the first row: a[0], b[0], b[1], b[2]
+        # and the C being assigned; (1, 0) holds as many.
+        p = Program({"i": 2, "j": 3}, [Statement(output=Access("C", "ij"), operands=(Access("a", "i"), Access("b", "j")), reduction="",
+                                        function=outer_product)], ("C",))
+        data = {"a": [2, -3], "b": [5, 7, 11]}
+        product = [[x * y for y in data["b"]] for x in data["a"]]
+        run = replay(p, data, 5, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"C": product}, reads=5, writes=6, peak=5, updates=6))
+        # The resident words are listed by array name, then by indices, as replay sorts them.
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         ((Word("C", (0, 2)), Word("a", (0,)), Word("b", (0,)), Word("b", (1,)), Word("b", (2,))), Point("C", (0, 2))))
+        self.assertEqual(replay(p, None, 5, trace_in_statement_order(p)), Replay(None, 5, 6, 5, 6))
+
+    def test_the_n_ary_multiply_accumulate_multiplies_every_operand_before_adding(self):
+        # C[i] += a[i]·b[i]·d[i]: three operands, the accumulator read implicitly. One point per address, so the
+        # emitter loads the three operands, writes C and releases all four at each point: reads 3·2, 6, writes 2,
+        # peak 4 at every update.
+        p = Program({"i": 2}, [Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")], ("C",))
+        run = replay(p, {"a": [2, -3], "b": [5, 7], "d": [11, 13]}, 4, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"C": [110, -273]}, reads=6, writes=2, peak=4, updates=2))
+        self.assertEqual(replay(p, None, 4, trace_in_statement_order(p)), Replay(None, 6, 2, 4, 2))
+
+    def test_a_listed_output_reads_the_free_zero_at_the_first_step_and_the_previous_version_afterwards(self):
+        # s = Σₖ (2·A[k] + previous) over a scalar reduction: the listed output is the accumulator. At the first step
+        # its read is the free zero, so nothing is loaded; afterwards the previous version must be resident, in the
+        # slot or reloaded from a store.
+        p = Program({"k": 2}, [Statement(output=Access("s", ""), operands=(Access("A", "k"), Access("s", "")), reduction="k", function=double_and_add)], ("s",))
+        trace = (move("load", "A", 0), Point("s", (0,)), move("drop", "A", 0), move("load", "A", 1), Point("s", (1,)), move("store", "s"))
+        self.assertEqual(replay(p, {"A": [3, 5]}, 2, trace), Replay({"s": 16}, reads=2, writes=1, peak=2, updates=2))
+        self.assertEqual(replay(p, None, 2, trace), Replay(None, 2, 1, 2, 2))
+        spilled = (*trace[:4], move("store", "s"), move("drop", "s"), move("load", "s"), Point("s", (1,)), move("store", "s"))
+        self.assertEqual(replay(p, {"A": [3, 5]}, 2, spilled), Replay({"s": 16}, reads=3, writes=2, peak=2, updates=2))
+        released = (*trace[:4], move("store", "s"), move("drop", "s"), Point("s", (1,)))
+        for inputs in ({"A": [3, 5]}, None):
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, r"nonresident operand: Point\(statement='s', indices=\(1,\)"):
+                replay(p, inputs, 2, released)
+        with self.assertRaisesRegex(ValueError, "out-of-order or repeated update: Point\(statement='s', indices=\(1,\)"):
+            replay(p, {"A": [3, 5]}, 2, (move("load", "A", 1), Point("s", (1,))))
+
+    def test_a_listed_output_updated_in_place_reads_the_input_value_at_its_first_step(self):
+        # The same statement on an input s named in in_place: the first step reads s's input value, which the trace
+        # loads before the update; no earlier statement reads s, so its updates wait for none.
+        p = Program({"k": 2}, [Statement(output=Access("s", ""), operands=(Access("A", "k"), Access("s", "")), reduction="k", function=double_and_add)],
+                    ("s",), in_place=("s",))
+        self.assertEqual(dict(p.readers_before("s")), {})
+        trace = (move("load", "A", 0), move("load", "s"), Point("s", (0,)), move("load", "A", 1), Point("s", (1,)), move("store", "s"))
+        self.assertEqual(replay(p, {"A": [3, 5], "s": 100}, 3, trace), Replay({"s": 116}, reads=3, writes=1, peak=3, updates=2))
+        without = tuple(op for op in trace if op != move("load", "s"))
+        with self.assertRaisesRegex(ValueError, "nonresident operand: Point\(statement='s', indices=\(0,\)"):
+            replay(p, {"A": [3, 5], "s": 100}, 3, without)
+
+    def test_an_intermediate_read_through_several_operands_is_held_or_stored_for_that_read(self):
+        # C[i,j] = a[i]·b[j] with a function, then s = Σᵢⱼ (previous + C[i,j] + C[i,j]) through a function that lists
+        # its output: the intermediate is read twice at each of s's four points through two operands, so the work
+        # is 4 + 4. In one group each C stays resident from its assignment to that read and is never stored: reads
+        # a 2 and b 2, 4; writes s 1. Each a[i] is released after its second j and each b[j] after its second i, so
+        # the peak is 6, first reached at C's (1, 0): b[0], b[1], C[0,0], C[0,1] resident, a[1] loaded and C[1,0]
+        # assigned; C's (1, 1) holds as many, and each of s's points holds a C and s. Released between statements,
+        # each C is stored at its assignment and loaded back at s's read: reads 4 + 4, 8; writes 4 + 1, 5; C's group
+        # holds at most 4, first at (0, 1), before a[0] is released: a[0], b[0], b[1] and C[0,1]; s's group never
+        # more than 2.
+        first = Statement(output=Access("C", "ij"), operands=(Access("a", "i"), Access("b", "j")), reduction="", function=outer_product)
+        second = Statement(output=Access("s", ""), operands=(Access("C", "ij"), Access("C", "ij"), Access("s", "")), reduction="ij",
+                           function=lambda x, y, previous: previous + x + y)
+        p = Program({"i": 2, "j": 2}, [first, second], ("s",))
+        data = {"a": [2, 3], "b": [5, 7]}
+        total = 2 * sum(x * y for x in data["a"] for y in data["b"])
+        run = replay(p, data, 6, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"s": total}, reads=4, writes=1, peak=6, updates=8))
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         ((Word("C", (0, 0)), Word("C", (0, 1)), Word("C", (1, 0)), Word("a", (1,)), Word("b", (0,)), Word("b", (1,))),
+                          Point("C", (1, 0))))
+        released = replay(p, data, 4, trace_in_statement_order(p, release=True))
+        self.assertEqual(released, Replay({"s": total}, reads=8, writes=5, peak=4, updates=8))
+        self.assertEqual((released.resident_at_peak, released.peak_at),
+                         ((Word("C", (0, 1)), Word("a", (0,)), Word("b", (0,)), Word("b", (1,))), Point("C", (0, 1))))
+        self.assertEqual(replay(p, None, 4, trace_in_statement_order(p, release=True)), Replay(None, 8, 5, 4, 8))

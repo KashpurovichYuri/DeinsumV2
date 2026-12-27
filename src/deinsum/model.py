@@ -103,12 +103,12 @@ class Access:
 
 @dataclass(frozen=True)
 class Statement:
-    """Declare one output access, written at every point from any number of operand components.
+    """Declare one output access, written at every point from one or more operand components.
 
     The positional form, ``Statement(left, right, output, reduction)``, is
     the two-operand multiply–accumulate ``output += left * right``, and
     always reads the address it writes. The general form, by keywords,
-    declares the ``output`` access, the ``operands`` in order, the
+    declares the ``output`` access, one or more ``operands`` in order, the
     ``reduction`` axes and an optional pure ``function``. Without a function
     the statement is the n-ary multiply–accumulate ``previous + ∏ operands``,
     so two operands and no function declare exactly what the positional form
@@ -171,6 +171,8 @@ class Statement:
         if output is None or reduction is None:
             raise TypeError("a statement declares its output access and its reduction axes")
         operands = tuple(operands)
+        if not operands:
+            raise ValueError("a statement declares at least one operand: a constant needs no declaration")
         if not isinstance(output, Access):
             raise ValueError(f"the output must be an Access, not {output!r}")
         for access in operands:
@@ -214,7 +216,7 @@ class Statement:
     def _require_two(self) -> None:
         """Refuse the two-operand spelling for a statement of another number of operands."""
         if len(self.operands) != 2:
-            count = {0: "no", 1: "one", 3: "three", 4: "four", 5: "five"}.get(len(self.operands), f"{len(self.operands)}")
+            count = {1: "one", 3: "three", 4: "four", 5: "five"}.get(len(self.operands), f"{len(self.operands)}")
             raise ValueError(f"left and right name the operands of a statement of exactly two, not {count}")
 
 

@@ -24,6 +24,15 @@ class SymbolicGraphTests(unittest.TestCase):
         square = Statement(Access("a", ""), Access("a", ""), Access("x", ""), "")
         self.assertEqual(symbolic_graph(Program({}, [square], ("x",))).consumers("a"), ("x",))  # Two operand slots, one consumer.
 
+    def test_a_statement_of_any_number_of_operands_has_an_edge_per_reading_component(self):
+        # y[i] = Σⱼ t[i,j]·x[j]·x[j]: one edge per operand, two of them to the same tensor, and the accumulator's
+        # self-edge. The assignment x[j] = a[j]·b[j] with a function reads no accumulator and gets no self-edge.
+        maker = Statement(output=Access("x", "j"), operands=(Access("a", "j"), Access("b", "j")), reduction="", function=lambda p, q: p * q)
+        consumer = Statement(output=Access("y", "i"), operands=(Access("t", "ij"), Access("x", "j"), Access("x", "j")), reduction="j")
+        graph = symbolic_graph(Program({"i": 2, "j": 2}, [maker, consumer], ("y",)))
+        self.assertEqual([(edge.source, edge.target) for edge in graph.edges], [("a", "x"), ("b", "x"), ("t", "y"), ("x", "y"), ("x", "y"), ("y", "y")])
+        self.assertEqual(graph.consumers("x"), ("y",))
+
 
 class CandidateGroupTests(unittest.TestCase):
     def test_candidate_groups_are_each_statement_and_each_connected_set_of_them(self):
@@ -96,6 +105,19 @@ class IndexedGraphTests(unittest.TestCase):
         ]:
             with self.subTest(outputs=program.outputs):
                 self.assertEqual(each_intermediate_feeds_one_consumer(program), expected)
+
+    def test_a_consumer_of_three_operands_reads_an_intermediate_once_per_word_or_once_per_row(self):
+        # Two operand slots reading the same intermediate at one point still name one consumer update when every
+        # varying axis of the consumer is fixed by the read; a read that leaves the consumer's row free names several.
+        fixed = Program({"i": 2, "j": 2}, [
+            Statement(Access("a", "i"), Access("b", "j"), Access("x", "ij"), ""),
+            Statement(output=Access("y", "ij"), operands=(Access("t", "ij"), Access("x", "ij"), Access("x", "ij")), reduction=""),
+        ], ("y",))
+        free = Program({"i": 2, "j": 2}, [
+            Statement(Access("a", "j"), Access("b", "j"), Access("x", "j"), ""),
+            Statement(output=Access("y", "i"), operands=(Access("t", "ij"), Access("x", "j"), Access("x", "j")), reduction="j"),
+        ], ("y",))
+        self.assertEqual([each_intermediate_feeds_one_consumer(p) for p in (fixed, free)], [True, False])
 
     def test_excerpt_distinguishes_fanout_from_value_flow(self):
         first, independent, next_k = output(0, 0, 0), output(0, 1, 0), output(0, 0, 1)

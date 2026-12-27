@@ -7,7 +7,9 @@ are complete there, version 0 being the input value of an array a statement
 updates in place and the free zero for any other result. A store copies value
 and version into the slow slot and a load restores both. Each access must see
 the version it reads, and an update overwrites a version only once every
-reader of it in canonical order has run. The recomputation rule decides which
+reader of it in canonical order has run. An update applies the statement's
+function to its operands' values, or the n-ary multiply–accumulate, in exact
+arithmetic. The recomputation rule decides which
 intermediates may be discarded unsaved or made again. There is no implicit
 spilling. Without inputs the same engine checks dependencies and memory and
 only counts.
@@ -17,6 +19,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import product
+from math import prod
 from types import MappingProxyType
 
 from .model import Move, Point, Program, Word
@@ -174,9 +177,11 @@ class _Engine:
                 raise ValueError(f"capacity {self.capacity} exceeded at {op}")
 
     def update(self, point: Point) -> None:
-        """Execute one multiply–accumulate once each of its accesses sees the version it reads."""
+        """Execute one update once each of its reads sees the version it reads, applying the statement's function or its multiply–accumulate."""
         program = self.program
-        left, right, dest = program.words(point)
+        statement = program.statements[point.statement]
+        words = program.words(point)
+        dest = words[-1]
         step = program.reduction_step(point)
         reached = self.reached.get(dest, 0)
         sources = program.sources(point)
@@ -187,10 +192,17 @@ class _Engine:
                 raise ValueError(f"out-of-order update: {point}")
         elif step != reached:
             raise ValueError(f"out-of-order or repeated update: {point}")
-        for operand, source in zip((left, right), sources[:2], strict=True):
-            if operand not in self.fast:
+        # A listed output is one of the operands: the accumulator's read is the last of these, and the sources
+        # run with them, one more appended when the multiply–accumulate reads its accumulator implicitly.
+        reads = sources[:len(words) - 1]
+        values = []
+        for operand, source in zip(words[:-1], reads, strict=True):
+            # The free zero of a fresh result's first step is read without a load: a Word source of a produced array
+            # that is no input names it. Any other read needs its word resident.
+            free = isinstance(source, Word) and operand.array not in program.inputs
+            if not free and operand not in self.fast:
                 raise ValueError(f"nonresident operand: {point}")
-            # The read sees its version: an input's first, or the one its producing update
+            # The read sees its version: an input's first, the free zero, or the one its producing update
             # completed. A lower one is unfinished; a higher one was overwritten meanwhile.
             version = program.reduction_step(source) + 1 if isinstance(source, Point) else 0
             found = self.fast_version.get(operand, 0)
@@ -203,22 +215,26 @@ class _Engine:
             if operand.array in program.statements and step == reached:
                 self.operand_uses[operand] += 1
                 self.read_by[operand, point.statement] += 1
+            values.append(0 if free else self.fast[operand])
         if step == 0 and program.updates_in_place(point.statement):
             # The first step of an in-place statement overwrites the array's first version, an input's: no
             # reader of this address's first version may still be to run.
             pending = [reader for reader, count in program.readers_before(point.statement).items() if self.read_by[dest, reader] < count]
             if pending:
                 raise ValueError(f"in-place update {point} overwrites {dest} before {' and '.join(pending)} read it")
-        if isinstance(sources[2], Point) or program.updates_in_place(point.statement):
-            # The accumulator reads a value: the previous step's, or the input an in-place statement updates.
-            if dest not in self.fast:
-                raise ValueError(f"nonresident accumulator: {point}")
-            if self.fast_version.get(dest, 0) != step:
-                raise ValueError(f"out-of-order update: {point}")
-            previous = self.fast[dest]
+        if statement.function is None:
+            # The n-ary multiply–accumulate, previous + ∏ operands. The accumulator's read is the listed output's
+            # operand where there is one, and otherwise implicit: the previous step's value, or the input an
+            # in-place statement updates at its first step, or the free zero whatever slot holds the address.
+            if statement.lists_output:
+                previous = values[-1]
+            elif step or program.updates_in_place(point.statement):
+                previous = self._accumulator(dest, step, point)
+            else:
+                previous = 0
+            self.fast[dest] = previous + prod(values)
         else:
-            previous = 0  # The free zero a fresh result starts at, whatever slot holds its address.
-        self.fast[dest] = previous + self.fast[left] * self.fast[right]
+            self.fast[dest] = statement.function(*values)
         self.fast_version[dest] = step + 1
         self.updates += 1
         # An update invalidates the slow checkpoint of a protected word only: a permitted
@@ -227,6 +243,14 @@ class _Engine:
         if not self._permitted(dest):
             self.slow.pop(dest, None)
             self.slow_version.pop(dest, None)
+
+    def _accumulator(self, dest: Word, step: int, point: Point) -> int:
+        """Read the value the accumulator's implicit read sees: the previous step's, or the input an in-place statement updates."""
+        if dest not in self.fast:
+            raise ValueError(f"nonresident accumulator: {point}")
+        if self.fast_version.get(dest, 0) != step:
+            raise ValueError(f"out-of-order update: {point}")
+        return self.fast[dest]
 
     def load(self, word: Word) -> None:
         """Restore a saved value with its version into a free fast slot."""

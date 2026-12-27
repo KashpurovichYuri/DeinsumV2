@@ -14,27 +14,41 @@ from .replay import Replay, Rule, Values, _replay_with_permissions, replay, reso
 Parameter = TypeVar("Parameter")
 
 
-def _reads_accumulator(program: Program, point: Point) -> bool:
-    """Tell whether an update reads its accumulator's current value: any step but the first, or the first step of a statement that updates its array in place."""
-    return program.reduction_step(point) > 0 or program.updates_in_place(point.statement)
+def _touches(program: Program, point: Point) -> dict[Word, str]:
+    """Map each distinct word an update touches to how it is touched: ``"read"`` a value the update needs resident, ``"fresh"`` the free zero of a fresh result's first step.
+
+    The operands are read, a listed output included, except at the first step
+    of a fresh result, where its read is the free zero and the update creates
+    the word. The output itself is created by every update of a statement with
+    a function, and by the first step of a fresh result otherwise; the
+    accumulator of a multiply–accumulate whose output is not listed is read
+    at any step but the first, or at the first step of a statement that
+    updates its array in place.
+    """
+    statement = program.statements[point.statement]
+    step = program.reduction_step(point)
+    updated = program.updates_in_place(point.statement)
+    kinds: dict[Word, str] = {}
+    words = program.words(point)
+    for access, word in zip(statement.operands, words[:-1], strict=True):
+        kinds[word] = "fresh" if access == statement.output and not step and not updated else "read"
+    creates = statement.function is not None or (not step and not updated)
+    kinds.setdefault(words[-1], "fresh" if creates else "read")
+    return kinds
 
 
 def _touched_after(program: Program, groups: Sequence[Sequence[Point]]) -> list[dict[Word, str | None]]:
     """Find how a word is first touched after the group in which it is released.
 
-    ``"read"`` is an operand or the accumulator of a step that reads it,
-    ``"fresh"`` the free zero of a fresh result's first step and ``None`` no
-    further touch.
+    ``"read"`` is a touch that needs its value, ``"fresh"`` the free zero of a
+    fresh result's first step and ``None`` no further touch.
     """
     following: dict[Word, str | None] = {}
     after = []
     for group in reversed(groups):
         released: dict[Word, str | None] = {}
         for point in reversed(group):
-            left, right, dest = program.words(point)
-            kinds = {left: "read", right: "read"}
-            kinds.setdefault(dest, "read" if _reads_accumulator(program, point) else "fresh")
-            for word, kind in kinds.items():
+            for word, kind in _touches(program, point).items():
                 if word not in released:
                     released[word] = following.get(word)
                 following[word] = kind
@@ -57,9 +71,12 @@ def emit_moves_for_grouped_updates(
     first-group input preloads can increase peak. Permissions are fixed at
     the call; the groups are consumed when the returned trace is iterated.
     Replay independently checks the generated moves, order and capacity.
-    The first step of a statement that updates its array in place reads
-    its accumulator, the array's input value, so the emitter loads it there
-    unless an earlier read of the group left it resident.
+    Each operand of an update is loaded at its first touch in the group; the
+    first step of a statement that updates its array in place reads its
+    accumulator, the array's input value, so the emitter loads it there
+    unless an earlier read of the group left it resident. The free zero a
+    fresh result starts at is never loaded, whether the statement creates it
+    or reads it through a listed output.
 
     ``hold`` narrows residency inside a group with one span per tensor: a
     word of a named tensor is released after a use once its next use in the
@@ -113,18 +130,18 @@ def _emit_groups(
         resident.add(w)
     for group, remaining, later, uses in zip(groups, touches, after, within):
         for position, point in enumerate(group):
-            left, right, dest = program.words(point)
-            needs = [left, right]
-            if _reads_accumulator(program, point):
-                needs.append(dest)
-            for w in needs:
-                if w not in resident:
-                    yield Move("load", w)
-                    resident.add(w)
+            words = program.words(point)
+            dest = words[-1]
+            # A word whose value the update reads is loaded at its first touch in the group; the free zero of a
+            # fresh result's first step needs no load, the update creating the word.
+            for word, kind in _touches(program, point).items():
+                if kind == "read" and word not in resident:
+                    yield Move("load", word)
+                    resident.add(word)
             yield point
             resident.add(dest)
             dirty.add(dest)
-            for w in (left, right, dest):
+            for w in words:  # Once per touch, so a word read twice in one update is released after both.
                 remaining[w] -= 1
                 if remaining[w] == 0:
                     wanted = (w.array in program.outputs or later[w] == "read"
@@ -134,7 +151,7 @@ def _emit_groups(
                     yield Move("drop", w)
                     resident.remove(w)
                     dirty.discard(w)
-            for w in dict.fromkeys((left, right, dest)):
+            for w in dict.fromkeys(words):
                 if w in resident and w.array in spans and not _within_span(uses[w], position):
                     if w in dirty and uses[w][_position(uses[w], position) + 1][2] == "read":
                         yield Move("store", w)
@@ -159,10 +176,7 @@ def _uses_within(program: Program, groups: Sequence[Sequence[Point]], spans: Map
     for group in groups:
         here = defaultdict(list)
         for position, point in enumerate(group):
-            left, right, dest = program.words(point)
-            kinds = {left: "read", right: "read"}
-            kinds.setdefault(dest, "read" if _reads_accumulator(program, point) else "fresh")
-            for word, kind in kinds.items():
+            for word, kind in _touches(program, point).items():
                 axes = spans.get(word.array)
                 if axes is not None:  # The empty span records no coordinates: every next use lies within it.
                     coordinates = dict(zip(program.axes[point.statement], point.indices, strict=True))
@@ -498,7 +512,7 @@ class BoxOrder:
             yield from updates
             return
         statement = program.statements[self.statement]
-        reads = tuple(access for access in (statement.left, statement.right) if access.name == self.supply)
+        reads = tuple(access for access in statement.operands if access.name == self.supply)
         made = set()
         for point in updates:
             for access in reads:
@@ -639,7 +653,7 @@ def box_spans(program: Program, name: str, supply: str | None = None) -> tuple[M
     readers = [statement] + ([program.statements[supply]] if supply is not None else [])
     offered = {}
     for reader in readers:
-        for access in (reader.left, reader.right):
+        for access in reader.operands:
             if set(step) <= set(access.axes):
                 continue
             touching = [member for member in program.statements.values() if any(a.name == access.name for a in member.accesses)]
@@ -659,7 +673,7 @@ def box_supplies(program: Program, name: str) -> tuple[str, ...]:
     statement = program.statement(name)
     graph = symbolic_graph(program)
     return tuple(tensor for tensor in program.intermediates
-                 if tensor in (statement.left.name, statement.right.name) and graph.consumers(tensor) == (name,))
+                 if tensor in {access.name for access in statement.operands} and graph.consumers(tensor) == (name,))
 
 
 def _line_axes(program: Program, supply: str) -> str:
@@ -687,7 +701,7 @@ def makes_once(
     True
     """
     statement = program.statement(name)
-    reads = [access.axes for access in (statement.left, statement.right) if access.name == supply]
+    reads = [access.axes for access in statement.operands if access.name == supply]
     if not reads:
         raise ValueError(f"{name} does not read {supply}")
     fixed = {axes[0] for axes in zip(*reads, strict=True) if len(set(axes)) == 1}
@@ -702,7 +716,7 @@ def makes_once(
 def _nesting(program: Program, name: str, supply: str) -> str:
     """Order the free axes inside a step: those that index the supply first, so one made word feeds a run of updates."""
     statement = program.statements[name]
-    access = next(access for access in (statement.left, statement.right) if access.name == supply)
+    access = next(access for access in statement.operands if access.name == supply)
     free = program.free_axes(name)
     return "".join(axis for axis in free if axis in access.axes) + "".join(axis for axis in free if axis not in access.axes)
 

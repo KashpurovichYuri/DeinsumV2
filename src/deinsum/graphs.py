@@ -105,12 +105,13 @@ def _consumers(program: Program, point: Point, result: Word) -> Iterator[Point]:
         yield program.producer(result, following)
         return
     for name, statement in program.statements.items():
-        for access in (statement.left, statement.right):
-            if access.name == result.array:
-                fixed = dict(zip(access.axes, result.indices))
-                choices = [(fixed[a],) if a in fixed else range(program.extents[a]) for a in program.axes[name]]
-                for indices in product(*choices):
-                    yield Point(name, indices)
+        for access in statement.operands:
+            if access.name != result.array:
+                continue
+            fixed = dict(zip(access.axes, result.indices, strict=True))
+            choices = [(fixed[a],) if a in fixed else range(program.extents[a]) for a in program.axes[name]]
+            for indices in product(*choices):
+                yield Point(name, indices)
 
 
 def dependency_excerpt(program: Program, points: Iterable[Point]) -> DagExcerpt:
@@ -155,7 +156,7 @@ def each_intermediate_feeds_one_consumer(program: Program) -> bool:
     readers = {}
     for name, consumer in program.statements.items():
         varying = {axis for axis in program.axes[name] if program.extents[axis] > 1}
-        for access in (consumer.left, consumer.right):
+        for access in consumer.operands:
             if access.name in intermediates:
                 if not varying.issubset(access.axes):
                     return False

@@ -35,7 +35,10 @@ FREE_PARAMETER = "free_parameter"
 SOLVER = "solver"
 # The order every declaration supports, named in every explanation as the fallback it is.
 FALLBACK = "Fallback: statement order, store and release, which every declaration supports."
-# The one feature of a statement whose capacity term this stage leaves underived, named as the spec words it.
+# The features of a statement whose capacity term this stage leaves underived, named as the spec words them and in its order.
+OFFSETS = "an access with offsets"
+SEVERAL_OPERANDS = "several operands"
+ONE_OPERAND = "one operand"
 UPDATE_IN_PLACE = "an update in place"
 COMBINED = ("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
             "that group's points; counts are combined by maximum, never summed, because groups can share transfers.")
@@ -534,14 +537,24 @@ class _Feature:
 
 
 def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
-    """Name the features of a group whose capacity term is not derived, one per array they concern; ``()`` for a group without one.
+    """Name the features of a group whose capacity term is not derived, one per statement and array they concern; ``()`` for a group without one.
 
-    A statement that updates its array in place is one: its first step reads
-    a word instead of creating one, and no phase count has been derived for
-    that. Every group holding the statement has the feature, alone or with
-    other statements.
+    A statement of other than two operands is one: the counts are derived
+    for two, with or without a function. A statement that updates its array
+    in place is another: its first step reads a word instead of creating one,
+    and no phase count has been derived for that. Every group holding the
+    statement has the feature, alone or with other statements.
     """
-    return tuple(_Feature(UPDATE_IN_PLACE, name) for name in group if program.updates_in_place(name))
+    features = []
+    for name in group:
+        count = len(program.statement(name).operands)
+        if count > 2:
+            features.append(_Feature(SEVERAL_OPERANDS, name))
+        elif count == 1:
+            features.append(_Feature(ONE_OPERAND, name))
+        if program.updates_in_place(name):
+            features.append(_Feature(UPDATE_IN_PLACE, name))
+    return tuple(features)
 
 
 def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, reference: SoapReference) -> BoxOrder | None:
@@ -576,7 +589,7 @@ def _tile_order(program: Program, group: Sequence[str], graph: SymbolicGraph, re
         if len(inside) != 1:
             return None
         supply = inside[0]
-        readers = [member for member in group if supply in (program.statement(member).left.name, program.statement(member).right.name)]
+        readers = [member for member in group if any(access.name == supply for access in program.statement(member).operands)]
         if len(readers) != 1 or supply not in box_supplies(program, readers[0]):
             return None  # No box makes again a final output, or a product another statement reads.
         name = readers[0]
@@ -801,7 +814,7 @@ def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: 
     """
     inputs: dict[tuple[str, tuple[str, ...]], _Input] = {}
     for statement in statements:
-        for access in (statement.left, statement.right) + ((statement.output,) if statement.reduction else ()):
+        for access in (*statement.operands, statement.output) if statement.reduction else statement.operands:
             if access.name in internal and not program.statement(access.name).reduction:
                 continue
             axes = _product(access.axes)
@@ -864,7 +877,7 @@ def _data_scope(
     def readers(entry: _Input) -> tuple[Statement, ...]:
         """Return the statements of the group reading an entry's array at its access."""
         return tuple(statement for statement in statements
-                     if any(access.name == entry.array and _product(access.axes) == entry.axes for access in (statement.left, statement.right)))
+                     if any(access.name == entry.array and _product(access.axes) == entry.axes for access in statement.operands))
 
     def carried(entry: _Input) -> set[str]:
         """Return the loops of an entry's readers that the entry does not index."""
@@ -1150,7 +1163,7 @@ def _shares(group: tuple[str, ...], count: PhaseBound) -> str:
 
 def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     """Map each tensor the members read to the members reading it."""
-    read = {member: (program.statements[member].left.name, program.statements[member].right.name) for member in group}
+    read = {member: tuple(access.name for access in program.statements[member].operands) for member in group}
     return {tensor: tuple(member for member in group if tensor in read[member])
             for tensor in dict.fromkeys(tensor for names in read.values() for tensor in names)}
 
@@ -1158,7 +1171,7 @@ def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, .
 def _box_text(program: Program, reference: SoapReference, box: BoxOrder, permitted: Set[str]) -> str:
     """Explain how the fused tile supplies the consumer and whether the rule admits this box."""
     consumer = program.statement(box.statement)
-    reads = [f"{access.name}[{','.join(access.axes)}]" for access in (consumer.left, consumer.right) if access.name == box.supply]
+    reads = [f"{access.name}[{','.join(access.axes)}]" for access in consumer.operands if access.name == box.supply]
     text = f"the fused tile proposes a box of {box.statement} supplying {_joined(reads)}"
     if box.reduction_sides:
         ((axis, by),) = box.reduction_sides.items()

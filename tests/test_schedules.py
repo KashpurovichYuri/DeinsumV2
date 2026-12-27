@@ -4,7 +4,7 @@ from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
+    Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_supplies, box_updates, candidate_orders, consume_each_h,
     emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows,
     schedule_in_statement_order, trace_in_statement_order, store_x_then_tile_u,
 )
@@ -158,6 +158,27 @@ class ScheduleTests(unittest.TestCase):
                 capacity = sum(t.size for t in p.tensors.values())
                 self.assertEqual(replay(p, data, capacity, retained).outputs, replay(p, data, capacity, released).outputs)
 
+
+    def test_a_supplied_box_makes_each_word_once_before_its_first_read_in_any_operand(self):
+        # x[j] = a[j]·b[j], then y[i] = Σⱼ t[i,j]·x[j]·x[j]: a consumer of three operands reads the intermediate
+        # through two of them. A box of one row making x again makes each x[j] once, at its first read in either
+        # operand, and once more in the other row's box, so the rule must permit x. In each box: x(0) loads a[0]
+        # and b[0] and makes x[0], dropped unsaved after y's first read; y(·,0) loads t[·,0] and holds y; x(1) loads
+        # a[1] and b[1], four words resident with y and x[1]; y(·,1) loads t[·,1], and y is stored and released.
+        # Reads per box: a 2, b 2, t 2; writes y once; peak 4, first at x(1) of the first box; work 4 per box.
+        maker = Statement(output=Access("x", "j"), operands=(Access("a", "j"), Access("b", "j")), reduction="")
+        consumer = Statement(output=Access("y", "i"), operands=(Access("t", "ij"), Access("x", "j"), Access("x", "j")), reduction="j")
+        p = Program({"i": 2, "j": 2}, [maker, consumer], ("y",))
+        self.assertEqual(box_supplies(p, "y"), ("x",))
+        self.assertEqual([order.label for order in candidate_orders(p, "reuse")[:2]], ["statement order, store and release", "statement order, retain intermediates"])
+        data = {"a": [2, 3], "b": [5, 7], "t": [[1, -1], [2, 1]]}
+        order = BoxOrder("y", {"i": 1}, supply="x")
+        run = replay(p, data, p.total_words, order.trace(p), {"x": True})
+        y = [sum(t * (a * b) ** 2 for t, a, b in zip(row, data["a"], data["b"])) for row in data["t"]]
+        self.assertEqual(run, Replay({"y": y}, reads=2 * (2 + 2 + 2), writes=2, peak=4, updates=2 * 4))
+        self.assertEqual((run.resident_at_peak, run.peak_at), ((Word("a", (1,)), Word("b", (1,)), Word("x", (1,)), Word("y", (0,))), Point("x", (1,))))
+        with self.assertRaisesRegex(ValueError, "cannot drop unsaved live word: Word\\(array='x', indices=\\(0,\\)"):
+            replay(p, data, p.total_words, order.trace(p), False)  # The box's moves drop each x unsaved: the strict rule refuses.
 
     def test_the_family_offers_a_sequence_for_each_connected_group_whose_members_reduce(self):
         # One sequence per combination of the members' sides, the members in declaration order, offered after the single boxes.

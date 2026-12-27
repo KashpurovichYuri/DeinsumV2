@@ -266,6 +266,8 @@ class GeneralStatementTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 Statement(output=output, operands=operands, reduction="", function=function)
         self.assertIsNone(Statement(output=Access("C", "i"), operands=(Access("a", "i"),), reduction="", function=None).function)
+        with self.assertRaisesRegex(ValueError, "a statement declares at least one operand"):
+            Statement(output=Access("c", ""), operands=(), reduction="", function=lambda: 7)
 
     def test_sources_give_one_per_operand_in_order_and_the_accumulators_only_where_implicit(self):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j] with C[i,j] listed among the operands and a function: the listed C
