@@ -1048,6 +1048,8 @@ class InPlaceUpdateTests(unittest.TestCase):
         self.assertEqual((chosen.order.label, chosen.counted), ("statement order, store and release", Replay(None, 8, 4, 4, 4)))
         outcome = analyze_io(rank_one_in_place(), capacity=3).candidate()
         self.assertEqual((isinstance(outcome, NoFit), [miss.counted.peak for miss in outcome.misses]), (True, [4, 4]))
+
+    def test_a_read_before_the_update_in_place_selects_the_released_order_and_then_the_retained_one(self):
         # y then A += u·v: at four words the released statement order fits, A being read once by y and loaded again
         # by its update, reads 14 and writes 6, 20, and it is the candidate; at six the retained order wins with the
         # floor, 16, each A word staying from y's read to its update.
@@ -1057,3 +1059,16 @@ class InPlaceUpdateTests(unittest.TestCase):
         self.assertEqual(report.candidate().order.label, "statement order, store and release")
         self.assertEqual(analyze_io(read_then_update_in_place(), capacity=6).candidate().counted.traffic, 16)
         self.assertEqual(analyze_io(read_then_update_in_place(), capacity=6).candidate().order.label, "statement order, retain intermediates")
+
+    def test_the_projected_words_name_an_array_updated_in_place_as_an_input_loaded_and_a_final_output_stored(self):
+        # A group updating A in place says of A both roles the floor counts: its words are inputs, loaded, and the
+        # group writes A, a final output stored at least once. With y reading A's first version beside it, y is a
+        # final output stored at least once and A is still said of both.
+        (group,) = analyze_io(rank_one_in_place(), capacity=4).groups
+        self.assertIn("Projected words: u, v and A are inputs, loaded; A is updated in place here and is a final output, "
+                      "stored at least once.", group.explanation)
+        report = analyze_io(read_then_update_in_place(), capacity=4)
+        self.assertIn("Projected words: u, v and A are inputs, loaded; A is updated in place here and is a final output, "
+                      "stored at least once.", report.groups[1].explanation)
+        self.assertIn("Projected words: A, w, u and v are inputs, loaded; A is updated in place here and is a final output, "
+                      "stored at least once; y is a final output, stored at least once.", report.groups[2].explanation)

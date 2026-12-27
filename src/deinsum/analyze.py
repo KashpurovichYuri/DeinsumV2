@@ -985,6 +985,12 @@ def _internal(program: Program, group: Sequence[str], graph: SymbolicGraph) -> t
 def _supply(program: Program, group: Sequence[str], tensor: str, graph: SymbolicGraph, permitted: Set[str]) -> str:
     """Say where one projected tensor's words come from and go, as seen from inside the group."""
     readers = graph.consumers(tensor)
+    # An array the group updates in place is written here, not created: the readers declared before the update
+    # read its first version, an input's, so only later readers take what the statement writes.
+    updated = tensor in group and program.updates_in_place(tensor)
+    if updated:
+        readers = tuple(reader for reader in readers if reader not in program.readers_before(tensor))
+    made = "updated in place" if updated else "created"
     here = tuple(reader for reader in readers if reader in group)
     later = tuple(reader for reader in readers if reader not in group)
     output = tensor in program.outputs
@@ -994,15 +1000,16 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
         # A statement outside this group may still supply a word in the consumer's counting phase.
         said = f"{tensor} is incoming to this group from statement {tensor}, used directly, retained or loaded"
     elif here:
-        said = f"{tensor} is created by {tensor} and read by {_joined(here)} inside this group"
+        said = f"{tensor} is {made} by {tensor} and read by {_joined(here)} inside this group"
         if later:
             said += f" and by {_joined(later)} outside it"
     elif later:
-        said = f"{tensor} is created here and read by {_joined(later)} later"
+        said = f"{tensor} is {made} here and read by {_joined(later)} later"
     elif output:
-        return f"{tensor} is a final output, stored at least once"
+        return (f"{tensor} is {made} here and is a final output, stored at least once" if updated
+                else f"{tensor} is a final output, stored at least once")
     else:
-        return f"{tensor} is created here and read by no statement, so no order of the report stores it"
+        return f"{tensor} is {made} here and read by no statement, so no order of the report stores it"
     if output:
         return said + " and is a final output, stored at least once"
     permission = "may be remade" if tensor in permitted else "must be made once"
@@ -1010,11 +1017,13 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
 
 
 def _supplies(program: Program, group: tuple[str, ...], graph: SymbolicGraph, permitted: Set[str]) -> str:
-    """Say of each tensor a group projects whether its words are inputs, created inside, incoming, needed later or a final output."""
+    """Say of each tensor a group projects whether its words are inputs, created or updated in place inside, incoming, needed later or a final output."""
     projected = _projected(program, group)
     inputs = tuple(tensor for tensor in projected if tensor in program.inputs)
     said = [] if not inputs else [f"{_joined(inputs)} {'are inputs' if len(inputs) > 1 else 'is an input'}, loaded"]
-    said += [_supply(program, group, tensor, graph, permitted) for tensor in projected if tensor not in inputs]
+    # An array the group updates in place is an input and a tensor the group writes, so it is said of both.
+    said += [_supply(program, group, tensor, graph, permitted)
+             for tensor in projected if tensor not in inputs or (tensor in group and program.updates_in_place(tensor))]
     return "Projected words: " + "; ".join(said) + "."
 
 

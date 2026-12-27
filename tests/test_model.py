@@ -154,8 +154,7 @@ class InPlaceUpdateTests(unittest.TestCase):
 
     def test_same_as_distinguishes_an_update_in_place_from_a_fresh_product(self):
         # The same extents, statement and outputs declare A += u·v in place or the fresh A = u⊗v; only in_place
-        # separates them, and with it the floor, 12 against 8, and which traces are legal. A hand schedule
-        # recognises its declaration through same_as, so fusion's look-alike updating h in place is refused.
+        # separates them, and with it the floor, 12 against 8, and which traces are legal.
         p = rank_one_in_place()
         update, = p.statements.values()
         fresh = Program(p.extents, [update], ("A",))
@@ -166,6 +165,11 @@ class InPlaceUpdateTests(unittest.TestCase):
         look_alike = Program(basic.extents, basic.statements.values(), ("y",), in_place=("h",))
         self.assertFalse(look_alike.same_as(basic))
         self.assertFalse(basic.same_as(look_alike))
+
+    def test_a_hand_schedule_refuses_a_look_alike_that_updates_h_in_place(self):
+        # A hand schedule recognises its declaration through same_as, so fusion's look-alike updating h in place is refused.
+        basic = fusion(2, 2, 2)
+        look_alike = Program(basic.extents, basic.statements.values(), ("y",), in_place=("h",))
         with self.assertRaisesRegex(ValueError, "expected the two-statement example"):
             list(consume_each_h(look_alike))
 
@@ -183,7 +187,7 @@ class InPlaceUpdateTests(unittest.TestCase):
             with self.subTest(named=named), self.assertRaisesRegex(ValueError, message):
                 Program({"i": 2, "j": 2}, [update], ("A",), in_place=named)
 
-    def test_an_in_place_statement_waits_for_the_earlier_statements_that_read_its_start(self):
+    def test_an_in_place_statement_waits_for_the_earlier_statements_that_read_its_first_version(self):
         # y[i] = sum_j A[i,j]·w[j], then A[i,j] += u[i]·v[j]: y reads each A address once before A is updated in
         # place, so readers_before maps y to its one read per address, the read each of A's updates waits for at
         # its address. The floor reads A 4, w 2, u 2 and v 2 and stores y 2 and A 4, 16.
@@ -191,7 +195,10 @@ class InPlaceUpdateTests(unittest.TestCase):
         self.assertEqual(dict(p.readers_before("A")), {"y": 1})
         self.assertEqual(p.sources(Point("y", (0, 1))), (Word("A", (0, 1)), Word("w", (1,)), Point("y", (0, 0))))
         self.assertEqual((p.inputs, p.compulsory), (("A", "w", "u", "v"), 4 + 2 + 2 + 2 + 2 + 4))
+
+    def test_without_the_array_named_in_place_the_earlier_read_of_it_is_a_forward_read(self):
         # Without A named in place, y's read of A precedes its producer, a forward read.
+        p = read_then_update_in_place()
         reader, update = p.statements.values()
         with self.assertRaisesRegex(ValueError, "y needs a preceding producer of A"):
             Program(p.extents, [reader, update], ("y", "A"))

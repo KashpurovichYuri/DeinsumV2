@@ -72,7 +72,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Canonical order**: **Statement order**, each statement in its loop order. It fixes which **value version** each read names, and which readers of a version an **update in place** waits for.
 
-**Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order and no update overwrites a **value version** that a reader of it in **canonical order** still needs; `replay` rejects any other.
+**Order**: The sequence of a program's updates without moves. It is legal when every reduction chain receives its steps in the declared order and no update overwrites a **value version** that a reader of it in **canonical order** still needs, unless a permitted **intermediate** runs a new **pass** before that reader runs, the reader then taking its final version (see **Pass**); `replay` rejects any other.
 
 **Group**: A run of an order within which a word stays resident from its first to its last touch, where the **emitter** releases it. A group may contain several statements, and it is not a **phase**. A **statement group** is another thing: a set of statements counted together.
 
