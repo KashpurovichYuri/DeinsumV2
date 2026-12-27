@@ -39,7 +39,7 @@ assert run.outputs == {"answer": -7}
 assert (run.reads, run.writes, run.peak) == (4, 1, 3)
 ```
 
-Use `gemm`, `fusion`, `mttkrp`, `two_mm`, `three_mm`, `deinsum_chain`, `ri_tk`, `syrk`, `symm`, `st1` or `fixed_tap_filter` to obtain the published declarations. Each returns the same `Program` as above, and the last statement's result is its only output. 2MM, 3MM and the §II chain are chain controls, SYRK and SYMM are SOAP's Table 2 rows of one statement, `st1` is Figure 2's assignment with offsets, the filter is the fixed-tap control of Table 2's last row, and RI-TK is the first variation of the RI program, declared beside the controls. 2MM, the §II chain and RI-TK lie on the paths the pinned reproduction took for them: its records under `repro/upstream-soap/observed/` spell the same contractions, up to the order of the operands and of the chain's result indices. 3MM, SYRK, SYMM, `st1` and the filter have no record and are declared on their standard shapes.
+Use `gemm`, `fusion`, `mttkrp`, `two_mm`, `three_mm`, `deinsum_chain`, `ri_tk`, `syrk`, `symmetrized_product`, `st1` or `fixed_tap_filter` to obtain the published declarations. Each returns the same `Program` as above, and the last statement's result is its only output. 2MM, 3MM and the §II chain are chain controls, SYRK is SOAP's Table 2 row of one statement, the symmetrized product is a control of several operands that no row compares with, `st1` is Figure 2's assignment with offsets, the filter is the fixed-tap control of Table 2's last row, and RI-TK is the first variation of the RI program, declared beside the controls. 2MM, the §II chain and RI-TK lie on the paths the pinned reproduction took for them: its records under `repro/upstream-soap/observed/` spell the same contractions, up to the order of the operands and of the chain's result indices. 3MM, SYRK, the symmetrized product, `st1` and the filter have no record and are declared on their standard shapes.
 
 | Declaration | Statements | Parameters, each an extent |
 |---|---|---|
@@ -48,7 +48,7 @@ Use `gemm`, `fusion`, `mttkrp`, `two_mm`, `three_mm`, `deinsum_chain`, `ri_tk`, 
 | `deinsum_chain` | Deinsum's §II chain: `X[j,k,a] = J[j,a]·K[k,a]` as `ja,ka->jka`, `Y = Σⱼₖ T·X` as `ijk,jka->ia`, `Z = Y·L` as `ia,al->il` | `i, j, k, a, l` |
 | `ri_tk` | the first RI variation: `B[i,m,p] = Σₛ C[i,s]·X[m,s,p]` as `is,msp->imp`, then `K[m,n] = Σₚᵢ B[i,m,p]·B[i,n,p]` as `imp,inp->mn`, the same `B` through both operands as the benchmark contract reads it, which agrees on `B`'s shape only when the two AO axes have one extent, so `m` is the extent of both `m` and `n` | `i, m, s, p` |
 | `syrk` | `C[i,j] = Σₖ A[i,k]·A[j,k]` as `ik,jk->ij`, with `A` of shape `n` by `m` | `m, n` |
-| `symm` | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, five operands with `C[i,j]` among them and a function; the four accesses force one extent on `i`, `j` and `k` | `n` |
+| `symmetrized_product` | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, five operands with `C[i,j]` among them and a function; the four accesses force one extent on `i`, `j` and `k`; a control of several operands, compared with no Table 2 row | `n` |
 | `st1` | Figure 2's `St1`: `C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1])`, an assignment with offsets and no reduction; `A` has `n + 1` words and `B` has `m + 1` | `n, m` |
 | `fixed_tap_filter` | `O[i] = k₀·I[i] + k₁·I[i+1]` over `i < N − 1`, the two taps scalar inputs and `I` of `N` words; over the full extent the declaration is refused | `n` |
 

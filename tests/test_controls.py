@@ -6,7 +6,7 @@ import unittest
 
 from deinsum import (
     Access, Candidate, Infeasible, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
-    st1, symbolic_graph, symm, syrk, three_mm, trace_in_statement_order, two_mm,
+    st1, symbolic_graph, symmetrized_product, syrk, three_mm, trace_in_statement_order, two_mm,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -364,7 +364,7 @@ class ControlTests(unittest.TestCase):
 
     def test_readme_names_every_published_declaration_in_its_section(self):
         section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
-        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symm", "st1", "fixed_tap_filter"):
+        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symmetrized_product", "st1", "fixed_tap_filter"):
             with self.subTest(declaration=name):
                 self.assertIn(f"`{name}`", section)
 
@@ -381,13 +381,13 @@ class ControlTests(unittest.TestCase):
     def test_analyze_io_returns_the_floor_and_names_the_feature_each_control_lacks(self):
         # No capacity term is derived for a statement of several operands or with an access with offsets: the report
         # claims the compulsory floor, names the features in the spec's order in the certificate and in the group's
-        # explanation, takes no count and derives no tile, and raises nothing. SYMM lacks only the operands' count;
-        # St1 and the filter lack both, their offsets first. The family still offers orders, and the selected order's
-        # fresh trace replays to the plain-loop result, at the fallback's peak and at total_words. Below the five words
-        # an update of each control needs, the outcome is the proved-infeasible update, not a count.
+        # explanation, takes no count and derives no tile, and raises nothing. The symmetrized product lacks only the
+        # operands' count; St1 and the filter lack both, their offsets first. The family still offers orders, and the
+        # selected order's fresh trace replays to the plain-loop result, at the fallback's peak and at total_words. Below
+        # the five words an update of each control needs, the outcome is the proved-infeasible update, not a count.
         filter_inputs = {"k0": 2, "k1": -1, "I": [3, 5, 7, 11]}
         for name, p, inputs, outputs, statement, features in [
-            ("symm", symm(2), *symm_reference(2), "C", "several operands (C)"),
+            ("symmetrized_product", symmetrized_product(2), *symmetrized_product_reference(2), "C", "several operands (C)"),
             ("st1", st1(2, 3), *st1_reference(2, 3), "C", "an access with offsets (A), an access with offsets (B) and several operands (C)"),
             ("filter", fixed_tap_filter(4), filter_inputs, {"O": filter_reference(**filter_inputs)}, "O", "an access with offsets (I) and several operands (O)"),
         ]:
@@ -423,27 +423,28 @@ def names_its_proof(report):
     return any(claim is not None and claim[1] == certificate.claimed and claim[0].value == report.lower_bound for claim in claims)
 
 
-def symm_reference(n):
-    """Compute SYMM's two inputs and its result by plain nested loops, each sum starting at zero."""
+def symmetrized_product_reference(n):
+    """Compute the symmetrized product's two inputs and its result by plain nested loops, each sum starting at zero."""
     A, B = entries((n, n), 1), entries((n, n), 2)
     C = [[sum(A[i][k] * B[k][j] + B[i][k] * A[k][j] for k in range(n)) for j in range(n)] for i in range(n)]
     return {"A": A, "B": B}, {"C": C}
 
 
-class SymmTests(unittest.TestCase):
-    def test_symm_declares_five_operands_with_the_output_among_them_and_a_function(self):
+class SymmetrizedProductTests(unittest.TestCase):
+    def test_symmetrized_product_declares_five_operands_with_the_output_among_them_and_a_function(self):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]: the output's access is the last operand, so the function accumulates
         # through it and no implicit accumulator read follows. A is read as A[i,k] and A[k,j] and B as B[k,j] and B[i,k],
-        # which forces one extent on i, j and k. The floor reads A 4 and B 4 and stores C 4, 12. One dependence edge
-        # per reading component: the four operands, then the listed C, whose self-edge is the accumulator's.
-        p = symm(2)
+        # which forces one extent on i, j and k. It is a control of several operands, compared with no row of SOAP's
+        # Table 2. The floor reads A 4 and B 4 and stores C 4, 12. One
+        # dependence edge per reading component: the four operands, then the listed C, whose self-edge is the accumulator's.
+        p = symmetrized_product(2)
         self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("A", "B"), ("C",), 8, 12))
         self.assertEqual((p.loop_order("C"), p.statements["C"].reduction, p.statements["C"].lists_output), ("ijk", "k", True))
         self.assertEqual(p.sources(Point("C", (0, 1, 1))),
                          (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Point("C", (0, 1, 0))))
         self.assertEqual([(edge.source, edge.target) for edge in symbolic_graph(p).edges], [("A", "C"), ("B", "C"), ("B", "C"), ("A", "C"), ("C", "C")])
 
-    def test_statement_order_replays_symm_and_moves_what_the_emitter_holds(self):
+    def test_statement_order_replays_the_symmetrized_product_and_moves_what_the_emitter_holds(self):
         # One statement, one group: each word stays from its first to its last touch. In (i, j, k) order the first
         # point reads A[0,0] and B[0,0] twice each and creates C[0,0]; the second, (0, 0, 1), loads A[0,1], B[1,0],
         # B[0,1] and A[1,0] and stores C[0,0] at its last k; the third, (0, 1, 0), reads four resident words and
@@ -452,8 +453,8 @@ class SymmTests(unittest.TestCase):
         # (i, w, v) for every i, four points, and likewise each B: A[0,0] and B[0,0] are last read at (1, 0, 0) and
         # dropped there, and (1, 0, 0) holds 9 again with C[1,0]. Reads: A 4 and B 4, each once, 8. Writes: C 4,
         # each at its last k. Updates are the prescribed 8.
-        p = symm(2)
-        inputs, outputs = symm_reference(2)
+        p = symmetrized_product(2)
+        inputs, outputs = symmetrized_product_reference(2)
         retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=8, writes=4, peak=9, updates=8))
         self.assertEqual(retained.traffic, p.compulsory)
@@ -463,8 +464,8 @@ class SymmTests(unittest.TestCase):
         self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 8, 4, 9, 8))
         # Released between statements there is still one group: the same trace.
         self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)), retained)
-        three, outputs_three = symm_reference(3)
-        self.assertEqual(replay(symm(3), three, 27, trace_in_statement_order(symm(3))).outputs, outputs_three)
+        three, outputs_three = symmetrized_product_reference(3)
+        self.assertEqual(replay(symmetrized_product(3), three, 27, trace_in_statement_order(symmetrized_product(3))).outputs, outputs_three)
 
 
 def st1_reference(n, m):

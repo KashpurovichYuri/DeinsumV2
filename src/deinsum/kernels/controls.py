@@ -1,11 +1,12 @@
-"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, Figure 2's St1, a fixed-tap filter, and RI-TK.
+"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, the symmetrized product, Figure 2's St1, a fixed-tap filter, and RI-TK.
 
 2MM, the §II chain and RI-TK are declared on the paths the pinned reproduction's
 harness requested for them; the records under ``repro/upstream-soap/observed``
 confirm that upstream chose the same contractions, spelled with other operand
-and result orders. The reproduction kept no record of 3MM, SYRK, SYMM, St1 or
-the filter: each is declared on its standard path, the three products PolyBench
-chains, the square of one matrix, SOAP's Table 2 row of a symmetric product,
+and result orders. The reproduction kept no record of 3MM, SYRK, the
+symmetrized product, St1 or the filter: each is declared on its standard path,
+the three products PolyBench chains, the square of one matrix, a symmetrized
+product of several operands that no row of SOAP's Table 2 compares with,
 Figure 2's assignment with offsets, and a filter whose taps are scalar inputs.
 Extents are bound in the order that gives every reducing statement the nest
 PolyBench writes for its kernels, its free axes outermost and its reduction
@@ -134,22 +135,24 @@ def syrk(m: int, n: int) -> Program:
     ), outputs=("C",))
 
 
-def symm_sum(a, b, c, d, previous):
-    """Add the two products of a symmetric product to the previous value: the function of the symm control."""
+def symmetrized_product_sum(a, b, c, d, previous):
+    """Add the two products of the symmetrized product to the previous value: the function of the symmetrized product control."""
     return previous + a * b + c * d
 
 
-def symm(n: int) -> Program:
-    """Declare SOAP's Table 2 row symm, `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, with `C[i,j]` among its operands.
+def symmetrized_product(n: int) -> Program:
+    """Declare the symmetrized product `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, with `C[i,j]` among its operands: a control of several operands.
 
     The statement lists its output among five operands and applies a function,
     so it accumulates through the listed operand. A is read as A[i,k] and A[k,j]
-    and B as B[k,j] and B[i,k], which forces one extent on i, j and k: the
-    paper's `2M²N/√S` reads M = N here. C is the only output and k is the
-    innermost loop, the nest PolyBench writes. The reproduction kept no record.
+    and B as B[k,j] and B[i,k], which forces one extent on i, j and k. C is the
+    only output and k is the innermost loop, the nest PolyBench writes. It is
+    not a row of SOAP's Table 2: of work 2N³ and of the order of two GEMMs'
+    traffic, it is compared with no row, and the solver stage derives its own
+    term. The reproduction kept no record.
 
     >>> from deinsum import Point
-    >>> p = symm(2)
+    >>> p = symmetrized_product(2)
     >>> p.inputs, p.outputs, p.work, p.compulsory, p.loop_order("C")
     (('A', 'B'), ('C',), 8, 12, 'ijk')
     >>> p.sources(Point("C", (0, 1, 1)))
@@ -158,7 +161,7 @@ def symm(n: int) -> Program:
     return Program(dict(i=n, j=n, k=n), [Statement(
         output=Access("C", "ij"),
         operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-        reduction="k", function=symm_sum,
+        reduction="k", function=symmetrized_product_sum,
     )], outputs=("C",))
 
 

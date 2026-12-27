@@ -7,7 +7,7 @@ import unittest
 
 from deinsum import (
     Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
-    fixed_tap_filter, fusion, gemm, mttkrp, replay, st1, symm, trace_in_statement_order,
+    fixed_tap_filter, fusion, gemm, mttkrp, replay, st1, symmetrized_product, trace_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -241,13 +241,13 @@ class InPlaceUpdateTests(unittest.TestCase):
             Program(p.extents, [reader, update], ("y", "A"))
 
 
-def symm_sum(a, b, c, d, previous):
-    """Add the two products of a symmetric product to the previous value, as a statement's function."""
+def symmetrized_product_sum(a, b, c, d, previous):
+    """Add the two products of the symmetrized product to the previous value, as a statement's function."""
     return previous + a * b + c * d
 
 
-SYMM = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                 reduction="k", function=symm_sum)  # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j], the output listed among five operands.
+SYMMETRIZED_PRODUCT = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                                reduction="k", function=symmetrized_product_sum)  # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j], the output listed among five operands.
 
 
 def add(x, y):
@@ -282,7 +282,7 @@ class GeneralStatementTests(unittest.TestCase):
         # makes the function accumulate, and a statement without a function always does.
         with self.assertRaisesRegex(ValueError, "C reduces over k with a function but no operand reads C"):
             Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k", function=add)
-        accumulating = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k", function=symm_sum)
+        accumulating = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k", function=symmetrized_product_sum)
         self.assertEqual(accumulating.accesses[-2:], (Access("C", "ij"), Access("C", "ij")))
         Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="", function=add)
         Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
@@ -305,7 +305,7 @@ class GeneralStatementTests(unittest.TestCase):
         # One predicate decides it: a statement reads the version before each of its updates exactly when it
         # accumulates, which the positional form always does, a function listing its output does and an assignment does not.
         self.assertTrue(gemm(2, 2, 2).statement("C").accumulates)
-        self.assertTrue(symm(2).statement("C").accumulates)
+        self.assertTrue(symmetrized_product(2).statement("C").accumulates)
         self.assertFalse(st1(2, 3).statement("C").accumulates)
 
     def test_a_declared_statement_replaces_its_operands_only_through_operands(self):
@@ -335,7 +335,7 @@ class GeneralStatementTests(unittest.TestCase):
     def test_sources_give_one_per_operand_in_order_and_the_accumulators_only_where_implicit(self):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j] with C[i,j] listed among the operands and a function: the listed C
         # reads the previous version, the free zero at the first step, and no implicit accumulator follows it.
-        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMMETRIZED_PRODUCT], ("C",))
         self.assertEqual(p.sources(Point("C", (0, 1, 0))),
                          (Word("A", (0, 0)), Word("B", (0, 1)), Word("B", (0, 0)), Word("A", (0, 1)), Word("C", (0, 1))))
         self.assertEqual(p.sources(Point("C", (0, 1, 1)))[-1], Point("C", (0, 1, 0)))
@@ -347,7 +347,7 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual(Program(dict(i=2), [triple], ("C",)).sources(Point("C", (1,))), (Word("a", (1,)), Word("b", (1,)), Word("d", (1,)), Word("C", (1,))))
 
     def test_words_incidence_and_edges_have_one_entry_per_component(self):
-        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMMETRIZED_PRODUCT], ("C",))
         point = Point("C", (0, 1, 1))
         self.assertEqual(p.words(point), (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Word("C", (0, 1)), Word("C", (0, 1))))
         self.assertEqual(p.incidence("C"), ((1, 0, 1), (0, 1, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0), (1, 1, 0)))
@@ -366,7 +366,7 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual((point, words), (Point("C", (0,)), (Word("a", (0,)), Word("b", (0,)), Word("d", (0,)), Word("C", (0,)))))
         # Two operands of each array: the update holds most when A[i,k] and A[k,j] differ and B[i,k] and B[k,j]
         # differ, which any point with k differing from i and j gives; the first in loop order is (0, 0, 1).
-        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMMETRIZED_PRODUCT], ("C",))
         self.assertEqual(p.update_with_most_words("C"),
                          (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
         self.assertEqual(max(len(set(p.words(q))) for q in p.points("C")), 5)
@@ -375,9 +375,9 @@ class GeneralStatementTests(unittest.TestCase):
         # The listed output reads the statement's own previous version, so it needs no preceding producer; updated
         # in place, its first step reads the input value, and the statement's own reads of its output are no reads
         # its updates wait for: an update waits for the reads of the statements declared before it.
-        fresh = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
+        fresh = Program(dict(i=2, j=2, k=2), [SYMMETRIZED_PRODUCT], ("C",))
         self.assertEqual((fresh.inputs, fresh.compulsory, fresh.uses_of(Word("C", (0, 0)))), (("A", "B"), 12, 2))
-        in_place = Program(dict(i=2, j=2, k=2), [SYMM], ("C",), in_place=("C",))
+        in_place = Program(dict(i=2, j=2, k=2), [SYMMETRIZED_PRODUCT], ("C",), in_place=("C",))
         self.assertEqual((in_place.inputs, in_place.compulsory, dict(in_place.readers_of(Word("C", (0, 0))))), (("A", "B", "C"), 16, {"C": 2}))
         self.assertEqual([reader for reader in in_place.readers_of(Word("C", (0, 0))) if in_place.precedes(reader, "C")], [])
         self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
