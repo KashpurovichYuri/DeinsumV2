@@ -60,6 +60,20 @@ layers, GEMM, a stencil and LU from SOAP's Table 2.
    domain, ownership, reduction and redistribution points, with joint or
    independent grids stated and what is costed stated.
 
+**When the framework is done.** Agreed on 2026-12-27: correctness and
+generality come before any analysis of RI, and concrete programs and their
+optimization come next. The framework is done when, for the controls (GEMM,
+fusion, MTTKRP, 2MM, the §II chain, LU, a stencil and a filter), every
+declaration in SOAP's class plus the three projections is accepted and every
+other refused with a reason; every bound the engine states carries a
+checkable certificate, and every tile it derives replays as a schedule or is
+reported as not yet legal; the published answers, Table 2's rows and
+Deinsum's MTTKRP term, are reproduced with an attaining schedule up to the
+stated constant or their gap is stated; and for GEMM, fusion, MTTKRP, 2MM and
+the chain the engine's records equal the pin's or name the difference. Only
+then are the RI variations declared and analysed. No RI survey, early
+statement or tracer bullet interrupts the fundamentals on the way.
+
 ## Decisions so far
 
 1. **Pipeline shape.** Rebuild the pinned estimator's stages and names inside
@@ -108,6 +122,12 @@ layers, GEMM, a stencil and LU from SOAP's Table 2.
    The known answers are those published for GEMM, 2MM, 3MM and MTTKRP, each
    under its contract. RI-TK has none: its bounds are results to derive. The
    contract or rule each statement needs is an output, not a premise.
+9. **The framework first.** Fixed on 2026-12-27: the correctness and
+   generality of the engine are the first object; the RI program, its
+   variations and their optimization are the next, taken up when the
+   framework is done as defined above. An RI declaration that exists
+   meanwhile is a control of declaration shape only, and is corrected to the
+   benchmark contract's where it departs from it.
 
 ## Notes
 
