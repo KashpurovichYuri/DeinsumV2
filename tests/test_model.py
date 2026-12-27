@@ -208,3 +208,128 @@ class InPlaceUpdateTests(unittest.TestCase):
         reader, update = p.statements.values()
         with self.assertRaisesRegex(ValueError, "y needs a preceding producer of A"):
             Program(p.extents, [reader, update], ("y", "A"))
+
+
+def symm_sum(a, b, c, d, previous):
+    """Add the two products of a symmetric product to the previous value, as a statement's function."""
+    return previous + a * b + c * d
+
+
+def add(x, y):
+    """Add two values, as a statement's function."""
+    return x + y
+
+
+def scaled(a, b, c):
+    """Multiply three values, as a statement's function."""
+    return a * b * c
+
+
+class GeneralStatementTests(unittest.TestCase):
+    def test_the_keyword_form_with_two_operands_and_no_function_is_the_positional_form(self):
+        # The general form declares its output, operands and reduction by keywords; with two operands and no function
+        # it is the n-ary multiply–accumulate of the positional form, and the two compare equal.
+        product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+        general = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k")
+        self.assertEqual(general, product)
+        self.assertEqual((product.output, product.operands, product.reduction, product.function),
+                         (Access("C", "ij"), (Access("A", "ik"), Access("B", "kj")), "k", None))
+        self.assertEqual((general.left, general.right), general.operands)
+        self.assertEqual(general.accesses, (Access("A", "ik"), Access("B", "kj"), Access("C", "ij")))
+        self.assertTrue(Program(dict(i=2, j=2, k=2), [product], ("C",)).same_as(Program(dict(i=2, j=2, k=2), [general], ("C",))))
+
+    def test_left_and_right_name_the_operands_of_a_statement_of_exactly_two(self):
+        triple = Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")
+        single = Statement(output=Access("C", "i"), operands=(Access("a", "i"),), reduction="", function=add)
+        for statement, count in ((triple, "three"), (single, "one")):
+            with self.subTest(operands=count), self.assertRaisesRegex(ValueError, f"left and right name the operands of a statement of exactly two, not {count}"):
+                statement.left
+        self.assertEqual(single.operands, (Access("a", "i"),))
+
+    def test_a_function_that_reduces_must_read_its_output_through_an_operand(self):
+        # With a function the statement assigns, so a reduction whose output no operand reads would be overwritten at
+        # every step but the last; it is refused, naming the rule. Listing the output's access among the operands
+        # makes the function accumulate, and a statement without a function always does.
+        with self.assertRaisesRegex(ValueError, "C reduces over k with a function but no operand reads C"):
+            Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k", function=add)
+        listed = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k", function=symm_sum)
+        self.assertEqual(listed.accesses[-2:], (Access("C", "ij"), Access("C", "ij")))
+        Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="", function=add)
+        Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+
+    def test_a_statement_refuses_operands_that_are_not_accesses_and_a_function_that_is_not_callable(self):
+        for output, operands, function, message in [
+            (Access("C", "i"), (Access("a", "i"), "b"), add, "every operand must be an Access, not 'b'"),
+            ("C", (Access("a", "i"),), add, "the output must be an Access, not 'C'"),
+            (Access("C", "i"), (Access("a", "i"),), 7, "the function must be callable or None, not 7"),
+        ]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                Statement(output=output, operands=operands, reduction="", function=function)
+        self.assertIsNone(Statement(output=Access("C", "i"), operands=(Access("a", "i"),), reduction="", function=None).function)
+
+    def test_sources_give_one_per_operand_in_order_and_the_accumulators_only_where_implicit(self):
+        # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j] with C[i,j] listed among the operands and a function: the listed C
+        # reads the previous version, the free zero at the first step, and no implicit accumulator follows it.
+        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                         reduction="k", function=symm_sum)
+        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        self.assertEqual(p.sources(Point("C", (0, 1, 0))),
+                         (Word("A", (0, 0)), Word("B", (0, 1)), Word("B", (0, 0)), Word("A", (0, 1)), Word("C", (0, 1))))
+        self.assertEqual(p.sources(Point("C", (0, 1, 1)))[-1], Point("C", (0, 1, 0)))
+        # An assignment reads no accumulator: one source per operand and no more.
+        assigned = Statement(output=Access("C", "ij"), operands=(Access("A", "ij"), Access("B", "ij")), reduction="", function=add)
+        self.assertEqual(Program(dict(i=2, j=2), [assigned], ("C",)).sources(Point("C", (1, 0))), (Word("A", (1, 0)), Word("B", (1, 0))))
+        # Without a function the n-ary multiply–accumulate reads its accumulator implicitly, after any number of operands.
+        triple = Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")
+        self.assertEqual(Program(dict(i=2), [triple], ("C",)).sources(Point("C", (1,))), (Word("a", (1,)), Word("b", (1,)), Word("d", (1,)), Word("C", (1,))))
+
+    def test_words_incidence_and_edges_have_one_entry_per_component(self):
+        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                         reduction="k", function=symm_sum)
+        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        point = Point("C", (0, 1, 1))
+        self.assertEqual(p.words(point), (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Word("C", (0, 1)), Word("C", (0, 1))))
+        self.assertEqual(p.incidence("C"), ((1, 0, 1), (0, 1, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0), (1, 1, 0)))
+        # One dependence edge per read: the four reading components, and the listed C, whose self-edge is the
+        # accumulator's. An assignment that reads no accumulator gets no self-edge.
+        self.assertEqual(set(p.array_edges()), {
+            (Access("A", "ik"), "C"), (Access("B", "kj"), "C"), (Access("B", "ik"), "C"), (Access("A", "kj"), "C"), (Access("C", "ij"), "C"),
+        })
+        assigned = Program(dict(i=2, j=2), [Statement(output=Access("C", "ij"), operands=(Access("A", "ij"), Access("B", "ji")), reduction="", function=add)], ("C",))
+        self.assertEqual(set(assigned.array_edges()), {(Access("A", "ij"), "C"), (Access("B", "ji"), "C")})
+        self.assertEqual(assigned.incidence("C"), ((1, 1), (1, 1), (1, 1)))
+
+    def test_the_update_with_the_most_words_is_over_the_distinct_words_of_all_components(self):
+        triple = Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")
+        point, words = Program(dict(i=3), [triple], ("C",)).update_with_most_words("C")
+        self.assertEqual((point, words), (Point("C", (0,)), (Word("a", (0,)), Word("b", (0,)), Word("d", (0,)), Word("C", (0,)))))
+        # Two operands of each array: the update holds most when A[i,k] and A[k,j] differ and B[i,k] and B[k,j]
+        # differ, which any point with k differing from i and j gives; the first in loop order is (0, 0, 1).
+        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                         reduction="k", function=symm_sum)
+        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        self.assertEqual(p.update_with_most_words("C"),
+                         (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
+        self.assertEqual(max(len(set(p.words(q))) for q in p.points("C")), 5)
+
+    def test_an_output_listed_among_the_operands_is_no_forward_read_and_the_statement_is_no_reader_of_itself(self):
+        # The listed output reads the statement's own previous version, so it needs no preceding producer; updated
+        # in place, its first step reads the input value, and the statement's own reads are not readers its
+        # updates wait for.
+        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                         reduction="k", function=symm_sum)
+        fresh = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        self.assertEqual((fresh.inputs, fresh.compulsory, fresh.uses_per_word["C"]), (("A", "B"), 12, 2))
+        in_place = Program(dict(i=2, j=2, k=2), [symm], ("C",), in_place=("C",))
+        self.assertEqual((in_place.inputs, in_place.compulsory, dict(in_place.readers_before("C"))), (("A", "B", "C"), 16, {}))
+        self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
+
+    def test_a_statement_needs_a_preceding_producer_of_the_array_it_reads_through_another_access(self):
+        # A statement that reads its own output array through another access, a shape like LU's update, is still
+        # a forward read unless the array is updated in place; only the listed output's own access reads the
+        # statement's previous version.
+        lu = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k",
+                       function=lambda previous, left, right: previous - left * right)
+        with self.assertRaisesRegex(ValueError, "A needs a preceding producer of A"):
+            Program(dict(i=2, j=2, k=2), [lu], ("A",))
+        Program(dict(i=2, j=2, k=2), [lu], ("A",), in_place=("A",))

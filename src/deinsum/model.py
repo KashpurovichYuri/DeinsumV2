@@ -4,9 +4,11 @@ Axis names are single letters. Each result is fresh, initialized to zero and
 updated once per point, unless ``Program``'s ``in_place`` names its array:
 the statement then updates that program input in place, and each address's
 first step reads the array's current value. Its free axes and ordered
-reduction axes together define a rectangular domain. Statements read external
-inputs or *completed elements* of earlier results. Only designated outputs
-require a final store.
+reduction axes together define a rectangular domain. A statement reads any
+number of operand components through a function, or is the n-ary
+multiply–accumulate of its operands. Statements read external inputs or
+*completed elements* of earlier results. Only designated outputs require a
+final store.
 
 >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
 >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
@@ -18,7 +20,7 @@ require a final store.
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import product
 from math import prod
@@ -101,18 +103,40 @@ class Access:
 
 @dataclass(frozen=True)
 class Statement:
-    """Declare output += left * right, reducing lexicographically on ``reduction``.
+    """Declare one output access, written at every point from any number of operand components.
 
-    A statement of this form always reads the address it writes. Each
-    address of ``output`` starts at the free zero or, when ``Program``'s
-    ``in_place`` names the array, at the array's input value, which the
-    address's first step then reads: the statement updates the array in
-    place, and an earlier statement reading it is a reader of that first
-    version, which the statement's updates wait for.
+    The positional form, ``Statement(left, right, output, reduction)``, is
+    the two-operand multiply–accumulate ``output += left * right``, and
+    always reads the address it writes. The general form, by keywords,
+    declares the ``output`` access, the ``operands`` in order, the
+    ``reduction`` axes and an optional pure ``function``. Without a function
+    the statement is the n-ary multiply–accumulate ``previous + ∏ operands``,
+    so two operands and no function declare exactly what the positional form
+    does. With a function the statement assigns ``function(*operands)``,
+    replacing the address's version, unless the output's access is among the
+    operands: that operand then reads the version before the update, the
+    previous step's value or, at the first step, the free zero of a fresh
+    array or the input value of one updated in place, and the function
+    accumulates. A function that reduces without reading its output is
+    refused, since every step but the last would be overwritten.
+
+    Each address of ``output`` starts at the free zero or, when
+    ``Program``'s ``in_place`` names the array, at the array's input value,
+    which the address's first step then reads: the statement updates the
+    array in place, and an earlier statement reading it is a reader of that
+    first version, which the statement's updates wait for. The I/O analysis
+    never inspects ``function``; replay applies it in exact arithmetic.
 
     >>> product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
     >>> [access.name for access in product.accesses], product.reduction
     (['A', 'B', 'C'], 'k')
+    >>> same = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k")
+    >>> same == product, (same.left, same.right) == same.operands
+    (True, True)
+    >>> symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+    ...                  reduction="k", function=lambda a, b, c, d, previous: previous + a * b + c * d)
+    >>> len(symm.operands), symm.lists_output, symm.accumulates
+    (5, True, True)
     >>> Program({"i": 2, "j": 2, "k": 3}, [product], ("C",)).loop_order("C")  # Free axes outer, the reduction inner.
     'ijk'
     >>> outer = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
@@ -120,22 +144,88 @@ class Statement:
     'ji'
     """
 
-    left: Access
-    right: Access
     output: Access
+    operands: tuple[Access, ...]
     reduction: str
+    function: Callable[..., int] | None = None  # The function of a general statement; None is the n-ary multiply–accumulate.
+
+    def __init__(
+        self, left: Access | None = None, right: Access | None = None, output: Access | None = None, reduction: str | None = None, *,
+        operands: Iterable[Access] | None = None, function: Callable[..., int] | None = None,
+    ):
+        """Accept the positional two-operand form or the general keyword form.
+
+        Beside ``operands``, ``left`` and ``right`` replace the first two
+        operands of a statement of exactly two, which is how
+        ``dataclasses.replace`` spells a replaced operand.
+        """
+        if operands is None:
+            if left is None or right is None or output is None or reduction is None:
+                raise TypeError("declare Statement(left, right, output, reduction) or "
+                                "Statement(output=..., operands=..., reduction=..., function=...)")
+            operands = (left, right)
+        elif left is not None or right is not None:
+            if len(operands) != 2:
+                raise ValueError(f"left and right replace the operands of a statement of exactly two, not {len(operands)}")
+            operands = (left if left is not None else operands[0], right if right is not None else operands[1])
+        if output is None or reduction is None:
+            raise TypeError("a statement declares its output access and its reduction axes")
+        operands = tuple(operands)
+        if not isinstance(output, Access):
+            raise ValueError(f"the output must be an Access, not {output!r}")
+        for access in operands:
+            if not isinstance(access, Access):
+                raise ValueError(f"every operand must be an Access, not {access!r}")
+        if function is not None and not callable(function):
+            raise ValueError(f"the function must be callable or None, not {function!r}")
+        if reduction and function is not None and output not in operands:
+            raise ValueError(f"{output.name} reduces over {reduction} with a function but no operand reads {output.name}: "
+                             "every step but the last would be overwritten; list the output's access among the operands")
+        for name, value in (("output", output), ("operands", operands), ("reduction", reduction), ("function", function)):
+            object.__setattr__(self, name, value)
 
     @property
-    def accesses(self) -> tuple[Access, Access, Access]:
-        """Return the left operand, right operand and accumulator accesses."""
-        return self.left, self.right, self.output
+    def left(self) -> Access:
+        """Return the first operand of a statement of exactly two operands."""
+        self._require_two()
+        return self.operands[0]
+
+    @property
+    def right(self) -> Access:
+        """Return the second operand of a statement of exactly two operands."""
+        self._require_two()
+        return self.operands[1]
+
+    @property
+    def accesses(self) -> tuple[Access, ...]:
+        """Return the operand accesses in declared order, then the output access."""
+        return (*self.operands, self.output)
+
+    @property
+    def lists_output(self) -> bool:
+        """Tell whether the output's access is among the operands, so the statement reads the address it writes through that operand."""
+        return self.output in self.operands
+
+    @property
+    def accumulates(self) -> bool:
+        """Tell whether an update reads the version before it: the n-ary multiply–accumulate's ``previous``, or the listed output."""
+        return self.function is None or self.lists_output
+
+    def _require_two(self) -> None:
+        """Refuse the two-operand spelling for a statement of another number of operands."""
+        if len(self.operands) != 2:
+            count = {0: "no", 1: "one", 3: "three", 4: "four", 5: "five"}.get(len(self.operands), f"{len(self.operands)}")
+            raise ValueError(f"left and right name the operands of a statement of exactly two, not {count}")
 
 
 class Program:
     """Bind statements to positive named extents without enumerating scalar updates.
 
-    ``uses_per_word`` counts prescribed operand slots per address. An update
-    reading the same word on the left and right contributes two uses. An array
+    A statement is the two-operand multiply–accumulate of its positional
+    form or the general form of any number of operand components and a
+    function (``Statement``); every query below answers for either.
+    ``uses_per_word`` counts prescribed operand reads per address. An update
+    reading the same word through two operands contributes two uses. An array
     no statement writes is a program input; ``in_place`` names the arrays a
     statement writes that the program also starts with, which that statement
     then updates in place, each address's first step reading the array's
@@ -154,6 +244,10 @@ class Program:
     >>> fresh = Program({"i": 2, "j": 2}, [update], ("A",))
     >>> fresh.inputs, fresh.compulsory, fresh.sources(Point("A", (0, 1)))[-1]
     (('u', 'v'), 8, Word(array='A', indices=(0, 1)))
+    >>> outer = Statement(output=Access("C", "ij"), operands=(Access("a", "i"), Access("b", "j")), reduction="", function=lambda x, y: x * y)
+    >>> outer_product = Program({"i": 2, "j": 3}, [outer], ("C",))
+    >>> outer_product.inputs, outer_product.compulsory, outer_product.sources(Point("C", (1, 2)))
+    (('a', 'b'), 11, (Word(array='a', indices=(1,)), Word(array='b', indices=(2,))))
     """
 
     def __init__(
@@ -195,10 +289,11 @@ class Program:
             domains[name] = "".join(axis for axis in self.extents if axis in axes)
             reduction_lengths[name] = prod(self.extents[axis] for axis in s.reduction)
             volume = prod(self.extents[axis] for axis in axes)
-            for a in (s.left, s.right):
+            for a in s.operands:
                 # A reader before its producer is a forward read, unless the producer updates an input in
-                # place: the reader then reads the array's first version.
-                if a.name in writers and a.name not in tensors and not self.updates_in_place(a.name):
+                # place: the reader then reads the array's first version. The listed output reads the
+                # statement's own previous version, which needs no producer before it.
+                if a.name in writers and a.name not in tensors and a != s.output and not self.updates_in_place(a.name):
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
@@ -208,12 +303,13 @@ class Program:
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
                     raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
-            for a in (s.left, s.right):
+            for a in s.operands:
                 reads[a.name][name] = reads[a.name].get(name, 0) + volume // tensors[a.name].size
             if self.updates_in_place(name):
                 # The first step of each address reads the array's first version, an input's, so the reads the
-                # earlier statements prescribe of that version are the ones the statement's updates wait for.
-                before[name] = MappingProxyType(dict(reads.get(name, {})))
+                # earlier statements prescribe of that version are the ones the statement's updates wait for;
+                # its own read of that version comes at that first step itself.
+                before[name] = MappingProxyType({reader: count for reader, count in reads.get(name, {}).items() if reader != name})
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
         self.tensors = MappingProxyType(tensors)
@@ -356,7 +452,15 @@ class Program:
             yield Point(name, tuple(indices[pos] for pos in positions))
 
     def words(self, point: Point) -> tuple[Word, ...]:
-        """Return the two operand addresses and distinct accumulator at a legal point."""
+        """Return the operands' addresses in declared order, then the output's address, at a legal point.
+
+        A listed output appears twice: once among the operands it reads and
+        once as the address it writes.
+
+        >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
+        >>> Program({"i": 2, "j": 3, "k": 5}, [h], ("h",)).words(Point("h", (1, 2, 4)))
+        (Word(array='T', indices=(1, 2, 4)), Word(array='v', indices=(4,)), Word(array='h', indices=(1, 2)))
+        """
         axes = self.axes.get(point.statement)
         if (axes is None or len(point.indices) != len(axes)
                 or any(type(i) is not int or not 0 <= i < self.extents[a] for a, i in zip(axes, point.indices))):
@@ -433,22 +537,34 @@ class Program:
         return name in self._in_place
 
     def sources(self, point: Point) -> tuple[Word | Point, ...]:
-        """Return the value each access of an update reads: the operands in order, then the accumulator's.
+        """Return the value each read of an update sees: one per operand in declared order, then the accumulator's where the read is implicit.
 
         A read of a produced tensor names the update whose value it sees, the
         completed one or the previous step of its own chain; a read of an
         input names its word. At the first step of a fresh result that word is
         the free zero, and at the first step of a statement that updates its
-        array in place it is the input the statement updates.
+        array in place it is the input the statement updates. The statement's
+        accumulator is read implicitly only by the n-ary multiply–accumulate
+        whose output is not listed; a listed output is one of the operands and
+        reads the version before the update through it.
 
         >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
         >>> Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",)).sources(Point("A", (1, 0)))
         (Word(array='u', indices=(1,)), Word(array='v', indices=(0,)), Word(array='A', indices=(1, 0)))
+        >>> symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k",
+        ...                  function=lambda a, b, previous: previous + a * b)
+        >>> p = Program({"i": 2, "j": 2, "k": 3}, [symm], ("C",))
+        >>> p.sources(Point("C", (0, 1, 0))), p.sources(Point("C", (0, 1, 1)))
+        ((Word(array='A', indices=(0, 0)), Word(array='B', indices=(0, 1)), Word(array='C', indices=(0, 1))), (Word(array='A', indices=(0, 1)), Word(array='B', indices=(1, 1)), Point(statement='C', indices=(0, 1, 0))))
         """
-        left, right, dest = self.words(point)
+        words = self.words(point)
+        statement = self.statements[point.statement]
+        dest = words[-1]
         step = self.reduction_step(point)
-        operands = tuple(self._read_source(word, point.statement) for word in (left, right))
-        return (*operands, self.producer(dest, step - 1) if step else dest)
+        previous = self.producer(dest, step - 1) if step else dest
+        operands = tuple(previous if access == statement.output else self._read_source(word, point.statement)
+                         for access, word in zip(statement.operands, words[:-1], strict=True))
+        return (*operands, previous) if statement.function is None and not statement.lists_output else operands
 
     def _read_source(self, word: Word, reader: str) -> Word | Point:
         """Name the value a read sees: an input's word, or the update that completed a produced tensor's element.
@@ -482,13 +598,15 @@ class Program:
         return self._readers_before.get(name, _NO_READERS)
 
     def array_edges(self) -> Iterator[tuple[Access, str]]:
-        """Yield access-annotated SDG edges, including accumulator self-edges."""
+        """Yield one access-annotated SDG edge per read: each operand component's, and the accumulator's self-edge where its read is implicit."""
         for name, statement in self.statements.items():
-            for access in statement.accesses:
+            for access in statement.operands:
                 yield access, name
+            if statement.function is None and not statement.lists_output:
+                yield statement.output, name
 
     def incidence(self, name: str) -> tuple[tuple[int, ...], ...]:
-        """Return which domain axes each access of a statement depends on: one row per access, one column per axis.
+        """Return which domain axes each component of a statement depends on: one row per access, the operands in order then the output, one column per axis.
 
         >>> from deinsum import gemm
         >>> gemm(2, 2, 2).incidence("C")
@@ -522,11 +640,14 @@ class Program:
     def update_with_most_words(self, name: str) -> tuple[Point, tuple[Word, ...]]:
         """Find an update of one statement needing as many distinct words as any of its updates.
 
-        Only the two operands can select one word, since an operand never
-        shares its statement's output name. They differ wherever the two
-        labels of one tensor dimension name different axes that are not both
-        of extent one; the first such dimension gives the witness, so the
-        domain is never visited.
+        Two components of one array select the same word exactly where the
+        coordinates they pick agree in every tensor dimension; components of
+        different arrays never do. Which pairs agree depends only on how the
+        point's coordinates compare, so the search visits the points whose
+        coordinates lie in ``0..axes-1``, clipped at the extents, where every
+        pattern of agreement the domain allows appears, keeps the first with
+        the most distinct words and stops as soon as no two components share
+        a word. The domain itself is never visited.
 
         >>> square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("C")
@@ -534,14 +655,25 @@ class Program:
         Point(statement='C', indices=(0, 0, 1))
         >>> words
         (Word(array='A', indices=(0, 1)), Word(array='A', indices=(1, 0)), Word(array='C', indices=(0, 0)))
+        >>> triple = Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")
+        >>> Program(dict(i=3), [triple], ("C",)).update_with_most_words("C")
+        (Point(statement='C', indices=(0,)), (Word(array='a', indices=(0,)), Word(array='b', indices=(0,)), Word(array='d', indices=(0,)), Word(array='C', indices=(0,))))
+        >>> Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("A")
+        Traceback (most recent call last):
+          ...
+        ValueError: unknown statement 'A'; the program declares ('C',)
         """
-        if name not in self.statements:
-            raise ValueError(f"unknown statement {name!r}")
-        left, right, _ = self.statements[name].accesses
-        coordinates = dict.fromkeys(self.axes[name], 0)
-        for x, y in zip(left.axes, right.axes):
-            if left.name == right.name and x != y and (self.extents[x] > 1 or self.extents[y] > 1):
-                coordinates[x if self.extents[y] == 1 else y] = 1
-                break
-        point = Point(name, tuple(coordinates[axis] for axis in self.axes[name]))
-        return point, tuple(dict.fromkeys(self.words(point)))
+        self.statement(name)
+        axes = self.axes[name]
+        components = len(self.statements[name].accesses)
+        best: tuple[Point, tuple[Word, ...]] | None = None
+        # Every pattern of agreement among the coordinates appears with values below the number of axes: any partition of the
+        # axes into classes of equal coordinates that the extents allow can be numbered by its classes' least extents.
+        for coordinates in product(*(range(min(len(axes), self.extents[axis])) for axis in axes)):
+            point = Point(name, coordinates)
+            words = tuple(dict.fromkeys(self.words(point)))
+            if best is None or len(words) > len(best[1]):
+                best = point, words
+                if len(words) == components:  # No two components select one word: the most an update can need.
+                    break
+        return best
