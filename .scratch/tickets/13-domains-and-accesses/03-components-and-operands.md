@@ -23,7 +23,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 ## Verification
 
-Done on 2026-12-27, implementation `af5fb51..49a6702` in eight commits, one per part and two tidy-ups, then corrected on review in `ae96721..3c356c5`, six commits, with 443 tests at the end of them. `PYTHONPATH=src python3 -m
+Done on 2026-12-27, implementation `af5fb51..901752b` in eight commits, one per part and two tidy-ups, then corrected on review in `98770e9..c6ae73a`, six commits, with 443 tests at the end of them. `PYTHONPATH=src python3 -m
 unittest discover -s tests`: 426 tests, all passing, from 382 before: forty test methods and four doctests are new, and every existing test passes with its assertions
 unchanged, its two renamed calls following the renames below. The three module commands print output identical
 to the commit before, diffed whole. Each control's counts are derived by hand in a comment beside its assertion
@@ -157,8 +157,8 @@ or functional look-alike.
 
 ## Review
 
-The range `e14776c..49a6702` was reviewed on 2026-12-27 on two axes, and the findings were
-applied in `ae96721..3c356c5`, six commits. Both reviewers re-derived the controls' counts from
+The range `e14776c..901752b` was reviewed on 2026-12-27 on two axes, and the findings were
+applied in `98770e9..c6ae73a`, six commits. Both reviewers re-derived the controls' counts from
 the emitter and found them right, every pre-existing assertion unchanged and the module commands
 identical; the defects were in generality the controls did not exercise:
 
