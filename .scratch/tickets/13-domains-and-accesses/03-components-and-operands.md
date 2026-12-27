@@ -23,7 +23,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 ## Verification
 
-Done on 2026-12-27, implementation `af5fb51..901752b` in eight commits, one per part and two tidy-ups, then corrected on review in `98770e9..c6ae73a`, six commits, with 443 tests at the end of them. `PYTHONPATH=src python3 -m
+Done on 2026-12-27, implementation `af5fb51..901752b` in eight commits, one per part and two tidy-ups, then corrected on review in `98770e9..1b68fe2`, six commits, and after a confirmation read in `2f7f1d0` and `234aa48`, the compulsory floor counted in addresses and the controls' capacity scan moved to a program under `papers/notes/`; 455 tests at the end, in 170 seconds. `PYTHONPATH=src python3 -m
 unittest discover -s tests`: 426 tests, all passing, from 382 before: forty test methods and four doctests are new, and every existing test passes with its assertions
 unchanged, its two renamed calls following the renames below. The three module commands print output identical
 to the commit before, diffed whole. Each control's counts are derived by hand in a comment beside its assertion
@@ -90,7 +90,7 @@ or functional look-alike.
 - **`Access.offsets`** defaults to `()`; `None` is refused like any non-integral offset, naming the rule, and the
   default is spelled as zero on every dimension once the access exists, so an access with zero offsets is the access
   every declaration uses and compares equal to one declared with them. `has_offsets` says whether any offset is
-  nonzero, which the model and the report read; the GEMM tiler's own check still spells `any(a.offsets)` and is to
+  nonzero, which the model and the report read; the GEMM tiler's own check spelled `any(a.offsets)` until `aad073b` gave it `has_offsets`, and was to
   follow. The repr leaves zero offsets out, which keeps the two
   doctests that print an access unchanged; a non-integral offset or one per dimension not given is refused where the
   access is constructed, naming the rule. An access that leaves its array is refused by `Program`, naming the access,
@@ -136,7 +136,7 @@ or functional look-alike.
   takes the output access's offsets off the address it is asked about and refuses an address no point writes; the
   fresh-array refusal replaces the late error that used to be raised there. `same_as` compares the arrays' shapes.
   (Decided on review, 2026-12-27.)
-- **The controls.** `symm(n)` takes one extent, since `A[i,k]` with `A[k,j]` and `B[k,j]` with `B[i,k]` force one
+- **The controls.** `symm(n)`, since `e9154d4` named `symmetrized_product`, takes one extent, since `A[i,k]` with `A[k,j]` and `B[k,j]` with `B[i,k]` force one
   extent on `i`, `j` and `k` (the paper's `2M²N/√S` reads `M = N`); `st1(n, m)` binds `i` then `j`; the filter's
   function is `two_taps(k0, sample, k1, successor)` with the taps as scalar inputs named `k0` and `k1`, and
   `fixed_tap_filter(n)` takes `N`, the length of `I`, binding `i` to `N − 1`. The functions are named functions of
@@ -158,7 +158,7 @@ or functional look-alike.
 ## Review
 
 The range `e14776c..901752b` was reviewed on 2026-12-27 on two axes, and the findings were
-applied in `98770e9..c6ae73a`, six commits. Both reviewers re-derived the controls' counts from
+applied in `98770e9..1b68fe2`, six commits. Both reviewers re-derived the controls' counts from
 the emitter and found them right, every pre-existing assertion unchanged and the module commands
 identical; the defects were in generality the controls did not exercise:
 
@@ -187,3 +187,19 @@ identical; the defects were in generality the controls did not exercise:
 The standards axis found the rule spelled four times and a predicate nothing called; the spec
 axis demonstrated each wrong value and each raise. RI-TK's control was corrected in the same
 range to read the same tensor twice, as the benchmark contract does; ticket 01's record says so.
+
+**Confirmation read, 2026-12-27.** A fresh reader confirmed every finding above fixed by probe and
+by run, and found one defect of substance: `compulsory` charged a read and a store for every
+word, so on a declaration this ticket admits, an assignment in place with addresses left
+unwritten, `analyze_io` claimed a floor of 19 above a traffic of 14 that its own candidate
+replayed. `2f7f1d0` makes the floor exact for rectangular domains by the rule the spec now
+states; the reader's cases are its tests, with floors 14, 8, 12, 6, 18 and 23, each below or
+equal to the traffic replayed. One existing assertion changed with the reason: a tensor read
+only in part is charged only the addresses read. `234aa48` moves the controls' capacity scan
+from a slow test to `papers/notes/capacities_above_the_floor.py`. The reader also named four
+commit messages, since reworded without a change of tree, and a point for ticket 05: a
+statement reading its own in-place array through another access is accepted today and charged
+version 0 only at unwritten addresses, which that ticket settles with the reads. Names in this
+ticket's earlier text are those of the time: the control declared here as `symm` is
+`symmetrized_product` since `e9154d4`, and `symm` is the dense symmetric product since
+`aad073b`.
