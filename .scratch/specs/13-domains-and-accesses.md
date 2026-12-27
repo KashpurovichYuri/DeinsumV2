@@ -158,13 +158,20 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
 | gemm | [`gemm`](../../src/deinsum/kernels/gemm.py) declares `C[i,j] += A[i,k]·B[k,j]` | nothing; the control | `2N³/√S` | none |
 | 2mm | [`two_mm`](../../src/deinsum/kernels/controls.py) declares two GEMMs in a chain, `ij,jk->ik` then `ik,kl->il` | nothing; chains | `4N³/√S` | a sum of per-GEMM bounds; the joint-cap derivation is A8's |
 | 3mm | [`three_mm`](../../src/deinsum/kernels/controls.py) declares three, `ij,jk->ik`, `ik,kl->il`, `il,lm->im` | nothing; chains | `6N³/√S` | as 2mm |
-| syrk | [`syrk`](../../src/deinsum/kernels/controls.py) declares `C[i,j] += A[i,k]·A[j,k]`, the full square with `A` read through two accesses | nothing | `MN²/√S` | none |
-| symm | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]` | several operands, the function | `2M²N/√S` | in this one-statement form the four accesses force a square, so the term reads `M = N` here; a rectangular SYMM is two shapes or two statements, for the solver stage to say |
+| syrk | [`syrk`](../../src/deinsum/kernels/controls.py) declares `C[i,j] += A[i,k]·A[j,k]`, the full square with `A` read through two accesses; PolyBench's kernel is triangular, `j ≤ i`, of work `MN²/2`, and is declared with 04's ruled domain | nothing; the triangular form needs a ruled domain | `MN²/√S` | the square certifies the same leading term through the union charge on `A`; the paper states no statement for the row |
+| symm | the row is PolyBench's kernel of that name, `C := αA·B + βC` with `A` symmetric, whose reduction runs `k < i` and which accumulates into two rows of `C` per iteration; as one SOAP statement it is the product `C[i,j] = Σₖ A[i,k]·B[k,j]` with `A` symmetric, of work `M²N` | nothing beyond GEMM's; symmetry and packed storage are stage 14 | `2M²N/√S` | the paper states no SOAP statement for the row. `C += A·B + B·A`, our square control of several operands, is another statement, of work `2N³` and of the order of two GEMMs' traffic: the solver stage derives its own term, and it is not compared with this row |
 | trmm | `C[i,j] += A[i,k]·B[k,j]`, `k ≤ i` | a ruled domain on a reduction | `M²N/√S` | none |
 | lu | `A[i,j] -= A[i,k]·A[k,j]`, `i, j > k`, in place | a ruled domain, an update in place, same-statement reads | `2N³/(3√S)` | the paper's §5.1 split and §5.2 version (A5) |
 | cholesky | `A[i,j] -= A[i,k]·A[k,j]`, `k < j ≤ i`, in place | as LU | `N³/(3√S)` | as LU |
 | stencil, Example 1 | `A[i,t+1] = (A[i−1,t]+A[i,t]+A[i+1,t])/3 + B[i]`, `t ≥ 1`, `t ≤ i < N−t` | offsets, operands, the function, a ruled domain, same-statement reads | the stencil rows | no bound from §4 alone, nothing limiting a box's time extent; the fixed-boundary form violates (9), so extent caps are needed for truth (A4) |
 | fixed-tap filter | `O[i] = k₋₁·I[i−1] + k₀·I[i] + k₁·I[i+1]`, the taps scalar inputs | offsets, several operands, the function; over its valid outputs, a ruled domain | the paper states no row for it | Example 6's direct convolution reads its kernel as a tensor, `I[i+a,…]` with `a` a loop variable: a linear access, not a coordinate selection plus a constant, which this milestone refuses and the §5.3 rule handles (A5). Its `ρ_min = √S/2` follows from that example's case (1); `ρ_max = S/2` does not follow from the paper's stated bound, which gives `4S/9` |
+
+Every row is PolyBench's kernel of that name, and is to be stated from its published nest,
+read from PolyBench's source and not inferred from the paper's term: the paper names the
+kernels and gives terms, not statements, and on 2026-12-27 the symm row was found to describe
+another statement than the control declared for it. Where a kernel is not one SOAP statement,
+as symm's two accumulations per iteration or LU's and Cholesky's divisions are not, the split
+into statements is a decision recorded with the declaration.
 
 The nest of each reducing statement is its free axes outer and its reduction inner, the nest
 PolyBench writes, by the order its extents are bound; `mttkrp` keeps its published nest, with the
