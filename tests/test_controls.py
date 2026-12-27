@@ -5,7 +5,8 @@ from pathlib import Path
 import unittest
 
 from deinsum import (
-    Candidate, Replay, analyze_io, deinsum_chain, replay, ri_tk, trace_in_statement_order, syrk, three_mm, two_mm,
+    Access, Candidate, Infeasible, Move, Point, Program, Replay, Statement, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
+    st1, symbolic_graph, symm, syrk, three_mm, trace_in_statement_order, two_mm,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -340,9 +341,53 @@ class ControlTests(unittest.TestCase):
 
     def test_readme_names_every_published_declaration_in_its_section(self):
         section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
-        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk"):
+        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symm", "st1", "fixed_tap_filter"):
             with self.subTest(declaration=name):
                 self.assertIn(f"`{name}`", section)
+
+    def test_the_readme_says_a_kernel_read_as_a_tensor_cannot_be_declared_and_names_the_projections_rule(self):
+        # A kernel read as a tensor, Example 6's I[…+a,…] with a a loop variable, is a linear access, not a coordinate
+        # selection plus a constant: there is no declaration to refuse. The README says so and names the paper's §5.3
+        # rule, the projections' bound on a non-injective access's overlap, as the way in.
+        section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
+        for said in ("A kernel read as a tensor", "cannot be declared", "§5.3 rule", "projection that bounds the overlap",
+                     "one loop coordinate per dimension plus a constant"):
+            with self.subTest(said=said):
+                self.assertIn(said, section)
+
+    def test_analyze_io_returns_the_floor_and_names_the_feature_each_control_lacks(self):
+        # No capacity term is derived for a statement of several operands or with an access with offsets: the report
+        # claims the compulsory floor, names the features in the spec's order in the certificate and in the group's
+        # explanation, takes no count and derives no tile, and raises nothing. SYMM lacks only the operands' count;
+        # St1 and the filter lack both, their offsets first. The family still offers orders, and the selected order's
+        # fresh trace replays to the plain-loop result, at the fallback's peak and at total_words. Below the five words
+        # an update of each control needs, the outcome is the proved-infeasible update, not a count.
+        filter_inputs = {"k0": 2, "k1": -1, "I": [3, 5, 7, 11]}
+        for name, p, inputs, outputs, statement, features in [
+            ("symm", symm(2), *symm_reference(2), "C", "several operands (C)"),
+            ("st1", st1(2, 3), *st1_reference(2, 3), "C", "an access with offsets (A), an access with offsets (B) and several operands (C)"),
+            ("filter", fixed_tap_filter(4), filter_inputs, {"O": filter_reference(**filter_inputs)}, "O", "an access with offsets (I) and several operands (O)"),
+        ]:
+            fallback = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
+            for capacity in (fallback.peak, p.total_words):
+                with self.subTest(control=name, capacity=capacity):
+                    report = analyze_io(p, capacity)
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (p.compulsory, "compulsory floor", p.compulsory))
+                    self.assertIn(f"No evaluated phase count covers every trace under this rule. No capacity term is derived for {features}, "
+                                  f"so no phase count is taken of {statement}.", report.certificate.explanation)
+                    (proof,) = report.certificate.groups
+                    self.assertEqual((proof.counts, proof.mixed, proof.phase_local), ((), None, None))
+                    (group,) = report.groups
+                    self.assertEqual((group.bound, group.tile), (None, None))
+                    self.assertIn(f"Compulsory traffic only for {statement}: {features}, whose capacity term is not derived, so no phase "
+                                  "count is taken.", group.explanation)
+                    chosen = report.candidate()
+                    self.assertIsInstance(chosen, Candidate)
+                    self.assertLessEqual(report.lower_bound, chosen.counted.traffic)
+                    run = replay(p, inputs, capacity, report.candidate_trace(), report.recomputation)
+                    self.assertEqual(run.outputs, outputs)
+            point, words = p.update_with_most_words(statement)
+            self.assertEqual(analyze_io(p, len(words) - 1).candidate(), Infeasible(point, words))
 
 
 def names_its_proof(report):
@@ -353,3 +398,133 @@ def names_its_proof(report):
     permitted = frozenset(name for name, allowed in report.recomputation.items() if allowed)
     claims = (group.claim(permitted) for group in certificate.groups)
     return any(claim is not None and claim[1] == certificate.claimed and claim[0].value == report.lower_bound for claim in claims)
+
+
+def symm_reference(n):
+    """Compute SYMM's two inputs and its result by plain nested loops, each sum starting at zero."""
+    A, B = entries((n, n), 1), entries((n, n), 2)
+    C = [[sum(A[i][k] * B[k][j] + B[i][k] * A[k][j] for k in range(n)) for j in range(n)] for i in range(n)]
+    return {"A": A, "B": B}, {"C": C}
+
+
+class SymmTests(unittest.TestCase):
+    def test_symm_declares_five_operands_with_the_output_among_them_and_a_function(self):
+        # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]: the output's access is the last operand, so the function accumulates
+        # through it and no implicit accumulator read follows. A is read as A[i,k] and A[k,j] and B as B[k,j] and B[i,k],
+        # which forces one extent on i, j and k. The floor reads A 4 and B 4 and stores C 4, 12.
+        p = symm(2)
+        self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("A", "B"), ("C",), 8, 12))
+        self.assertEqual((p.loop_order("C"), p.statements["C"].reduction, p.statements["C"].lists_output), ("ijk", "k", True))
+        self.assertEqual(p.sources(Point("C", (0, 1, 1))),
+                         (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Point("C", (0, 1, 0))))
+        # Five components: two of A and two of B differ wherever k differs from i and from j, so the update with the
+        # most words holds five, first at (0, 0, 1) in loop order; the listed C is the output's address.
+        self.assertEqual(p.update_with_most_words("C"),
+                         (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
+        self.assertEqual([(edge.source, edge.target) for edge in symbolic_graph(p).edges], [("A", "C"), ("B", "C"), ("B", "C"), ("A", "C"), ("C", "C")])
+
+    def test_statement_order_replays_symm_and_moves_what_the_emitter_holds(self):
+        # One statement, one group: each word stays from its first to its last touch. In (i, j, k) order the first
+        # point reads A[0,0] and B[0,0] twice each and creates C[0,0]; the second, (0, 0, 1), loads A[0,1], B[1,0],
+        # B[0,1] and A[1,0] and stores C[0,0] at its last k; the third, (0, 1, 0), reads four resident words and
+        # creates C[0,1]; the fourth, (0, 1, 1), loads the last two words in operand order, B[1,1] then A[1,1], and
+        # the second load reaches the peak: all of A and B, 8, with C[0,1], 9. Each A[v,w] is read at (v, w, j) for every j and at
+        # (i, w, v) for every i, four points, and likewise each B: A[0,0] and B[0,0] are last read at (1, 0, 0) and
+        # dropped there, and (1, 0, 0) holds 9 again with C[1,0]. Reads: A 4 and B 4, each once, 8. Writes: C 4,
+        # each at its last k. Updates are the prescribed 8.
+        p = symm(2)
+        inputs, outputs = symm_reference(2)
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(retained, Replay(outputs, reads=8, writes=4, peak=9, updates=8))
+        self.assertEqual(retained.traffic, p.compulsory)
+        self.assertEqual((retained.resident_at_peak, retained.peak_at),
+                         (tuple(Word(name, (i, j)) for name in "AB" for i in range(2) for j in range(2)) + (Word("C", (0, 1)),),
+                          Move("load", Word("A", (1, 1)))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 8, 4, 9, 8))
+        # Released between statements there is still one group: the same trace.
+        self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)), retained)
+        three, outputs_three = symm_reference(3)
+        self.assertEqual(replay(symm(3), three, 27, trace_in_statement_order(symm(3))).outputs, outputs_three)
+
+
+def st1_reference(n, m):
+    """Compute Figure 2's St1 inputs and result by plain nested loops."""
+    A, B = entries((n + 1,), 1), entries((m + 1,), 2)
+    return {"A": A, "B": B}, {"C": [[(A[i] + A[i + 1]) * (B[j] + B[j + 1]) for j in range(m)] for i in range(n)]}
+
+
+class St1Tests(unittest.TestCase):
+    def test_st1_declares_an_assignment_with_offsets_and_no_reduction(self):
+        # C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1]): four operands, two of them shifted, and a function; no reduction, so
+        # nothing accumulates and the statement gets no self-edge. A and B are read one past the extents of i and j,
+        # so their shapes are stated one longer. The floor reads A 3 and B 4 and stores C 6, 13.
+        p = st1(2, 3)
+        self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("A", "B"), ("C",), 6, 13))
+        self.assertEqual((p.tensors["A"].shape, p.tensors["B"].shape), ((3,), (4,)))
+        self.assertEqual(p.sources(Point("C", (1, 2))), (Word("A", (1,)), Word("A", (2,)), Word("B", (2,)), Word("B", (3,))))
+        self.assertEqual(p.update_with_most_words("C"), (Point("C", (0, 0)), (Word("A", (0,)), Word("A", (1,)), Word("B", (0,)), Word("B", (1,)), Word("C", (0, 0)))))
+        self.assertEqual([(edge.source, edge.access) for edge in symbolic_graph(p).edges],
+                         [("A", Access("A", "i")), ("A", Access("A", "i", offsets=(1,))), ("B", Access("B", "j")), ("B", Access("B", "j", offsets=(1,)))])
+
+    def test_statement_order_replays_st1_and_moves_what_the_emitter_holds(self):
+        # One group in (i, j) order. A[v] is read at i = v as A[i] and at i = v − 1 as A[i+1], at every j; B[w] at
+        # j = w and j = w − 1, at every i; each C[i,j] at its own point only. The first row: (0, 0) loads A[0], A[1],
+        # B[0], B[1] and assigns C[0,0]; each further j loads one B and stores and releases the C of the point before,
+        # so (0, 2) holds A[0], A[1], B[0..3] and C[0,2]: the peak of 7, first reached there. A[0] is read in the first
+        # row only and is released right after that update. The second row: (1, 0) loads A[2] and holds 7 again with
+        # C[1,0], and releases B[0], read only at j = 0; (1, 1) and (1, 2) hold 7 too, and (1, 2) releases the rest.
+        # Reads: A 3 and B 4, 7, each once. Writes: C 6. Updates 6.
+        p = st1(2, 3)
+        inputs, outputs = st1_reference(2, 3)
+        run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(run, Replay(outputs, reads=7, writes=6, peak=7, updates=6))
+        self.assertEqual(run.traffic, p.compulsory)
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         (tuple(Word("A", (i,)) for i in range(2)) + tuple(Word("B", (j,)) for j in range(4)) + (Word("C", (0, 2)),),
+                          Point("C", (0, 2))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 7, 6, 7, 6))
+        self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)), run)
+
+
+def filter_reference(k0, k1, I):
+    """Filter a signal with two fixed taps by a plain loop over the valid outputs."""
+    return [k0 * I[i] + k1 * I[i + 1] for i in range(len(I) - 1)]
+
+
+class FixedTapFilterTests(unittest.TestCase):
+    def test_fixed_tap_filter_declares_scalar_taps_and_the_shape_of_its_input_over_the_valid_outputs(self):
+        # O[i] = k0·I[i] + k1·I[i+1] over i < N − 1 for I of N words: four components, the taps scalars, and a
+        # function; the shape of I is stated since I[i+1] shifts. The floor reads k0, k1 and I once and stores O once:
+        # 1 + 1 + 4 + 3, 9 for N = 4. Each update holds five words whatever the point, its four operands and O[i].
+        p = fixed_tap_filter(4)
+        self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("k0", "I", "k1"), ("O",), 3, 9))
+        self.assertEqual((p.tensors["I"].shape, p.tensors["k0"].shape, p.tensors["O"].shape), ((4,), (), (3,)))
+        self.assertEqual(p.sources(Point("O", (1,))), (Word("k0", ()), Word("I", (1,)), Word("k1", ()), Word("I", (2,))))
+        self.assertEqual(p.update_with_most_words("O"), (Point("O", (0,)), (Word("k0", ()), Word("I", (0,)), Word("k1", ()), Word("I", (1,)), Word("O", (0,)))))
+        self.assertEqual(p.incidence("O"), ((0,), (1,), (0,), (1,), (1,)))
+        self.assertEqual([(edge.source, edge.access) for edge in symbolic_graph(p).edges],
+                         [("k0", Access("k0", "")), ("I", Access("I", "i")), ("k1", Access("k1", "")), ("I", Access("I", "i", offsets=(1,)))])
+
+    def test_statement_order_replays_the_filter_and_moves_what_the_emitter_holds(self):
+        # One group. The first point loads both taps and I[0] and I[1] and assigns O[0]: five words, the peak, first
+        # reached there. Each point's I[i] is last touched at that point and released clean, each O[i] is stored and
+        # released at its point, and the next point loads I[i+1]: the taps stay resident and two I words are held at
+        # every update. Reads: k0 1, k1 1 and I 4, 6. Writes: O 3. Updates 3.
+        p = fixed_tap_filter(4)
+        inputs = {"k0": 2, "k1": -1, "I": [3, 5, 7, 11]}
+        outputs = {"O": filter_reference(**inputs)}
+        run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(run, Replay(outputs, reads=6, writes=3, peak=5, updates=3))
+        self.assertEqual((outputs["O"], run.traffic, p.compulsory), ([1, 3, 3], 9, 9))
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         ((Word("I", (0,)), Word("I", (1,)), Word("O", (0,)), Word("k0", ()), Word("k1", ())), Point("O", (0,))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 6, 3, 5, 3))
+        self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)), run)
+
+    def test_the_same_accesses_over_the_full_extent_are_refused_since_i_plus_one_leaves_the_input(self):
+        # Over i < N the read I[i+1] reaches I[N] at i = N − 1: refused from the bounds alone, naming the access.
+        statement = fixed_tap_filter(4).statement("O")
+        with self.assertRaisesRegex(ValueError, r"access I\[i\+1\] leaves I: its i coordinate reaches 4 at i = 3, outside the shape \(4,\)"):
+            Program({"i": 4}, [statement], ("O",), shapes={"I": (4,)})
+        with self.assertRaisesRegex(ValueError, "positive integral extents"):
+            fixed_tap_filter(1)  # No valid output: the extent of i would be zero.

@@ -1,15 +1,22 @@
-"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, and RI-TK, the RI program's first variation, beside them.
+"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, Figure 2's St1, a fixed-tap filter, and RI-TK.
 
 2MM, the §II chain and RI-TK are declared on the paths the pinned reproduction's
 harness requested for them; the records under ``repro/upstream-soap/observed``
 confirm that upstream chose the same contractions, spelled with other operand
-and result orders. The reproduction kept no record of 3MM or SYRK: each is
-declared on its standard path, the three products PolyBench chains and the
-square of one matrix. Extents are bound in the order that gives every reducing
-statement the nest PolyBench writes for its kernels, its free axes outermost
-and its reduction innermost, so that statement order is the paper's program;
+and result orders. The reproduction kept no record of 3MM, SYRK, SYMM, St1 or
+the filter: each is declared on its standard path, the three products PolyBench
+chains, the square of one matrix, SOAP's Table 2 row of a symmetric product,
+Figure 2's assignment with offsets, and a filter whose taps are scalar inputs.
+Extents are bound in the order that gives every reducing statement the nest
+PolyBench writes for its kernels, its free axes outermost and its reduction
+innermost, so that statement order is the paper's program;
 ``Program.loop_order`` names it. A statement that reduces nothing, the §II
 chain's product, takes the order that is left over.
+
+The general statements declare their functions as named functions of scalars,
+which numerical replay applies in exact arithmetic and the I/O analysis never
+inspects. RI-TK is the RI program's first variation, declared beside the
+controls.
 """
 
 from ..model import Access, Program, Statement
@@ -122,3 +129,88 @@ def syrk(m: int, n: int) -> Program:
     return Program(dict(i=n, j=n, k=m), (
         Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k"),
     ), outputs=("C",))
+
+
+def symm_sum(a, b, c, d, previous):
+    """Add the two products of a symmetric product to the previous value: the function of the symm control."""
+    return previous + a * b + c * d
+
+
+def symm(n: int) -> Program:
+    """Declare SOAP's Table 2 row symm, `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, with `C[i,j]` among its operands.
+
+    The statement lists its output among five operands and applies a function,
+    so it accumulates through the listed operand. A is read as A[i,k] and A[k,j]
+    and B as B[k,j] and B[i,k], which forces one extent on i, j and k: the
+    paper's `2M²N/√S` reads M = N here. C is the only output and k is the
+    innermost loop, the nest PolyBench writes. The reproduction kept no record.
+
+    >>> from deinsum import Point
+    >>> p = symm(2)
+    >>> p.inputs, p.outputs, p.work, p.compulsory, p.loop_order("C")
+    (('A', 'B'), ('C',), 8, 12, 'ijk')
+    >>> p.sources(Point("C", (0, 1, 1)))
+    (Word(array='A', indices=(0, 1)), Word(array='B', indices=(1, 1)), Word(array='B', indices=(0, 1)), Word(array='A', indices=(1, 1)), Point(statement='C', indices=(0, 1, 0)))
+    """
+    return Program(dict(i=n, j=n, k=n), [Statement(
+        output=Access("C", "ij"),
+        operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+        reduction="k", function=symm_sum,
+    )], outputs=("C",))
+
+
+def neighbour_sums(a0, a1, b0, b1):
+    """Multiply the sum of two neighbours of A by the sum of two neighbours of B: the function of Figure 2's St1."""
+    return (a0 + a1) * (b0 + b1)
+
+
+def st1(n: int, m: int) -> Program:
+    """Declare Figure 2's `St1`, `C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1])`, an assignment with offsets and no reduction.
+
+    A has n + 1 words and B m + 1, stated with ``shapes`` since each is read at
+    a coordinate and its successor; the extents of i and j are n and m. Nothing
+    accumulates: the statement reads no accumulator and assigns each C[i,j] at
+    its own point. C is the only output. The reproduction kept no record.
+
+    >>> from deinsum import Point
+    >>> p = st1(2, 3)
+    >>> (p.tensors["A"].shape, p.tensors["B"].shape, p.tensors["C"].shape), p.work, p.compulsory
+    (((3,), (4,), (2, 3)), 6, 13)
+    >>> p.words(Point("C", (1, 2)))
+    (Word(array='A', indices=(1,)), Word(array='A', indices=(2,)), Word(array='B', indices=(2,)), Word(array='B', indices=(3,)), Word(array='C', indices=(1, 2)))
+    """
+    return Program({"i": n, "j": m}, [Statement(
+        output=Access("C", "ij"),
+        operands=(Access("A", "i"), Access("A", "i", offsets=(1,)), Access("B", "j"), Access("B", "j", offsets=(1,))),
+        reduction="", function=neighbour_sums,
+    )], outputs=("C",), shapes={"A": (n + 1,), "B": (m + 1,)})
+
+
+def two_taps(k0, sample, k1, successor):
+    """Apply two fixed taps to a sample and its successor: the function of the fixed-tap filter."""
+    return k0 * sample + k1 * successor
+
+
+def fixed_tap_filter(n: int) -> Program:
+    """Declare the fixed-tap filter `O[i] = k₀·I[i] + k₁·I[i+1]` over the valid outputs `i < N − 1`, the taps scalar inputs.
+
+    ``n`` is N, the length of I, whose shape is stated since I[i+1] shifts;
+    the extent of i is N − 1, so that every access lands inside I. Over the
+    full extent `i < N` the same accesses are refused, since I[i+1] leaves I
+    at i = N − 1. The paper states no term for the filter; a three-tap
+    interior filter needs a domain rule and waits for a later ticket.
+
+    >>> from deinsum import Point
+    >>> p = fixed_tap_filter(4)
+    >>> p.inputs, p.outputs, p.work, p.compulsory
+    (('k0', 'I', 'k1'), ('O',), 3, 9)
+    >>> p.sources(Point("O", (1,)))
+    (Word(array='k0', indices=()), Word(array='I', indices=(1,)), Word(array='k1', indices=()), Word(array='I', indices=(2,)))
+    >>> p.incidence("O")
+    ((0,), (1,), (0,), (1,), (1,))
+    """
+    return Program({"i": n - 1}, [Statement(
+        output=Access("O", "i"),
+        operands=(Access("k0", ""), Access("I", "i"), Access("k1", ""), Access("I", "i", offsets=(1,))),
+        reduction="", function=two_taps,
+    )], outputs=("O",), shapes={"I": (n,)})
