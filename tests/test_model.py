@@ -220,11 +220,6 @@ def add(x, y):
     return x + y
 
 
-def scaled(a, b, c):
-    """Multiply three values, as a statement's function."""
-    return a * b * c
-
-
 class GeneralStatementTests(unittest.TestCase):
     def test_the_keyword_form_with_two_operands_and_no_function_is_the_positional_form(self):
         # The general form declares its output, operands and reduction by keywords; with two operands and no function
