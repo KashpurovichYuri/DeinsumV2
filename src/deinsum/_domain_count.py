@@ -19,7 +19,9 @@ condition naming two axes with a non-unit coefficient on the later one is
 refused, naming the two bounds it orders, and the declaration with it. The
 cost depends on the bounds alone, never on the extents' values; whether a
 declaration is refused may, a condition undecided over a large box being
-sometimes settled over a small one. Only ``model`` imports this module.
+sometimes settled over a small one. ``model`` imports this module for a
+statement's work, chains and fibres, and the module that projects a domain
+onto selected axes counts what its elimination leaves.
 
 >>> from deinsum._domain_count import count
 >>> from deinsum._domain_rules import parse_rule
@@ -61,9 +63,14 @@ def count(
     """Count the integer points of a ruled domain under further inclusive bounds and conditions, exactly and without visiting them.
 
     ``lower`` and ``upper`` add bounds by the position of their axis in loop
-    order. The count is exact: every accepted domain's points are summed
-    once. A condition that cannot be read raises ``ValueError`` naming the
-    two bounds whose order it decides.
+    order, as a chain, a step or a fibre fixes its axes to coordinates.
+    ``conditions`` add ``value >= 0`` for affine functions over any axes of
+    the domain, as a system of copies equates its copies' coordinates; one
+    that holds nowhere empties the count, one that holds everywhere is
+    dropped, and one whose sign the bounding box leaves open is read as a
+    bound on the latest axis it names. The count is exact: every accepted
+    domain's points are summed once. A condition that cannot be read raises
+    ``ValueError`` naming the two bounds whose order it decides.
     """
     n = len(rule.axes)
     lows = [list(bounds) for bounds in rule.lower]
@@ -100,7 +107,7 @@ def count(
                 if greatest < 0:
                     alive = False  # Holds nowhere over the box: the case is empty.
                     break
-                read = _as_bound(condition.value, level, rule.axes)
+                read = as_bound(condition.value, level, rule.axes)
                 if read is None:
                     raise ValueError(_refusal(rule, condition))
                 if read == KEEPS:
@@ -122,7 +129,7 @@ def count(
                             dead = True
                             break
                         if least < 0:
-                            if _as_bound(value, level, rule.axes) is None:
+                            if as_bound(value, level, rule.axes) is None:
                                 raise ValueError(_refusal(rule, Condition(value, pair)))
                             carried.append(Condition(value, pair))
                     if not dead:
@@ -164,7 +171,7 @@ def _tighter(value: Affine, strict: bool) -> Affine:
     return Affine(value.constant - strict, value.terms)
 
 
-def _as_bound(value: Affine, level: int, names: str):
+def as_bound(value: Affine, level: int, names: str):
     """Read the condition ``value >= 0`` as a bound on the axis at ``level`` when it names it, as ``KEEPS`` when it names no axis from the level on, or as ``None`` when it cannot be read."""
     coefficient = value.terms[level]
     if coefficient == 0:

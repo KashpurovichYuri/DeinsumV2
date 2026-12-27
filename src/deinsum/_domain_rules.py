@@ -12,12 +12,14 @@ rule. An ``Affine`` is a parsed bound, an integer constant and one integer
 coefficient per axis of the domain by position in loop order; a ``Bound`` is
 one inclusive inequality, spelled as declared for messages; a ``Rule`` is a
 statement's domain, and decides membership and each axis's bounding interval.
-Only ``model`` imports this module.
+``model`` imports this module for a statement's domain, and the two modules
+that count a domain and project it onto selected axes build their systems of
+the same ``Affine``, ``Bound`` and ``Rule``.
 
 >>> from deinsum._domain_rules import parse_rule
 >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
->>> rule.intervals, rule.contains((0, 0, 0)), rule.contains((0, 0, 1)), rule.contains((2, 1, 2))
-(((0, 2), (0, 1), (0, 2)), True, False, True)
+>>> rule.axes, rule.intervals, rule.contains((0, 0, 0)), rule.contains((0, 0, 1)), rule.contains((2, 1, 2))
+(('i', 'j', 'k'), ((0, 2), (0, 1), (0, 2)), True, False, True)
 >>> parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("i", ("k", "I")),))
 Traceback (most recent call last):
     ...
@@ -84,19 +86,22 @@ class Bound:
 
 @dataclass(frozen=True)
 class Rule:
-    """Hold a statement's ruled domain: per axis in loop order its extent, its inclusive bounds and its bounding interval.
+    """Hold a ruled domain: per axis, in loop order, its name, extent, inclusive bounds and bounding interval.
 
-    ``lower`` and ``upper`` hold, per axis, the clip and the declared bounds as
-    inclusive inequalities, each spelled as declared in ``text``.
-    ``intervals`` gives, per axis, the least and greatest coordinate any point
-    of the bounding box can take, by interval arithmetic in loop order: an
-    over-estimate, exact for a rectangular domain, with ``least > greatest``
-    where no point exists. ``declared`` tells whether any rule was declared;
-    without one the domain is the rectangular box of the extents.
+    ``axes`` names the axes in loop order, one name per axis; a statement's
+    are its loop order's letters, and a system of several copies of a domain
+    gives each copy's axes their own names. ``lower`` and ``upper`` hold, per
+    axis, the clip and the declared bounds as inclusive inequalities, each
+    spelled as declared in ``text``. ``intervals`` gives, per axis, the least
+    and greatest coordinate any point of the bounding box can take, by
+    interval arithmetic in loop order: an over-estimate, exact for a
+    rectangular domain, with ``least > greatest`` where no point exists.
+    ``declared`` tells whether any rule was declared; without one the domain
+    is the rectangular box of the extents.
     """
 
     name: str
-    axes: str
+    axes: tuple[str, ...]
     extents: tuple[int, ...]
     lower: tuple[tuple[Bound, ...], ...]
     upper: tuple[tuple[Bound, ...], ...]
@@ -189,7 +194,7 @@ def parse_rule(
         for side, bound, into, shift, sign in (("lower", pair[0], lower, 0, ">="), ("upper", pair[1], upper, -1, "<")):
             value = _affine(bound, side, axis, name, loop, position, extents)
             into[position[axis]].append(Bound(Affine(value.constant + shift, value.terms), f"{axis} {sign} {bound}"))
-    return Rule(name, loop, tuple(extents[axis] for axis in loop), tuple(tuple(b) for b in lower), tuple(tuple(b) for b in upper),
+    return Rule(name, tuple(loop), tuple(extents[axis] for axis in loop), tuple(tuple(b) for b in lower), tuple(tuple(b) for b in upper),
                 intervals(lower, upper, [extents[axis] for axis in loop]), bool(bounds))
 
 

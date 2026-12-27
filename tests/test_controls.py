@@ -548,7 +548,7 @@ class RuledControlTests(unittest.TestCase):
         window = three_tap_filter(6)
         self.assertEqual((window.inputs, window.outputs, window.statements["O"].bounds, window.tensors["O"].shape, window.work, window.compulsory),
                          (("km", "I", "k0", "kp"), ("O",), (("i", (1, "I-1")),), (4,), 4, 3 + 6 + 4))
-        self.assertEqual(window.image_size("O", Access("I", "i", offsets=(-1,))), 4)  # Each shifted read covers four addresses; together I.
+        self.assertEqual(window.image_size("O", Access("I", "i", offsets=(-1,))).addresses, 4)  # Each shifted read covers four addresses; together I.
 
     def test_the_three_tap_filters_accesses_over_the_full_extent_are_refused_since_i_minus_one_leaves_the_signal(self):
         # Over i < N the read I[i-1] reaches I[-1] at i = 0: refused from the bounds alone, naming the access. The window

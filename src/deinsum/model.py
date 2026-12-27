@@ -33,6 +33,7 @@ from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 from ._domain_count import count
+from ._domain_image import projection
 from ._domain_rules import Affine, Bound, parse_rule
 
 
@@ -70,6 +71,24 @@ class Move(NamedTuple):
 
     action: Literal["load", "store", "drop"]
     word: Word
+
+
+class ImageSize(NamedTuple):
+    """Count the addresses an access selects over its statement's domain and say what gave the count.
+
+    ``formula`` is ``True`` when a count gave ``addresses``: over a
+    rectangular domain the box of the selected axes' extents, over a ruled
+    one the projection of the domain onto the selected axes by elimination,
+    summed in closed form. It is ``False`` where the elimination was
+    refused and each address of the box was kept when a point of the domain
+    selects it, which ``Program.enumerated_images`` lists.
+
+    >>> ImageSize(10, True).addresses, ImageSize(10, False).formula
+    (10, False)
+    """
+
+    addresses: int
+    formula: bool
 
 
 @dataclass(frozen=True)
@@ -637,6 +656,7 @@ class Program:
         self._spans = MappingProxyType({name: MappingProxyType(axes) for name, axes in spans.items()})
         self._chains: dict[Word, int] = {}  # The length of each address's chain, as it is asked for.
         self._steps: dict[Point, int] = {}  # The position of each update in its chain, as it is asked for.
+        self._images: dict[tuple[str, Access], ImageSize] = {}  # The image of each access of a ruled statement, as it is asked for.
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
         self.uses_per_word = MappingProxyType(uniform)
@@ -717,26 +737,35 @@ class Program:
     def _compulsory_addresses(self) -> tuple[Mapping[str, int], Mapping[str, int]]:
         """Count per input array the addresses read at version 0 and per final output the addresses an update writes."""
         read = {name: self._read_addresses(name) for name in self.inputs}
-        stored = {name: self.image_size(name, self.statements[name].output) for name in self.outputs}
+        stored = {name: self.image_size(name, self.statements[name].output).addresses for name in self.outputs}
         return MappingProxyType(read), MappingProxyType(stored)
 
-    def image_size(self, name: str, access: Access) -> int:
+    def image_size(self, name: str, access: Access) -> ImageSize:
         """Count the addresses of an access's array that the access selects over a statement's domain, exactly and without visiting an update.
 
         Over a rectangular domain the image is the box of each selected
         axis's extent shifted by the offset. Over a ruled one it is the
-        projection of the domain onto the selected axes: each address of the
-        box of the coordinates those axes take, shifted and cut to the
-        shape, is kept when some point of the domain selects it, which a
-        search over the axes the access leaves free decides exactly.
+        projection of the domain onto the selected axes in loop order,
+        taken by elimination: each other axis, from the innermost outward,
+        runs over the interval between its bounds and leaves a condition
+        wherever that interval may be empty, until a ruled domain on the
+        selected axes remains, which is summed in closed form. Where a
+        condition names two axes and is no bound on one of them the
+        elimination is refused, and each address of the box of the
+        coordinates the selected axes take, shifted by the offset and cut
+        to the shape, is kept when some point of the domain selects it:
+        exact as well, at a cost in the array's size, and ``formula`` says
+        which of the two gave the count.
 
         >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
         >>> p = Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",))
-        >>> [p.image_size("C", access) for access in p.statements["C"].accesses]  # A's triangle, B and C whole.
+        >>> [size.addresses for size in (p.image_size("C", access) for access in p.statements["C"].accesses)]  # A's triangle, B and C whole.
         [10, 12, 12]
+        >>> p.image_size("C", Access("B", "kj"))
+        ImageSize(addresses=12, formula=True)
         >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         >>> q = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
-        >>> [q.image_size("s", access) for access in q.statements["s"].accesses]  # a's triangle off the diagonal, b[0..2] and s[3..5].
+        >>> [size.addresses for size in (q.image_size("s", access) for access in q.statements["s"].accesses)]  # a's triangle off the diagonal, b[0..2] and s[3..5].
         [6, 3, 3]
         >>> p.image_size("C", Access("B", "jk"))
         Traceback (most recent call last):
@@ -748,9 +777,33 @@ class Program:
             raise ValueError(f"{_spelled(access)} is no access of {name}: it declares "
                              f"{', '.join(_spelled(a) for a in self.statements[name].accesses)}")
         if name not in self._ruled:
-            return prod(len(indices) for indices in self._image(access))
+            return ImageSize(prod(len(indices) for indices in self._image(access)), True)
+        if (name, access) not in self._images:
+            self._images[name, access] = self._ruled_image(name, access)
+        return self._images[name, access]
+
+    def _ruled_image(self, name: str, access: Access) -> ImageSize:
+        """Take the image of an access over a ruled domain by elimination, or by enumeration where that is refused."""
         rule = self._rules[name]
-        return sum(self._selects(rule, access, address) for address in product(*self._address_box(name, access)))
+        try:
+            projected = projection(rule, sorted(rule.axes.index(axis) for axis in access.axes), name=name)
+            return ImageSize(0 if projected is None else count(projected), True)
+        except ValueError:
+            return ImageSize(sum(self._selects(rule, access, address) for address in product(*self._address_box(name, access))), False)
+
+    @property
+    def enumerated_images(self) -> tuple[tuple[str, Access], ...]:
+        """List the accesses whose image is taken by enumeration, the projection of the ruled domain onto their axes being refused.
+
+        Each is ``(statement, access)`` in declaration order; an access of a
+        rectangular statement is never among them.
+
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",)).enumerated_images
+        ()
+        """
+        return tuple((name, access) for name, statement in self.statements.items() for access in statement.accesses
+                     if name in self._ruled and not self.image_size(name, access).formula)
 
     def _address_box(self, name: str, access: Access) -> tuple[range, ...]:
         """Give per dimension the addresses an access can select over a ruled domain: the coordinates its axis takes, shifted by the offset and cut to the shape."""

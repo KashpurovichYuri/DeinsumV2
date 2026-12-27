@@ -26,7 +26,7 @@ from .kernels.mttkrp import (
     candidate_schedules, mttkrp, one_extra_read_witness, recompute_x_in_box, reuse_each_x_across_rows,
     store_x_then_tile_u,
 )
-from .model import Access, Move, Point, Program, Statement, Word
+from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
 from .schedules import (
     BOX_SIDE, STRATEGIES, BoxOrder, BoxSequence, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
@@ -37,7 +37,7 @@ from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, co
 
 __all__ = [
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
-    "Dependency", "Group", "HighsProposer", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
+    "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",

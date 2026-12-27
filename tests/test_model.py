@@ -8,9 +8,9 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, Point, Program, Statement, Word, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
-    fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, st1, symm, symmetrized_product, syrk, three_mm,
-    trace_in_statement_order, two_mm,
+    Access, ImageSize, Point, Program, Statement, Word, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
+    fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
+    three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -1055,12 +1055,12 @@ class RuledImageTests(unittest.TestCase):
         # shifted reads of I cover I once; Example 1's stencil reads A at t, t-1 and t+1 and B at the rows of its window.
         trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
         p = Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",))
-        self.assertEqual([p.image_size("C", access) for access in p.statements["C"].accesses], [10, 12, 12])
+        self.assertEqual([size.addresses for size in (p.image_size("C", access) for access in p.statements["C"].accesses)], [10, 12, 12])
         short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         q = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
-        self.assertEqual([q.image_size("s", access) for access in q.statements["s"].accesses], [6, 3, 3])
+        self.assertEqual([size.addresses for size in (q.image_size("s", access) for access in q.statements["s"].accesses)], [6, 3, 3])
         window = three_tap(7)
-        self.assertEqual([window.image_size("O", access) for access in window.statements["O"].operands if access.name == "I"], [5, 5, 5])
+        self.assertEqual([window.image_size("O", access).addresses for access in window.statements["O"].operands if access.name == "I"], [5, 5, 5])
         stencil = example_one(7, 3)
         for declared in (p, q, window, stencil):
             statement = declared.statements[declared.outputs[0]]
@@ -1068,13 +1068,13 @@ class RuledImageTests(unittest.TestCase):
             for access in statement.accesses:
                 selected = {declared.words(point)[statement.accesses.index(access)] for point in points}
                 with self.subTest(statement=statement.output.name, access=access):
-                    self.assertEqual(declared.image_size(statement.output.name, access), len(selected))
+                    self.assertEqual(declared.image_size(statement.output.name, access), ImageSize(len(selected), True))
         # A scalar's image is its one address where the domain has a point, none where it is empty; an access that is
         # not the statement's is refused.
         dot = bare("ij", {"i": 3, "j": 3}, {"j": (0, "i+1")})
-        self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [1, 1, 1])
+        self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [ImageSize(1, True)] * 3)
         empty = bare("i", {"i": 2}, {"i": (5, "I")})
-        self.assertEqual([empty.image_size("s", access) for access in empty.statements["s"].accesses], [0, 0, 0])
+        self.assertEqual([empty.image_size("s", access) for access in empty.statements["s"].accesses], [ImageSize(0, True)] * 3)
         with self.assertRaisesRegex(ValueError, r"a\[i,j\] is no access of s: it declares a\[\], b\[\], s\[\]"):
             dot.image_size("s", Access("a", "ij"))
 
@@ -1133,3 +1133,75 @@ class RuledImageTests(unittest.TestCase):
                 self.assertEqual((p.compulsory, p.work_of("s")), (floor, len(points)))
                 self.assertLessEqual(p.compulsory, replay(p, None, p.total_words, trace_in_statement_order(p)).traffic)
         self.assertGreater(refused, 0)
+
+    def test_every_access_of_every_control_has_its_image_by_a_count_equal_to_the_addresses_its_points_select(self):
+        # Over a rectangular domain the image is a box and over a ruled one a projection taken by elimination, each a
+        # count; both equal the addresses the statement's points select, enumerated here statement by statement. No
+        # access of the published declarations needs the enumeration, which enumerated_images says.
+        for p in (gemm(2, 3, 5), fusion(2, 3, 5), mttkrp(2, 3, 4, 5), two_mm(2, 3, 5, 7), three_mm(2, 3, 4, 5, 7),
+                  deinsum_chain(5, 3, 2, 7, 11), ri_tk(2, 3, 5, 7), syrk(5, 3), symm(3, 2), symmetrized_product(2), st1(2, 3),
+                  fixed_tap_filter(4), trmm(4, 3), triangular_sum(5), uneven_split(5, 3), short_inner(6), three_tap_filter(7)):
+            for name, statement in p.statements.items():
+                points = list(p.points(name))
+                for position, access in enumerate(statement.accesses):
+                    with self.subTest(statements=tuple(p.statements), access=access):
+                        self.assertEqual(p.image_size(name, access), ImageSize(len({p.words(q)[position] for q in points}), True))
+            self.assertEqual(p.enumerated_images, ())
+
+    def test_the_image_of_a_random_ruled_access_selecting_one_or_two_axes_equals_enumeration_counted_or_refused(self):
+        # The independent reference lists the nest by plain loops and collects the addresses each access selects. Random
+        # bounds name outer axes with unit coefficients and constants that often fall outside the extent, so the clip
+        # binds; each access selects one or two axes in any order, with nonnegative offsets over arrays stated long
+        # enough. Where the elimination is refused, a condition naming two axes that no bound on one of them gives, the
+        # size is still exact by enumeration, formula says so and enumerated_images lists the access; a minority is.
+        random = Random(19)
+        checked = refused = 0
+        while checked < 500:
+            axes = "ijkl"[:random.randint(1, 4)]
+            extents = {axis: random.randint(1, 5) for axis in axes}
+            bounds = {axis: tuple(random_bound(random, axes[:position], axes) for _ in range(2)) for position, axis in enumerate(axes) if random.random() < 0.8}
+            operands = []
+            for name in "ab":
+                selected = random.sample(axes, random.randint(1, min(2, len(axes))))
+                offsets = tuple(random.randint(0, 2) for _ in selected)
+                operands.append(Access(name, "".join(selected), offsets=offsets))
+            statement = Statement(output=Access("s", ""), operands=(*operands, Access("s", "")), reduction=axes,
+                                  function=lambda x, y, previous: previous + x + y, bounds=bounds)
+            try:
+                p = Program(extents, [statement], ("s",), in_place=("s",), shapes={a.name: tuple(extents[axis] + offset for axis, offset in zip(a.axes, a.offsets)) for a in operands})
+            except ValueError:
+                continue  # A rule whose bounds cannot be ordered: the declaration is refused, nothing is claimed of it.
+            checked += 1
+            points = nest_points(axes, extents, bounds)
+            selected = {a.name: {tuple(point[axes.index(axis)] + offset for axis, offset in zip(a.axes, a.offsets)) for point in points} for a in operands}
+            with self.subTest(axes=axes, extents=extents, bounds=bounds, operands=operands):
+                for a in operands:
+                    self.assertEqual(p.image_size("s", a).addresses, len(selected[a.name]))
+                self.assertEqual(p.enumerated_images, tuple(("s", a) for a in operands if not p.image_size("s", a).formula))
+                refused += any(not p.image_size("s", a).formula for a in operands)
+        self.assertLess(refused, checked // 10)
+
+    def test_trmms_three_images_at_a_thousand_are_counts_taken_in_milliseconds(self):
+        # A's triangle m(m+1)/2, and B and C whole, mn each: the elimination costs what the bounds are worth, not what
+        # the extents are, where enumerating A's half a million addresses took seconds. Declared in place so that the
+        # construction's fresh-output check, which still enumerates, stays out of the measurement.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 1000, "j": 1000, "k": 1000}, [trmm], ("C",), in_place=("C",))
+        for access, closed in zip(p.statements["C"].accesses, (1000 * 1001 // 2, 10**6, 10**6)):
+            with self.subTest(access=access):
+                started = perf_counter()
+                size = p.image_size("C", access)
+                self.assertEqual(size, ImageSize(closed, True))
+                self.assertLess(perf_counter() - started, 0.1)
+
+    def test_a_projection_refused_on_two_axes_is_enumerated_exactly_and_the_access_is_listed(self):
+        # s runs from p+o-2 with o from p: eliminating o against the upper bound it gives s leaves s-2p+2 >= 0, which
+        # names two axes with a non-unit coefficient and no bound on one of them gives, so b[s]'s projection is
+        # refused and its image is enumerated, exactly: s takes every value below S here. The other two accesses are
+        # counted. Over a box small enough the same condition is settled and the image is a count.
+        statement = Statement(output=Access("out", "p"), operands=(Access("a", "po"), Access("b", "s")), reduction="os",
+                              bounds={"s": ("p+o-2", "S"), "o": ("p", "O")})
+        p = Program({"p": 4, "o": 4, "s": 4}, [statement], ("out",), in_place=("out",))
+        self.assertEqual([p.image_size("out", access) for access in statement.accesses], [ImageSize(9, True), ImageSize(4, False), ImageSize(3, True)])
+        self.assertEqual(p.enumerated_images, (("out", Access("b", "s")),))
+        self.assertEqual(Program({"p": 2, "o": 2, "s": 2}, [statement], ("out",), in_place=("out",)).enumerated_images, ())
