@@ -222,19 +222,14 @@ class _Engine:
             pending = [reader for reader, count in program.readers_before(point.statement).items() if self.read_by[dest, reader] < count]
             if pending:
                 raise ValueError(f"in-place update {point} overwrites {dest} before {' and '.join(pending)} read it")
-        if statement.function is None:
-            # The n-ary multiply–accumulate, previous + ∏ operands. The accumulator's read is the listed output's
-            # operand where there is one, and otherwise implicit: the previous step's value, or the input an
-            # in-place statement updates at its first step, or the free zero whatever slot holds the address.
-            if statement.lists_output:
-                previous = values[-1]
-            elif step or program.updates_in_place(point.statement):
-                previous = self._accumulator(dest, step, point)
-            else:
-                previous = 0
-            self.fast[dest] = previous + prod(values)
-        else:
-            self.fast[dest] = statement.function(*values)
+        # A statement that accumulates without listing its output reads its accumulator implicitly: the previous step's
+        # value, or the input an in-place statement updates at its first step, or the free zero. A listed output is one
+        # of the operands and was read with them; an assignment reads no accumulator, and the n-ary
+        # multiply–accumulate is previous + ∏ operands.
+        previous = 0
+        if statement.accumulates and not statement.lists_output and (step or program.updates_in_place(point.statement)):
+            previous = self._accumulator(dest, step, point)
+        self.fast[dest] = previous + prod(values) if statement.function is None else statement.function(*values)
         self.fast_version[dest] = step + 1
         self.updates += 1
         # An update invalidates the slow checkpoint of a protected word only: a permitted

@@ -25,8 +25,8 @@ class MttkrpTest(unittest.TestCase):
         x, u = mttkrp(2, 2, 2, 2).statements.values()
         renamed = Program(
             {"a": 2, "b": 2, "c": 2, "d": 2},
-            (replace(x, left=Access("v", "bd"), right=Access("w", "cd"), output=Access("x", "bcd")),
-             replace(u, left=Access("t", "abc"), right=Access("x", "bcd"), output=Access("u", "ad"), reduction="bc")),
+            (replace(x, operands=(Access("v", "bd"), Access("w", "cd")), output=Access("x", "bcd")),
+             replace(u, operands=(Access("t", "abc"), Access("x", "bcd")), output=Access("u", "ad"), reduction="bc")),
             outputs=("u",),
         )
         for schedule in (lambda q: reuse_each_x_across_rows(q, 1), lambda q: store_x_then_tile_u(q, 1, 1),

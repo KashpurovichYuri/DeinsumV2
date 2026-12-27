@@ -7,7 +7,7 @@ import unittest
 import deinsum
 from deinsum import (
     Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
-    fusion, gemm, mttkrp, replay, trace_in_statement_order,
+    fusion, gemm, mttkrp, replay, st1, symm, trace_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -37,14 +37,14 @@ class DeclarationTests(unittest.TestCase):
         for statements in (
             (y, h),  # forward read
             (h, h, y),  # two writers
-            (h, replace(y, left=Access("h", "ji"))),  # transposed read of a non-square tensor
+            (h, replace(y, operands=(Access("h", "ji"), y.right))),  # transposed read of a non-square tensor
             (h, replace(y, reduction="i")),  # free and reduced axis coincide
         ):
             with self.subTest(statements=statements), self.assertRaises(ValueError):
                 Program(basic.extents, statements, ("y",))
         for axes in (None, 7):
             with self.subTest(axes=axes), self.assertRaisesRegex(ValueError, "invalid access"):
-                Program(basic.extents, [h, replace(y, left=Access("h", axes))], ("y",))
+                Program(basic.extents, [h, replace(y, operands=(Access("h", axes), y.right))], ("y",))
 
     def test_every_access_of_a_tensor_requires_the_same_ordered_shape(self):
         basic = fusion(2, 3, 5)
@@ -91,7 +91,7 @@ class DeclarationTests(unittest.TestCase):
     def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
         basic = fusion(3, 3, 2)
         h, y = basic.statements.values()
-        p = Program(basic.extents, [h, replace(y, left=Access("h", "ji"))], ("y",))
+        p = Program(basic.extents, [h, replace(y, operands=(Access("h", "ji"), y.right))], ("y",))
         self.assertEqual(p.tensors["h"].shape, (3, 3))
         tensor = [[[1 + (i * 3 + j) * 2 + k for k in range(2)] for j in range(3)] for i in range(3)]
         v, w = [2, -1], [3, -2, 4]
@@ -252,6 +252,39 @@ class GeneralStatementTests(unittest.TestCase):
         Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="", function=add)
         Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
 
+    def test_the_positional_form_takes_no_function(self):
+        # The positional form is the two-operand multiply–accumulate; a function is declared with output= and
+        # operands=, so a function beside the positional operands is refused.
+        with self.assertRaisesRegex(TypeError, "the positional form is the two-operand multiply–accumulate and takes no function"):
+            Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", function=add)
+
+    def test_a_statement_without_a_function_does_not_list_its_output(self):
+        # Without a function the statement is the n-ary multiply–accumulate and reads its accumulator implicitly, at
+        # every step and in place alike, so an operand that is the output's own access is refused, naming the rule:
+        # replay used to compute previous + ∏ operands with that operand among them, previous + A·B·previous here.
+        for reduction in ("k", ""):
+            with self.subTest(reduction=reduction), self.assertRaisesRegex(
+                   ValueError, r"a statement without a function is the n-ary multiply–accumulate and reads its accumulator "
+                              r"implicitly, so no operand may be its output: C\[i,j\] is among the operands of C"):
+                Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction=reduction)
+        # One predicate decides it: a statement reads the version before each of its updates exactly when it
+        # accumulates, which the positional form always does, a function listing its output does and an assignment does not.
+        self.assertTrue(gemm(2, 2, 2).statement("C").accumulates)
+        self.assertTrue(symm(2).statement("C").accumulates)
+        self.assertFalse(st1(2, 3).statement("C").accumulates)
+
+    def test_a_declared_statement_replaces_its_operands_only_through_operands(self):
+        # There is no third call form: left and right beside operands are refused, so dataclasses.replace spells a
+        # replaced operand through operands, the one field, and left and right remain reads of a declared statement.
+        y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
+        with self.assertRaisesRegex(TypeError, "left and right name the operands of a declared statement of exactly two"):
+            Statement(output=Access("y", "i"), operands=(Access("h", "ij"), Access("w", "j")), reduction="j", left=Access("h", "ji"))
+        with self.assertRaises(TypeError):
+            replace(y, left=Access("h", "ji"))
+        transposed = replace(y, operands=(Access("h", "ji"), y.right))
+        self.assertEqual(transposed.operands, (Access("h", "ji"), Access("w", "j")))
+        self.assertEqual((transposed.left, transposed.right, transposed.output, transposed.reduction), (Access("h", "ji"), Access("w", "j"), Access("y", "i"), "j"))
+
     def test_a_statement_refuses_operands_that_are_not_accesses_and_a_function_that_is_not_callable(self):
         for output, operands, function, message in [
             (Access("C", "i"), (Access("a", "i"), "b"), add, "every operand must be an Access, not 'b'"),
@@ -352,9 +385,16 @@ class OffsetTests(unittest.TestCase):
         self.assertEqual(Access("s", "").offsets, ())
 
     def test_an_offset_that_is_not_integral_or_has_the_wrong_arity_is_refused_naming_the_rule(self):
-        for axes, offsets in (("it", (1,)), ("it", (0, 1, 0)), ("it", (0, 0.5)), ("it", (0, True)), ("i", ("1",)), ("", (0,))):
+        for axes, offsets in (("it", (1,)), ("it", (0, 1, 0)), ("it", (0, 0.5)), ("it", (0, True)), ("i", ("1",)), ("", (0,)), ("i", None)):
             with self.subTest(axes=axes, offsets=offsets), self.assertRaisesRegex(ValueError, "one integer offset per tensor dimension"):
                 Access("A", axes, offsets=offsets)
+
+    def test_an_access_tells_whether_any_of_its_offsets_is_nonzero(self):
+        # One property decides whether an access shifts its array: no offsets is spelled as zeros and shifts nothing.
+        self.assertFalse(Access("A", "it").has_offsets)
+        self.assertFalse(Access("A", "it", offsets=(0, 0)).has_offsets)
+        self.assertTrue(Access("I", "i", offsets=(1,)).has_offsets)
+        self.assertTrue(Access("A", "it", offsets=(0, -1)).has_offsets)
 
     def test_the_shape_of_an_array_some_access_offsets_is_stated_once_by_the_caller_and_every_access_fits_it(self):
         # C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1]) over i < 2 and j < 3: A and B are read one past the extent of i and

@@ -19,21 +19,20 @@ def _touches(program: Program, point: Point) -> dict[Word, str]:
 
     The operands are read, a listed output included, except at the first step
     of a fresh result, where its read is the free zero and the update creates
-    the word. The output itself is created by every update of a statement with
-    a function, and by the first step of a fresh result otherwise; the
-    accumulator of a multiply–accumulate whose output is not listed is read
-    at any step but the first, or at the first step of a statement that
-    updates its array in place.
+    the word. An update of an assignment creates its output at every point; an
+    update of a statement that accumulates creates it at the first step of a
+    fresh result, and reads it at any step but the first, or at the first
+    step of a statement that updates its array in place.
     """
     statement = program.statements[point.statement]
     step = program.reduction_step(point)
     updated = program.updates_in_place(point.statement)
+    fresh = not step and not updated
     kinds: dict[Word, str] = {}
     words = program.words(point)
     for access, word in zip(statement.operands, words[:-1], strict=True):
-        kinds[word] = "fresh" if access == statement.output and not step and not updated else "read"
-    creates = statement.function is not None or (not step and not updated)
-    kinds.setdefault(words[-1], "fresh" if creates else "read")
+        kinds[word] = "fresh" if statement.accumulates and access == statement.output and fresh else "read"
+    kinds.setdefault(words[-1], "fresh" if not statement.accumulates or fresh else "read")
     return kinds
 
 
@@ -262,19 +261,16 @@ def trace_in_statement_order(program: Program, *, release: bool = False) -> Iter
     return emit_moves_for_grouped_updates(program, [chain.from_iterable(groups)])
 
 
-def schedule_in_statement_order(
-    program: Program, *, release: bool | None = None, release_between_statements: bool | None = None,
-) -> Iterator[Move | Point]:
-    """Keep the former name of ``trace_in_statement_order`` as an alias until the milestone's review.
+def schedule_in_statement_order(program: Program, *, release_between_statements: bool = False) -> Iterator[Move | Point]:
+    """Keep the former name of ``trace_in_statement_order`` as an alias until the milestone's review, under its former flag.
 
-    The alias accepts the flag under its new spelling, ``release``, and under
-    the former one; given both, they must agree.
+    >>> from deinsum import fusion, replay
+    >>> p = fusion(1, 1, 1)
+    >>> data = {"T": [[[2]]], "v": [3], "w": [5]}
+    >>> [replay(p, data, 4, schedule_in_statement_order(p, release_between_statements=r)).traffic for r in (False, True)]
+    [4, 6]
     """
-    if release_between_statements is not None:
-        if release is not None and bool(release_between_statements) != bool(release):
-            raise ValueError("release and release_between_statements spell one flag and must agree")
-        release = bool(release_between_statements)
-    return trace_in_statement_order(program, release=bool(release))
+    return trace_in_statement_order(program, release=release_between_statements)
 
 
 @dataclass(frozen=True)

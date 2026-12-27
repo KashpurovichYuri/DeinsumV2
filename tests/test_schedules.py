@@ -122,19 +122,17 @@ class ScheduleTests(unittest.TestCase):
                 with self.subTest(outputs=p.outputs, schedule=schedule):
                     self.assertEqual(replay(p, data, 32, schedule(p)).outputs, expected)
 
-    def test_trace_in_statement_order_keeps_the_old_name_as_an_alias_under_either_spelling_of_its_release_flag(self):
+    def test_trace_in_statement_order_keeps_the_old_name_as_an_alias_under_its_former_release_flag(self):
         # The old name stays an alias until the milestone's review: it gives the same trace as trace_in_statement_order
-        # and accepts the flag's new spelling beside its old one. The two spellings together must agree.
+        # and takes the flag under its former spelling only; the new spelling belongs to the new name.
         p = fusion(1, 1, 1)
         retained = list(trace_in_statement_order(p))
         released = list(trace_in_statement_order(p, release=True))
         self.assertNotEqual(retained, released)
         self.assertEqual(list(schedule_in_statement_order(p)), retained)
-        self.assertEqual(list(schedule_in_statement_order(p, release=True)), released)
         self.assertEqual(list(schedule_in_statement_order(p, release_between_statements=True)), released)
-        self.assertEqual(list(schedule_in_statement_order(p, release=True, release_between_statements=True)), released)
-        with self.assertRaisesRegex(ValueError, "release and release_between_statements"):
-            schedule_in_statement_order(p, release=True, release_between_statements=False)
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'release'"):
+            schedule_in_statement_order(p, release=True)
 
     def test_release_policy_changes_memory_moves_but_not_the_arithmetic(self):
         weighted_sum = Program(

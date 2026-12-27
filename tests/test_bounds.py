@@ -281,7 +281,7 @@ class PhaseCountTests(unittest.TestCase):
     def test_shared_factor_storage_is_charged_once_after_checking_the_role_cover(self):
         base = mttkrp(2, 2, 2, 32)
         maker, consumer = base.statements.values()
-        shared = replace(maker, right=Access(maker.left.name, "kl"))
+        shared = replace(maker, operands=(maker.left, Access(maker.left.name, "kl")))
         p = Program(base.extents, (shared, consumer), base.outputs)
         # Two factor roles on v: the least cover's tensor weights in thirds are (2, 2, 1), capping at 58; the equal weights
         # of the family cap at 136 there and are not kept.

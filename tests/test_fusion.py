@@ -23,8 +23,8 @@ class FusionTests(unittest.TestCase):
         h, y = fusion(2, 2, 2).statements.values()
         renamed = Program(
             {"a": 2, "b": 2, "c": 2},
-            (replace(h, left=Access("T", "abc"), right=Access("v", "c"), output=Access("h", "ab"), reduction="c"),
-             replace(y, left=Access("h", "ab"), right=Access("w", "b"), output=Access("y", "a"), reduction="b")),
+            (replace(h, operands=(Access("T", "abc"), Access("v", "c")), output=Access("h", "ab"), reduction="c"),
+             replace(y, operands=(Access("h", "ab"), Access("w", "b")), output=Access("y", "a"), reduction="b")),
             outputs=("y",),
         )
         self.assertFalse(renamed.same_as(fusion(2, 2, 2)))

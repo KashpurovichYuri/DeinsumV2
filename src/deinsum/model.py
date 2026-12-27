@@ -105,11 +105,17 @@ class Access:
     >>> Access("A", "it", offsets=(1,))
     Traceback (most recent call last):
       ...
-    ValueError: an access carries one integer offset per tensor dimension: A[it] has 2 dimensions and offsets (1,)
+    ValueError: an access carries one integer offset per tensor dimension, none being (): A[it] has 2 dimensions and offsets (1,)
     >>> Access("A", "i", offsets=(0.5,))
     Traceback (most recent call last):
       ...
-    ValueError: an access carries one integer offset per tensor dimension: A[i] has 1 dimension and offsets (0.5,)
+    ValueError: an access carries one integer offset per tensor dimension, none being (): A[i] has 1 dimension and offsets (0.5,)
+    >>> Access("A", "i", offsets=None)
+    Traceback (most recent call last):
+      ...
+    ValueError: an access carries one integer offset per tensor dimension, none being (): A[i] has 1 dimension and offsets None
+    >>> Access("I", "i", offsets=(1,)).has_offsets, Access("I", "i").has_offsets
+    (True, False)
     """
 
     name: str
@@ -118,17 +124,26 @@ class Access:
 
     def __post_init__(self) -> None:
         """Refuse an offset that is not an integer or not one per dimension, and spell no offsets as zeros."""
-        offsets = () if self.offsets is None else tuple(self.offsets)
         dimensions = len(self.axes) if isinstance(self.axes, str) else None
-        if any(type(offset) is not int for offset in offsets) or dimensions is not None and len(offsets) not in (0, dimensions):
+        try:
+            offsets = None if self.offsets is None else tuple(self.offsets)
+        except TypeError:  # Not a sequence of offsets at all.
+            offsets = None
+        if (offsets is None or any(type(offset) is not int for offset in offsets)
+                or dimensions is not None and len(offsets) not in (0, dimensions)):
             count = "?" if dimensions is None else f"{dimensions} dimension{'s' if dimensions != 1 else ''}"
-            raise ValueError(f"an access carries one integer offset per tensor dimension: {self.name}[{self.axes}] has "
-                             f"{count} and offsets {offsets}")
+            raise ValueError(f"an access carries one integer offset per tensor dimension, none being (): {self.name}[{self.axes}] "
+                             f"has {count} and offsets {self.offsets!r}")
         object.__setattr__(self, "offsets", offsets or (0,) * (dimensions or 0))
+
+    @property
+    def has_offsets(self) -> bool:
+        """Tell whether any dimension's offset is nonzero, so the access shifts the coordinate it selects."""
+        return any(self.offsets)
 
     def __repr__(self) -> str:
         """Spell the access as declared, leaving out offsets that are all zero."""
-        shown = f", offsets={self.offsets!r}" if any(self.offsets) else ""
+        shown = f", offsets={self.offsets!r}" if self.has_offsets else ""
         return f"Access(name={self.name!r}, axes={self.axes!r}{shown})"
 
     def coordinates(self, indices: tuple[int, ...], axes: str) -> tuple[int, ...]:
@@ -147,18 +162,22 @@ class Statement:
 
     The positional form, ``Statement(left, right, output, reduction)``, is
     the two-operand multiply–accumulate ``output += left * right``, and
-    always reads the address it writes. The general form, by keywords,
-    declares the ``output`` access, one or more ``operands`` in order, the
-    ``reduction`` axes and an optional pure ``function``. Without a function
-    the statement is the n-ary multiply–accumulate ``previous + ∏ operands``,
-    so two operands and no function declare exactly what the positional form
-    does. With a function the statement assigns ``function(*operands)``,
-    replacing the address's version, unless the output's access is among the
-    operands: that operand then reads the version before the update, the
-    previous step's value or, at the first step, the free zero of a fresh
-    array or the input value of one updated in place, and the function
-    accumulates. A function that reduces without reading its output is
-    refused, since every step but the last would be overwritten.
+    takes no function. The general form, by keywords, declares the
+    ``output`` access, one or more ``operands`` in order, the ``reduction``
+    axes and an optional pure ``function``; the two forms are not mixed, and
+    a declared statement's operands are replaced through ``operands``.
+    Without a function the statement is the n-ary multiply–accumulate
+    ``previous + ∏ operands``, so two operands and no function declare
+    exactly what the positional form does; it reads its accumulator
+    implicitly, so it does not list its output, and an operand that is the
+    output's access is refused. With a function the statement assigns
+    ``function(*operands)``, replacing the address's version, unless the
+    output's access is among the operands: that operand then reads the
+    version before the update, the previous step's value or, at the first
+    step, the free zero of a fresh array or the input value of one updated
+    in place, and the function accumulates. A function that reduces without
+    reading its output is refused, since every step but the last would be
+    overwritten. ``accumulates`` says which of the two a statement does.
 
     Each address of ``output`` starts at the free zero or, when
     ``Program``'s ``in_place`` names the array, at the array's input value,
@@ -177,6 +196,14 @@ class Statement:
     ...                  reduction="k", function=lambda a, b, c, d, previous: previous + a * b + c * d)
     >>> len(symm.operands), symm.lists_output, symm.accumulates
     (5, True, True)
+    >>> Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k")
+    Traceback (most recent call last):
+      ...
+    ValueError: a statement without a function is the n-ary multiply–accumulate and reads its accumulator implicitly, so no operand may be its output: C[i,j] is among the operands of C
+    >>> Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", function=lambda a, b, c: a * b)
+    Traceback (most recent call last):
+      ...
+    TypeError: the positional form is the two-operand multiply–accumulate and takes no function; declare Statement(output=..., operands=..., reduction=..., function=...)
     >>> Program({"i": 2, "j": 2, "k": 3}, [product], ("C",)).loop_order("C")  # Free axes outer, the reduction inner.
     'ijk'
     >>> outer = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
@@ -193,21 +220,18 @@ class Statement:
         self, left: Access | None = None, right: Access | None = None, output: Access | None = None, reduction: str | None = None, *,
         operands: Iterable[Access] | None = None, function: Callable[..., int] | None = None,
     ):
-        """Accept the positional two-operand form or the general keyword form.
-
-        Beside ``operands``, ``left`` and ``right`` replace the first two
-        operands of a statement of exactly two, which is how
-        ``dataclasses.replace`` spells a replaced operand.
-        """
+        """Accept the positional two-operand form or the general keyword form, never the two mixed."""
         if operands is None:
             if left is None or right is None or output is None or reduction is None:
                 raise TypeError("declare Statement(left, right, output, reduction) or "
                                 "Statement(output=..., operands=..., reduction=..., function=...)")
+            if function is not None:
+                raise TypeError("the positional form is the two-operand multiply–accumulate and takes no function; declare "
+                                "Statement(output=..., operands=..., reduction=..., function=...)")
             operands = (left, right)
         elif left is not None or right is not None:
-            if len(operands) != 2:
-                raise ValueError(f"left and right replace the operands of a statement of exactly two, not {len(operands)}")
-            operands = (left if left is not None else operands[0], right if right is not None else operands[1])
+            raise TypeError("left and right name the operands of a declared statement of exactly two; a statement declares "
+                            "its operands with operands=")
         if output is None or reduction is None:
             raise TypeError("a statement declares its output access and its reduction axes")
         operands = tuple(operands)
@@ -220,6 +244,9 @@ class Statement:
                 raise ValueError(f"every operand must be an Access, not {access!r}")
         if function is not None and not callable(function):
             raise ValueError(f"the function must be callable or None, not {function!r}")
+        if function is None and output in operands:
+            raise ValueError("a statement without a function is the n-ary multiply–accumulate and reads its accumulator "
+                             f"implicitly, so no operand may be its output: {_spelled(output)} is among the operands of {output.name}")
         if reduction and function is not None and output not in operands:
             raise ValueError(f"{output.name} reduces over {reduction} with a function but no operand reads {output.name}: "
                              "every step but the last would be overwritten; list the output's access among the operands")
@@ -323,6 +350,11 @@ class Program:
         declared = {a.name for s in statements for a in s.accesses}
         if not set(updated) <= declared:
             raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in declared)}, which no access declares")
+        if not set(updated) <= writers.keys():
+            # Naming an array no statement writes would say nothing: every such array is an input already.
+            raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in writers)}, which no statement "
+                             "writes; an array no statement writes is an input already")
+        self._in_place = frozenset(updated)
         stated = {} if shapes is None else dict(shapes)
         for array, shape in stated.items():
             if (not isinstance(shape, (tuple, list)) or not shape or any(type(n) is not int or n < 1 for n in shape)):
@@ -331,12 +363,7 @@ class Program:
         if not set(stated) <= declared:
             raise ValueError(f"shapes names {', '.join(repr(name) for name in stated if name not in declared)}, which no access declares")
         # An array some access offsets has its shape stated by the caller; every other array takes the extents of its axes.
-        shifted = {a.name for s in statements for a in s.accesses if any(a.offsets)}
-        if not set(updated) <= writers.keys():
-            # Naming an array no statement writes would say nothing: every such array is an input already.
-            raise ValueError(f"in_place names {', '.join(repr(name) for name in updated if name not in writers)}, which no statement "
-                             "writes; an array no statement writes is an input already")
-        self._in_place = frozenset(updated)
+        shifted = {a.name for s in statements for a in s.accesses if a.has_offsets}
         tensors = {}
         domains = {}
         reduction_lengths = {}
@@ -365,12 +392,12 @@ class Program:
                 if a.name in stated:
                     shape = stated[a.name]
                     if len(shape) != len(a.axes):
-                        raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs {len(a.axes)} dimension"
+                        raise ValueError(f"access {_spelled(a)} needs {len(a.axes)} dimension"
                                          f"{'s' if len(a.axes) != 1 else ''}, but the stated shape of {a.name} is {shape}")
                     if a.name not in shifted and shape != derived:
                         raise ValueError(f"stated shape {shape} of {a.name} disagrees with the shape {derived} its accesses' axes give")
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
-                    raise ValueError(f"access {a.name}[{','.join(a.axes)}] needs shape {shape}, "
+                    raise ValueError(f"access {_spelled(a)} needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
                 # Every access lies inside its array at every point of the rectangular domain: each coordinate runs
                 # over its axis's extent shifted by the offset, so the bounds settle it without a visit.
@@ -633,10 +660,11 @@ class Program:
         completed one or the previous step of its own chain; a read of an
         input names its word. At the first step of a fresh result that word is
         the free zero, and at the first step of a statement that updates its
-        array in place it is the input the statement updates. The statement's
-        accumulator is read implicitly only by the n-ary multiply–accumulate
-        whose output is not listed; a listed output is one of the operands and
-        reads the version before the update through it.
+        array in place it is the input the statement updates. A statement
+        that accumulates reads the version before the update, through the
+        operand that is its output where it lists one, and otherwise
+        implicitly, as the n-ary multiply–accumulate does; an assignment
+        reads no accumulator.
 
         >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
         >>> Program({"i": 2, "j": 2}, [update], ("A",), in_place=("A",)).sources(Point("A", (1, 0)))
@@ -649,12 +677,14 @@ class Program:
         """
         words = self.words(point)
         statement = self.statements[point.statement]
+        if not statement.accumulates:
+            return tuple(self._read_source(word, point.statement) for word in words[:-1])
         dest = words[-1]
         step = self.reduction_step(point)
         previous = self.producer(dest, step - 1) if step else dest
         operands = tuple(previous if access == statement.output else self._read_source(word, point.statement)
                          for access, word in zip(statement.operands, words[:-1], strict=True))
-        return (*operands, previous) if statement.function is None and not statement.lists_output else operands
+        return (*operands, previous) if not statement.lists_output else operands
 
     def _read_source(self, word: Word, reader: str) -> Word | Point:
         """Name the value a read sees: an input's word, or the update that completed a produced tensor's element.
@@ -692,7 +722,7 @@ class Program:
         for name, statement in self.statements.items():
             for access in statement.operands:
                 yield access, name
-            if statement.function is None and not statement.lists_output:
+            if statement.accumulates and not statement.lists_output:
                 yield statement.output, name
 
     def incidence(self, name: str) -> tuple[tuple[int, ...], ...]:
