@@ -39,6 +39,7 @@ FALLBACK = "Fallback: statement order, store and release, which every declaratio
 OFFSETS = "an access with offsets"
 SEVERAL_OPERANDS = "several operands"
 ONE_OPERAND = "one operand"
+RULED_DOMAIN = "a ruled domain"
 UPDATE_IN_PLACE = "an update in place"
 COMBINED = ("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
             "that group's points; counts are combined by maximum, never summed, because groups can share transfers.")
@@ -143,7 +144,11 @@ class SoapReference:
     the product of all their axes, which counts a product's multiplication
     inside its consumer's step where the declaration executes it as a point
     of its own. It has no finite certificate of its own; the group's counts
-    stand beside it, under their members' covers.
+    stand beside it, under their members' covers. The work of a single ruled
+    statement is spelled as the pin's ``count_V`` spells it, nested sums
+    over its loops' triples (``_ruled_work``), not as the product of its
+    symbols; the pin never clips a bound at the extent, where the package's
+    count does.
 
     ``required_data`` lists operand and result occurrences for a single
     statement, and distinct external tensor/access pairs for a fused
@@ -546,8 +551,10 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
     A statement reading an array through an access with offsets is one: the
     size of a translated projection is not derived. A statement of other
     than two operands is another: the counts are derived for two, with or
-    without a function. A statement that updates its array in place is a
-    third: its first step reads a word instead of creating one, and no
+    without a function. A statement whose domain has a rule is a third: its
+    work is counted and its floor exact, but no phase count is derived for
+    a domain that is not a box. A statement that updates its array in place
+    is a fourth: its first step reads a word instead of creating one, and no
     phase count has been derived for that. Every group holding the statement
     has its features, alone or with other statements.
     """
@@ -560,6 +567,8 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
             features.append(_Feature(SEVERAL_OPERANDS, name))
         elif count == 1:
             features.append(_Feature(ONE_OPERAND, name))
+        if statement.bounds:
+            features.append(_Feature(RULED_DOMAIN, name))
         if program.updates_in_place(name):
             features.append(_Feature(UPDATE_IN_PLACE, name))
     return tuple(features)
@@ -783,8 +792,9 @@ def _reference(
     beyond, nothing = _data_scope(program, statements, pinned, inside, graph)
     recorded, entries = _recorded(pinned, nothing)
     data = _Data(accesses, inside, entries)
+    work = _ruled_work(program, statements[0]) if len(group) == 1 and statements[0].bounds else "*".join(variables) or "1"
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=required,
-                              recorded_data=recorded, work="*".join(variables) or "1", branch=NO_FREE_SYMBOLS, beyond=beyond)
+                              recorded_data=recorded, work=work, branch=NO_FREE_SYMBOLS, beyond=beyond)
     if not capacity:
         return replace(reference, branch=None), data
     if not variables:
@@ -814,6 +824,34 @@ def _reference(
                                 scope=strongest.scope, cover=optimal, classes=((accesses, optimal, ()),))
     return replace(reference, branch=SOLVER, responder=optimal.proposer, intensity=(low, high), budget=budget,
                    lengths=optimal.lengths, inner_tile=_tile(optimal, budget, accesses), leading_term=leading, count=at_budget), data
+
+
+def _ruled_work(program: Program, statement: Statement) -> str:
+    """Spell the work of a ruled statement as the pin's count_V spells it: nested sums over each loop's (variable, start, end) triple in loop order.
+
+    A triple is inclusive: the declared lower bound and one below the
+    declared upper, an axis without a rule running from zero to one below
+    its extent, which is spelled in uppercase as declared. The pin never
+    clips, so a bound beyond the extent is spelled as declared where the
+    package's count cuts it there: the uneven split's ``i+W`` past ``N``.
+
+    >>> from deinsum import trmm, uneven_split
+    >>> _ruled_work(trmm(2, 2), trmm(2, 2).statement("C"))
+    'Sum(Sum(Sum(1, (k, 0, (i+1) - 1)), (j, 0, J-1)), (i, 0, I-1))'
+    >>> _ruled_work(uneven_split(2, 2), uneven_split(2, 2).statement("s"))
+    'Sum(Sum(1, (j, 0, (i+W) - 1)), (i, 0, I-1))'
+    """
+    declared = dict(statement.bounds)
+    text = "1"
+    for axis in reversed(program.loop_order(statement.output.name)):
+        rule = declared.get(axis)
+        if rule is None:
+            lower, end = 0, f"{axis.upper()}-1"
+        else:
+            lower, upper = rule
+            end = f"({upper}) - 1" if isinstance(upper, str) else str(upper - 1)
+        text = f"Sum({text}, ({axis}, {lower}, {end}))"
+    return text
 
 
 def _pinned_inputs(program: Program, statements: Sequence[Statement], internal: Sequence[str]) -> tuple[_Input, ...]:

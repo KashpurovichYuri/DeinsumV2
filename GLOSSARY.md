@@ -12,7 +12,11 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Function**: The pure callable a general **indexed statement** applies to its operands' values at each update, `function(*operands)`; the I/O analysis never inspects it and numerical **replay** applies it in exact arithmetic. A statement without one is the n-ary multiply–accumulate `previous + ∏ operands`, which reads its accumulator implicitly. With one the statement assigns, replacing the address's **value version**, unless the output's **access** is among the operands: the statement then *lists* its output, and that operand reads the version before the update, the previous step's value or, at the first step, the free zero of a fresh array or the input value of one **updated in place**. A function that reduces without listing its output is refused, since every step but the last would be overwritten.
 
-**Iteration domain**: The set of legal **iteration points** for an **indexed statement**. For an $m\times d$ by $d\times n$ product it is $[m]\times[n]\times[d]$, where $[r]=\{0,\ldots,r-1\}$.
+**Iteration domain**: The set of legal **iteration points** for an **indexed statement**. For an $m\times d$ by $d\times n$ product it is $[m]\times[n]\times[d]$, where $[r]=\{0,\ldots,r-1\}$; a **domain rule** makes it a ruled domain, an axis running between bounds in the loops around it.
+
+**Domain rule**: Per axis of a statement, a lower and an upper bound, half-open and cut to the extent, each an integer or a sum of the axes around it in the loop order, of extents and of constants, as `k < i+1` or `1 <= i < I-1`. A rule naming its own axis or an inner one is no loop nest and is refused. Without a rule an axis runs over its extent, so the domain is rectangular. Work, an address's chain, a read's uses and an access's image over a ruled domain are counted in closed form or by a search over the axes a query leaves free, never by visiting updates.
+
+**Loop order**: The order in which a statement's **points** come: by default the axes in the order the extents are bound, the reduction axes taking their places in their declared order, or else the `order` the statement declares. A rule is read against it, and the chain of an address is its updates in it.
 
 **Iteration point**: The coordinates of one execution of an **indexed statement**. The GEMM point $(i,j,k)$ identifies one multiply–accumulate, not one stored matrix entry.
 
@@ -27,6 +31,8 @@ The program specifies which values must be computed. A schedule specifies when t
 **Projection**: The set of distinct addresses obtained by applying an **access map** to a set of **iteration points**. Varying $j$ while holding $i,k$ fixed leaves the projection onto $A$ a singleton.
 
 **Value version**: The value at a **logical address** after a particular update, or its initial value. Consecutive GEMM updates at $C_{ij}$ produce different versions even when they reuse one accumulator slot.
+
+**Chain** (of an address): The address's updates in the **loop order** restricted to the reduction axes, each producing one **value version**; `chain_length` counts them and may give none, where the address keeps version 0. A reduction step is a position in the chain, and `producer` names the update at a position.
 
 **Update in place**: A statement's writing of an array that is a program input and is named in `Program`'s `in_place`: the first **value version** of each address it writes is the input's value, read once by the first update needing it, where a fresh result's first version is the free zero and costs no read. Such an array is an input, never an **intermediate**, and no **recomputation rule** permits it to be made again. An address of it that no update writes keeps its input value, where every address of a fresh array is written by some update. An update of an address waits for every reader of that address's first version in **canonical order**.
 

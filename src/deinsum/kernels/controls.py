@@ -1,4 +1,4 @@
-"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, the symmetrized product, Figure 2's St1, a fixed-tap filter, and RI-TK.
+"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, the symmetrized product, Figure 2's St1, a fixed-tap filter, the ruled controls and RI-TK.
 
 2MM, the §II chain and RI-TK are declared on the paths the pinned reproduction's
 harness requested for them; the records under ``repro/upstream-soap/observed``
@@ -19,6 +19,13 @@ The general statements declare their functions as named functions of scalars,
 which numerical replay applies in exact arithmetic and the I/O analysis never
 inspects. RI-TK is the RI program's first variation, declared beside the
 controls.
+
+The ruled controls declare a domain rule (``Statement``'s ``bounds``): TRMM,
+SOAP's Table 2 row of a triangular reduction; the triangular sum, the uneven
+split and the short inner domain, the boundaries of a ruled domain, an uneven
+split and an empty inner domain; and the three-tap interior filter, whose
+window is what keeps its shifted reads inside the signal. The report names
+"a ruled domain" as the feature whose capacity term it does not derive.
 """
 
 from ..model import Access, Program, Statement
@@ -233,8 +240,9 @@ def fixed_tap_filter(n: int) -> Program:
     ``n`` is N, the length of I, whose shape is stated since I[i+1] shifts;
     the extent of i is N − 1, so that every access lands inside I. Over the
     full extent `i < N` the same accesses are refused, since I[i+1] leaves I
-    at i = N − 1. The paper states no term for the filter; a three-tap
-    interior filter needs a domain rule and waits for a later ticket.
+    at i = N − 1. The paper states no term for the filter; the three-tap
+    interior filter, which reads I at i − 1 as well, is ``three_tap_filter``,
+    declared over its window by a domain rule.
 
     >>> from deinsum import Point
     >>> p = fixed_tap_filter(4)
@@ -250,3 +258,114 @@ def fixed_tap_filter(n: int) -> Program:
         operands=(Access("k0", ""), Access("I", "i"), Access("k1", ""), Access("I", "i", offsets=(1,))),
         reduction="", function=two_taps,
     )], outputs=("O",), shapes={"I": (n,)})
+
+
+def trmm(m: int, n: int) -> Program:
+    """Declare SOAP's Table 2 row trmm, `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`, a triangular reduction by a domain rule.
+
+    The rule `k < i+1` bounds the reduction by the row, so the nest is
+    PolyBench's, i outermost, j next and k innermost, and A is m by m while
+    B and C are m by n. C is the only output. The chain of C[i,j] has i+1
+    steps, the work is n·M(M+1)/2 and the floor M(M+1)/2 + 2MN: A's
+    triangle, B and C whole. SOAP's Table 2 gives the leading term as
+    M²N/√S. The reproduction kept no record of TRMM.
+
+    >>> p = trmm(3, 2)
+    >>> tuple(p.statements), p.inputs, p.outputs, [p.tensors[name].shape for name in "ABC"]
+    (('C',), ('A', 'B'), ('C',), [(3, 3), (3, 2), (3, 2)])
+    >>> s, = p.statements.values()
+    >>> (s.left.axes, s.right.axes, s.output.axes, s.reduction, s.bounds), p.loop_order("C")
+    (('ik', 'kj', 'ij', 'k', (('k', (0, 'i+1')),)), 'ijk')
+    >>> from deinsum import Word
+    >>> p.work, p.compulsory, p.chain_length(Word("C", (2, 1)))  # Work 2·3·4/2; the floor 6 + 12.
+    (12, 18, 3)
+    """
+    return Program(dict(i=m, j=n, k=m), [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})], outputs=("C",))
+
+
+def triangular_sum(n: int) -> Program:
+    """Declare the triangular sum `s[i] = Σ_{j≤i} a[i,j]·b[j]`, the boundary of a ruled domain at its diagonal.
+
+    The rule `j < i+1` makes every chain end at the diagonal; a and b are
+    inputs, s the only output, of n words. The work is N(N+1)/2 and the floor
+    N(N+1)/2 + 2N: a's triangle, b and s whole. The reproduction kept no
+    record.
+
+    >>> from deinsum import Word
+    >>> p = triangular_sum(4)
+    >>> tuple(p.statements), p.inputs, p.outputs, p.work, p.compulsory
+    (('s',), ('a', 'b'), ('s',), 10, 18)
+    >>> [p.chain_length(Word("s", (i,))) for i in range(4)]
+    [1, 2, 3, 4]
+    """
+    return Program(dict(i=n, j=n), [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})], outputs=("s",))
+
+
+def uneven_split(n: int, w: int) -> Program:
+    """Declare the uneven split `s[i] = Σ_{j<i+w} a[i,j]·b[j]`, with w an extent that no axis names.
+
+    The rule `j < i+w` reads the extent W, spelled in uppercase since it is
+    no axis of the statement; the clip at N cuts it where i+w passes the
+    extent. a and b are inputs of n by n and n words, s the only output. The
+    work is Σᵢ min(i+w, N) and the floor that sum plus 2N. The reproduction
+    kept no record.
+
+    >>> from deinsum import Word
+    >>> p = uneven_split(4, 2)
+    >>> tuple(p.statements), p.inputs, p.outputs, p.work, p.compulsory
+    (('s',), ('a', 'b'), ('s',), 13, 21)
+    >>> [p.chain_length(Word("s", (i,))) for i in range(4)]  # 2, 3, 4, 4 steps: the clip binds from i = 2.
+    [2, 3, 4, 4]
+    """
+    return Program(dict(i=n, j=n, w=w), [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})], outputs=("s",))
+
+
+def short_inner(n: int) -> Program:
+    """Declare the short inner domain `s[i] = Σ_{j<i-2} a[i,j]·b[j]` in place, so that s[0..2] keep their input value.
+
+    The rule `j < i-2` leaves the inner loop empty at i < 3: the chains of
+    s[0..2] have no update, the addresses keep version 0, their input value,
+    and are still an output of the program. a and b are inputs, s the only
+    output and updated in place. The work is Σᵢ max(i-2, 0) and the floor
+    (N-3)(N-2)/2 + 3(N-3): a's addresses, b[0..N-4], and each written s read
+    at its first step and stored. The reproduction kept no record.
+
+    >>> from deinsum import Word
+    >>> p = short_inner(6)
+    >>> tuple(p.statements), p.inputs, p.outputs, p.work, p.compulsory, p.updates_in_place("s")
+    (('s',), ('a', 'b', 's'), ('s',), 6, 15, True)
+    >>> [p.chain_length(Word("s", (i,))) for i in range(6)]
+    [0, 0, 0, 1, 2, 3]
+    """
+    return Program(dict(i=n, j=n), [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})], outputs=("s",), in_place=("s",))
+
+
+def three_taps(minus, before, zero, centre, plus, after):
+    """Apply three fixed taps to a sample and its two neighbours: the function of the three-tap filter."""
+    return minus * before + zero * centre + plus * after
+
+
+def three_tap_filter(n: int) -> Program:
+    """Declare the three-tap interior filter `O[i-1] = k₋₁·I[i-1] + k₀·I[i] + k₁·I[i+1]` over the window `0 < i < N − 1`, the taps scalar inputs.
+
+    The window is a domain rule, `1 <= i < I-1`, and is what keeps the
+    shifted reads inside I: over the full extent `i < N` the read I[i-1]
+    leaves I at i = 0 and the declaration is refused. I has N words, stated
+    with ``shapes``; O[i-1] is written at i, so O has N − 2 words and every
+    one is written. The floor reads the three taps and I once, three shifted
+    accesses whose images cover I, and stores N − 2: 2N + 1. The paper states
+    no term for the filter. The reproduction kept no record.
+
+    >>> from deinsum import Point
+    >>> p = three_tap_filter(5)
+    >>> tuple(p.statements), p.inputs, p.outputs, p.work, p.compulsory
+    (('O',), ('km', 'I', 'k0', 'kp'), ('O',), 3, 11)
+    >>> p.statements["O"].bounds, p.tensors["O"].shape, [q.indices for q in p.points("O")]
+    ((('i', (1, 'I-1')),), (3,), [(1,), (2,), (3,)])
+    >>> p.sources(Point("O", (2,)))
+    (Word(array='km', indices=()), Word(array='I', indices=(1,)), Word(array='k0', indices=()), Word(array='I', indices=(2,)), Word(array='kp', indices=()), Word(array='I', indices=(3,)))
+    """
+    window = Statement(output=Access("O", "i", offsets=(-1,)),
+                       operands=(Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,))),
+                       reduction="", function=three_taps, bounds={"i": (1, "I-1")})
+    return Program({"i": n}, [window], outputs=("O",), shapes={"I": (n,), "O": (n - 2,)})

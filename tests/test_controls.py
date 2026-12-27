@@ -1,13 +1,14 @@
 """Check the chain controls and RI-TK against plain loops, hand counts, their records and certified bounds."""
 
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 import unittest
 
 from deinsum import (
     Access, BoxOrder, BoxSequence, Candidate, Infeasible, Miss, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain,
-    fixed_tap_filter, replay, ri_tk, st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, trace_in_statement_order,
-    two_mm,
+    fixed_tap_filter, replay, ri_tk, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, three_tap_filter,
+    trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -427,7 +428,8 @@ class ControlTests(unittest.TestCase):
 
     def test_readme_names_every_published_declaration_in_its_section(self):
         section = README.read_text().split("## Use your own declaration", 1)[1].split("\n## ", 1)[0]
-        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symm", "symmetrized_product", "st1", "fixed_tap_filter"):
+        for name in ("gemm", "fusion", "mttkrp", "two_mm", "three_mm", "deinsum_chain", "ri_tk", "syrk", "symm", "symmetrized_product", "st1",
+                     "fixed_tap_filter", "trmm", "triangular_sum", "uneven_split", "short_inner", "three_tap_filter"):
             with self.subTest(declaration=name):
                 self.assertIn(f"`{name}`", section)
 
@@ -442,17 +444,25 @@ class ControlTests(unittest.TestCase):
                 self.assertIn(said, section)
 
     def test_analyze_io_returns_the_floor_and_names_the_feature_each_control_lacks(self):
-        # No capacity term is derived for a statement of several operands or with an access with offsets: the report
-        # claims the compulsory floor, names the features in the spec's order in the certificate and in the group's
-        # explanation, takes no count and derives no tile, and raises nothing. The symmetrized product lacks only the
-        # operands' count; St1 and the filter lack both, their offsets first. The family still offers orders, and the
-        # selected order's fresh trace replays to the plain-loop result, at the fallback's peak and at total_words. Below
-        # the five words an update of each control needs, the outcome is the proved-infeasible update, not a count.
+        # No capacity term is derived for a statement of several operands, with an access with offsets, over a ruled domain or
+        # updating its array in place: the report claims the compulsory floor, names the features in the spec's order in the
+        # certificate and in the group's explanation, takes no count and derives no tile, and raises nothing. The symmetrized
+        # product lacks only the operands' count; St1 and the two-tap filter lack both, their offsets first; each ruled control
+        # lacks its rule, the short inner domain its update in place too and the three-tap filter its offsets and operands
+        # before that. The family still offers orders, the fallback answers, and the selected order's fresh trace replays to
+        # the plain-loop result, at the fallback's peak and at total_words. Below the words an update of each control needs,
+        # the outcome is the proved-infeasible update, not a count.
         filter_inputs = {"k0": 2, "k1": -1, "I": [3, 5, 7, 11]}
         for name, p, inputs, outputs, statement, features in [
             ("symmetrized_product", symmetrized_product(2), *symmetrized_product_reference(2), "C", "several operands (C)"),
             ("st1", st1(2, 3), *st1_reference(2, 3), "C", "an access with offsets (A), an access with offsets (B) and several operands (C)"),
             ("filter", fixed_tap_filter(4), filter_inputs, {"O": filter_reference(**filter_inputs)}, "O", "an access with offsets (I) and several operands (O)"),
+            ("trmm", trmm(2, 3), *trmm_reference(2, 3), "C", "a ruled domain (C)"),
+            ("triangular_sum", triangular_sum(4), *triangular_sum_reference(4), "s", "a ruled domain (s)"),
+            ("uneven_split", uneven_split(4, 2), *uneven_split_reference(4, 2), "s", "a ruled domain (s)"),
+            ("short_inner", short_inner(5), *short_inner_reference(5), "s", "a ruled domain (s) and an update in place (s)"),
+            ("three_tap_filter", three_tap_filter(5), *three_tap_reference(5), "O",
+             "an access with offsets (I), an access with offsets (O), several operands (O) and a ruled domain (O)"),
         ]:
             fallback = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
             for capacity in (fallback.peak, p.total_words):
@@ -472,6 +482,9 @@ class ControlTests(unittest.TestCase):
                     self.assertLessEqual(report.lower_bound, chosen.counted.traffic)
                     run = replay(p, inputs, capacity, report.candidate_trace(), report.recomputation)
                     self.assertEqual(run.outputs, outputs)
+                    self.assertIsInstance(report.fallback, (Candidate, Miss))
+                    replayed = replay(p, inputs, capacity, trace_in_statement_order(p, release=True))
+                    self.assertEqual((replayed.outputs, replayed.traffic), (outputs, report.fallback.counted.traffic))
             point, words = p.update_with_most_words(statement)
             self.assertEqual(analyze_io(p, len(words) - 1).candidate(), Infeasible(point, words))
 
@@ -484,6 +497,67 @@ def names_its_proof(report):
     permitted = frozenset(name for name, allowed in report.recomputation.items() if allowed)
     claims = (group.claim(permitted) for group in certificate.groups)
     return any(claim is not None and claim[1] == certificate.claimed and claim[0].value == report.lower_bound for claim in claims)
+
+
+def trmm_reference(m, n):
+    """Compute TRMM's two inputs and its triangular product by plain nested loops."""
+    A, B = entries((m, m), 1), entries((m, n), 2)
+    return {"A": A, "B": B}, {"C": [[sum(A[i][k] * B[k][j] for k in range(i + 1)) for j in range(n)] for i in range(m)]}
+
+
+def triangular_sum_reference(n):
+    """Compute the triangular sum's two inputs and its result by plain nested loops."""
+    a, b = entries((n, n), 1), entries((n,), 2)
+    return {"a": a, "b": b}, {"s": [sum(a[i][j] * b[j] for j in range(i + 1)) for i in range(n)]}
+
+
+def uneven_split_reference(n, w):
+    """Compute the uneven split's two inputs and its result by plain nested loops, the split cut at the extent."""
+    a, b = entries((n, n), 1), entries((n,), 2)
+    return {"a": a, "b": b}, {"s": [sum(a[i][j] * b[j] for j in range(min(i + w, n))) for i in range(n)]}
+
+
+def short_inner_reference(n):
+    """Compute the short inner domain's two inputs and its in-place result by plain nested loops, the first three addresses untouched."""
+    a, b, s = entries((n, n), 1), entries((n,), 2), entries((n,), 3)
+    return {"a": a, "b": b, "s": s}, {"s": [s[i] + sum(a[i][j] * b[j] for j in range(max(i - 2, 0))) for i in range(n)]}
+
+
+def three_tap_reference(n):
+    """Compute the three-tap filter's taps, its signal and its interior outputs by a plain loop over the window."""
+    I = entries((n,), 1)
+    return {"km": 2, "k0": -1, "kp": 3, "I": I}, {"O": [2 * I[i - 1] - I[i] + 3 * I[i + 1] for i in range(1, n - 1)]}
+
+
+class RuledControlTests(unittest.TestCase):
+    def test_each_ruled_control_declares_its_rule_its_work_its_chains_and_its_floor(self):
+        # A rule is declared once per control and read against the default loop order, the free axes outermost and the
+        # reduction innermost. Work is the count of the ruled domain, the chains have the lengths the rule gives per
+        # address, and the floor sums the images: the inputs' addresses read and the outputs' addresses written.
+        p = trmm(4, 3)
+        self.assertEqual((p.inputs, p.outputs, [p.tensors[name].shape for name in "ABC"]), (("A", "B"), ("C",), [(4, 4), (4, 3), (4, 3)]))
+        self.assertEqual((p.loop_order("C"), p.statements["C"].bounds, p.work, p.compulsory), ("ijk", (("k", (0, "i+1")),), 30, 10 + 24))
+        self.assertEqual([p.chain_length(Word("C", (i, 0))) for i in range(4)], [1, 2, 3, 4])
+        q = triangular_sum(5)
+        self.assertEqual((q.inputs, q.outputs, q.statements["s"].bounds, q.work, q.compulsory), (("a", "b"), ("s",), (("j", (0, "i+1")),), 15, 15 + 10))
+        r = uneven_split(5, 2)
+        self.assertEqual((r.inputs, r.outputs, r.statements["s"].bounds, r.extents["w"], r.work, r.compulsory), (("a", "b"), ("s",), (("j", (0, "i+W")),), 2, 2 + 3 + 4 + 5 + 5, 19 + 10))
+        short = short_inner(6)
+        self.assertEqual((short.inputs, short.outputs, short.updates_in_place("s"), short.written("s"), short.work, short.compulsory),
+                         (("a", "b", "s"), ("s",), True, (range(3, 6),), 6, 6 + 3 + 3 + 3))
+        window = three_tap_filter(6)
+        self.assertEqual((window.inputs, window.outputs, window.statements["O"].bounds, window.tensors["O"].shape, window.work, window.compulsory),
+                         (("km", "I", "k0", "kp"), ("O",), (("i", (1, "I-1")),), (4,), 4, 3 + 6 + 4))
+        self.assertEqual(window.image_size("O", Access("I", "i", offsets=(-1,))), 4)  # Each shifted read covers four addresses; together I.
+
+    def test_the_three_tap_filters_accesses_over_the_full_extent_are_refused_since_i_minus_one_leaves_the_signal(self):
+        # Over i < N the read I[i-1] reaches I[-1] at i = 0: refused from the bounds alone, naming the access. The window
+        # 0 < i < N-1 is the rule that keeps every shifted read inside I.
+        full = replace(three_tap_filter(6).statement("O"), bounds=None)
+        with self.assertRaisesRegex(ValueError, r"access I\[i-1\] leaves I: its i coordinate reaches -1 at i = 0, outside the shape \(6,\)"):
+            Program({"i": 6}, [full], ("O",), shapes={"I": (6,), "O": (5,)})
+        with self.assertRaisesRegex(ValueError, "positive integral extents"):
+            three_tap_filter(2)  # No interior output: O would have no words.
 
 
 def symmetrized_product_reference(n):
