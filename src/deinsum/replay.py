@@ -272,7 +272,7 @@ class _Engine:
         program = self.program
         if (word.array in program.statements and not self._permitted(word) and word not in self.slow
                 and (word.array in program.outputs
-                     or self.fast_version[word] != program.reduction_lengths[word.array]
+                     or self.fast_version[word] != program.chain_length(word)
                      or self.operand_uses[word] != program.uses_of(word))):
             raise ValueError(f"cannot drop unsaved live word: {word}")
         del self.fast[word]
@@ -285,14 +285,15 @@ class _Engine:
             # An address of an array updated in place that no update writes keeps its input value and runs no chain.
             for indices in product(*program.written(name)):
                 word = Word(name, indices)
-                if self.reached.get(word, 0) != program.reduction_lengths[name]:
+                if self.reached.get(word, 0) != program.chain_length(word):
                     raise ValueError(f"unfinished program: {word}")
-        # The final store is legality, not arithmetic: it is checked without values as with them.
+        # The final store is legality, not arithmetic: it is checked without values as with them. An address of an
+        # output updated in place that no update writes keeps its input value in slow memory and has no final version.
         for name in program.outputs:
-            final = program.reduction_lengths[name]
             for indices in product(*program.written(name)):
                 word = Word(name, indices)
-                if self.slow_version.get(word) != final:
+                final = program.chain_length(word)
+                if final and self.slow_version.get(word) != final:
                     raise ValueError(f"unfinished or unstored output {word}")
         outputs = None if not self.numerical else {
             name: _stored_values(name, program.tensors[name].shape, self.slow) for name in program.outputs}

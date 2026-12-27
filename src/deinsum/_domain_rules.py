@@ -36,8 +36,8 @@ class Affine:
     terms: tuple[int, ...]  # One coefficient per axis, in loop order; zero where the axis is absent.
 
     def at(self, coordinates: Sequence[int]) -> int:
-        """Evaluate the function at coordinates in loop order, a prefix of the axes being enough for a bound, which names outer axes alone."""
-        return self.constant + sum(coefficient * value for coefficient, value in zip(self.terms, coordinates))
+        """Evaluate the function at coordinates in loop order; the axes beyond the ones it names may be left out or ``None``."""
+        return self.constant + sum(coefficient * value for coefficient, value in zip(self.terms, coordinates) if coefficient)
 
     def over(self, intervals: Sequence[tuple[int, int]]) -> tuple[int, int]:
         """Enclose the function's values over a box given per axis, an over-estimate by interval arithmetic."""
@@ -112,6 +112,54 @@ class Rule:
     def empty(self) -> bool:
         """Tell whether the bounding intervals already show that no point exists."""
         return any(least > greatest for least, greatest in self.intervals)
+
+    def has_point(self, fixed: Mapping[int, int] = ()) -> bool:
+        """Tell whether some point of the domain takes the given coordinates on the axes named by position, by a search over the other axes in loop order.
+
+        Each bound on a fixed axis becomes a condition on the axes it
+        names, all outside it. The search runs the free axes in loop order,
+        each over the range its bounds give at the coordinates outside it,
+        and checks each condition as soon as every axis it names has a
+        value: a range is empty, or a condition fails, only under
+        coordinates that are set, so backtracking there is exact.
+
+        >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
+        >>> rule.has_point({0: 2, 1: 1, 2: 2}), rule.has_point({0: 0, 1: 0, 2: 1}), rule.has_point({0: 2, 2: 2}), rule.has_point({0: 3})
+        (True, False, True, False)
+        """
+        values: list[int | None] = [None] * len(self.axes)
+        for position, value in fixed.items():
+            if not 0 <= value < self.extents[position]:
+                return False
+            values[position] = value
+        zero = (0,) * len(self.axes)
+        conditions = [Affine(value, zero) - bound.value for position, value in fixed.items() for bound in self.lower[position]]  # The lower bounds hold at the value.
+        conditions += [bound.value - Affine(value, zero) for position, value in fixed.items() for bound in self.upper[position]]  # So do the upper ones.
+        free = [position for position in range(len(self.axes)) if position not in fixed]
+
+        def latest(condition: Affine) -> int:
+            """Give the last free axis a condition names, or ``-1`` when it names none."""
+            return max((position for position in free if condition.terms[position]), default=-1)
+
+        due = {position: [condition for condition in conditions if latest(condition) == position] for position in [-1, *free]}
+        if not all(condition.at(values) >= 0 for condition in due[-1]):
+            return False
+
+        def search(level: int) -> bool:
+            """Find a point extending the coordinates set so far over the free axis at ``level`` of ``free`` and those inside it."""
+            if level == len(free):
+                return True
+            position = free[level]
+            least = max(bound.value.at(values) for bound in self.lower[position])
+            greatest = min(bound.value.at(values) for bound in self.upper[position])
+            for value in range(least, greatest + 1):
+                values[position] = value
+                if all(condition.at(values) >= 0 for condition in due[position]) and search(level + 1):
+                    return True
+            values[position] = None
+            return False
+
+        return search(0)
 
 
 def parse_rule(

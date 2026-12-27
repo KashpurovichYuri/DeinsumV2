@@ -679,14 +679,14 @@ class DomainRuleTests(unittest.TestCase):
                     self.assertEqual(len(p.words(point)), len(p.statements[name].accesses))
 
     def test_points_are_lazy_so_the_first_point_of_a_large_ruled_domain_arrives_without_enumerating_it(self):
-        # A generator yields each point as it is asked for: the first points of a triangular product at a thousand come
-        # at once, where enumerating the domain would take half a billion steps. The first point is the first in loop
-        # order that satisfies the rules, so a domain empty at its first outer coordinates starts later.
+        # A generator yields each point as it is asked for: the first points of a triangular product of a thousand rows
+        # come at once, where enumerating the domain would take half a billion steps. The first point is the first in
+        # loop order that satisfies the rules, so a domain empty at its first outer coordinates starts later.
         trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 1000, "j": 1000, "k": 1000}, [trmm], ("C",))
+        p = Program({"i": 1000, "j": 3, "k": 1000}, [trmm], ("C",))
         started = perf_counter()
         self.assertEqual(next(p.points("C")), Point("C", (0, 0, 0)))
-        self.assertEqual([q.indices for q in islice(p.points("C"), 4)], [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 3, 0)])
+        self.assertEqual([q.indices for q in islice(p.points("C"), 4)], [(0, 0, 0), (0, 1, 0), (0, 2, 0), (1, 0, 0)])
         self.assertLess(perf_counter() - started, 1.0)
         strict = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         q = Program({"i": 1000, "j": 1000, "k": 1000}, [strict], ("u",))
@@ -753,9 +753,8 @@ class DomainRuleTests(unittest.TestCase):
 
     def test_a_window_rule_keeps_offset_accesses_inside_their_array_and_a_leaving_access_names_the_interval(self):
         # Over 0 < i < N-1 the three reads I[i-1], I[i] and I[i+1] lie inside I; over the whole extent I[i-1] leaves I
-        # at i = 0, as before. Over a domain whose bounding box is not the whole extent, the message names the interval
-        # the axis runs over. The box is an over-estimate on a ruled domain: i = N - 1 has an empty inner range below,
-        # yet it is named, since only the count of round three tells which coordinates a point takes.
+        # at i = 0, as before. Over a domain whose axis does not run over the whole extent, the message names the interval
+        # the axis runs over.
         taps = (Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,)))
         window = Statement(output=Access("O", "i", offsets=(-1,)), operands=taps, reduction="", function=lambda a, x, b, y, c, z: a * x + b * y + c * z,
                            bounds={"i": (1, "I-1")})
@@ -764,18 +763,22 @@ class DomainRuleTests(unittest.TestCase):
                          (Word("km", ()), Word("I", (0,)), Word("k0", ()), Word("I", (1,)), Word("kp", ()), Word("I", (2,)), Word("O", (0,))))
         with self.assertRaisesRegex(ValueError, r"access I\[i-1\] leaves I: its i coordinate reaches -1 at i = 0, outside the shape \(5,\)"):
             Program({"i": 5}, [replace(window, bounds=None)], ("O",), shapes={"I": (5,), "O": (3,)})
-        shifted = Statement(output=Access("C", "i"), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a, bounds={"i": (2, "I")})
+        shifted = Statement(output=Access("C", "i", offsets=(-2,)), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a, bounds={"i": (2, "I")})
         with self.assertRaisesRegex(ValueError, r"access A\[i\+1\] leaves A: its i coordinate reaches 5 at i = 4, where i runs over 2\.\.4 in the domain of C, "
                                                 r"outside the shape \(5,\)"):
-            Program({"i": 5}, [shifted], ("C",), shapes={"A": (5,)})
-        inside = Program({"i": 5}, [replace(shifted, bounds={"i": (2, "I-1")})], ("C",), shapes={"A": (5,)})  # Over 2 <= i < 4 it stays below A[5].
-        self.assertEqual([q.indices for q in inside.points("C")], [(2,), (3,)])
-        # Here i = N - 1 has no j, but the box names it all the same, being the whole extent: an over-estimate that round
-        # three makes exact.
-        with self.assertRaisesRegex(ValueError, r"access A\[i\+1\] leaves A: its i coordinate reaches 5 at i = 4, outside the shape \(5,\)"):
-            Program({"i": 5, "j": 5}, [Statement(Access("A", "i", offsets=(1,)), Access("a", "j"), Access("C", "i"), "j", bounds={"j": ("i+1", "J")})],
-                    ("C",), shapes={"A": (5,)})
-
+            Program({"i": 5}, [shifted], ("C",), shapes={"A": (5,), "C": (2,)})
+        inside = Program({"i": 5}, [replace(shifted, bounds={"i": (2, "I-1")})], ("C",), shapes={"A": (5,), "C": (2,)})  # Over 2 <= i < 4 it stays below A[5].
+        self.assertEqual([(q.indices, p.words(q)) for q in inside.points("C") for p in [inside]],
+                         [((2,), (Word("A", (3,)), Word("C", (0,)))), ((3,), (Word("A", (4,)), Word("C", (1,))))])
+        # The count decides exactly which coordinates an axis takes: i = 4 has no j above it, so A[i+1] never leaves A,
+        # where the bounding box alone, which held every i, refused the declaration. C[4], which no update writes, is
+        # refused for a fresh array and keeps its input value for one updated in place.
+        strict = Statement(Access("A", "i", offsets=(1,)), Access("a", "j"), Access("C", "i"), "j", bounds={"j": ("i+1", "J")})
+        with self.assertRaisesRegex(ValueError, r"no update of C writes C\[4\]: no point of the ruled domain selects it through C\[i\] and the shape of C is \(5,\)"):
+            Program({"i": 5, "j": 5}, [strict], ("C",), shapes={"A": (5,)})
+        p = Program({"i": 5, "j": 5}, [strict], ("C",), shapes={"A": (5,)}, in_place=("C",))
+        self.assertEqual((p.written("C"), len(list(p.points("C"))), [p.chain_length(Word("C", (i,))) for i in range(5)]),
+                         ((range(0, 4),), 10, [4, 3, 2, 1, 0]))
     def test_a_declared_order_is_the_one_order_of_the_points_the_rules_and_a_points_indices(self):
         # With an order the domain axes, the loop order and Point.indices coincide; a rule is read against it, so a bound
         # may name an axis the default order would have put inside. Without one, nothing moves.
@@ -936,3 +939,102 @@ class RuledWorkTests(unittest.TestCase):
         # i = 0 making k's range empty at every point, and the declaration is accepted with no work.
         settled = bare("ijk", {"i": 1, "j": 6, "k": 6}, {"k": ("j+1", "i-j+1")})
         self.assertEqual((settled.work_of("s"), list(settled.points("s"))), (0, []))
+
+
+def trmm(m, n, **options):
+    """Declare C[i,j] = Σ_{k<=i} A[i,k]·B[k,j], A m by m and B and C m by n, the ruled control of a triangular reduction."""
+    return Program({"i": m, "j": n, "k": m}, [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})], ("C",), **options)
+
+
+def triangular_sum(n, **options):
+    """Declare s[i] = Σ_{j<=i} a[i,j]·b[j], the ruled control of a triangular sum."""
+    return Program({"i": n, "j": n}, [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})], ("s",), **options)
+
+
+def uneven_split(n, w, **options):
+    """Declare s[i] = Σ_{j<i+w} a[i,j]·b[j], w an extent named by no axis: the ruled control of an uneven split."""
+    return Program({"i": n, "j": n, "w": w}, [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})], ("s",), **options)
+
+
+def short_inner(n, **options):
+    """Declare s[i] = Σ_{j<i-2} a[i,j]·b[j] in place, so that s[0..2] keep their input value: the ruled control of a short inner domain."""
+    return Program({"i": n, "j": n}, [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})], ("s",), in_place=("s",), **options)
+
+
+class RuledChainTests(unittest.TestCase):
+    def test_the_chain_of_an_address_is_its_updates_in_loop_order_and_producer_inverts_reduction_step(self):
+        # The chain of an address is its updates in loop order; its length is the count of the domain with the output's
+        # coordinates fixed, an update's step the number of chain points before it, and producer the inverse. Every point
+        # of each shape is checked against the chain plain loops list for its address.
+        for name, p, chain_of in [
+            ("C", trmm(3, 2), lambda i, j: [Point("C", (i, j, k)) for k in range(i + 1)]),
+            ("s", triangular_sum(5), lambda i: [Point("s", (i, j)) for j in range(i + 1)]),
+            ("s", uneven_split(5, 3), lambda i: [Point("s", (i, j)) for j in range(min(i + 3, 5))]),
+            ("s", short_inner(6), lambda i: [Point("s", (i, j)) for j in range(max(i - 2, 0))]),
+            ("s", Program({"i": 4, "j": 4}, [Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji", order="ij", bounds={"j": ("i+1", "J")})], ("s",), in_place=("s",)),
+             lambda: [Point("s", (i, j)) for i in range(4) for j in range(i + 1, 4)]),
+            ("u", Program({"i": 3, "j": 3, "k": 2}, [Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="ikj", bounds={"j": (0, "i+1")})], ("u",)),
+             lambda: [Point("u", (i, k, j)) for i in range(3) for k in range(2) for j in range(i + 1)]),
+        ]:
+            output = p.statements[name].output
+            with self.subTest(statement=name, bounds=p.statements[name].bounds):
+                chains = {}
+                for address in product(*(range(n) for n in p.tensors[name].shape)):
+                    word = Word(name, address)
+                    chain = chain_of(*address) if output.axes else chain_of()
+                    chains[address] = chain
+                    self.assertEqual(p.chain_length(word), len(chain), word)
+                    for step, point in enumerate(chain):
+                        self.assertEqual((p.reduction_step(point), p.producer(word, step)), (step, point), (word, step))
+                    if chain:
+                        self.assertEqual(p.producer(word), chain[-1])
+                    else:
+                        with self.assertRaisesRegex(ValueError, f"no update of {name} writes {name}\[{','.join(map(str, address))}\]"):
+                            p.producer(word)
+                for point in p.points(name):
+                    self.assertIn(point, chains[tuple(point.indices[p.axes[name].index(a)] for a in output.axes)] if output.axes else chains[()])
+        # An input's address has no chain, and a step outside the chain is refused as before.
+        self.assertEqual(trmm(3, 2).chain_length(Word("A", (1, 1))), 0)
+        with self.assertRaisesRegex(ValueError, "reduction step outside domain"):
+            trmm(3, 2).producer(Word("C", (1, 0)), step=2)
+
+    def test_a_declared_order_reorders_the_chain_of_a_rectangular_statement_alike(self):
+        # The chain follows the loop order restricted to the reduction axes, so a declared order that puts k before i and j
+        # makes the step of (k, i, j) read as digits in that order, and producer undoes it the same way.
+        nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij")
+        p = Program({"i": 2, "j": 3, "k": 2}, [nest], ("u",))
+        self.assertEqual(p.chain_axes("u"), "kij")
+        for k, i, j in product(range(2), range(2), range(3)):
+            self.assertEqual(p.reduction_step(Point("u", (k, i, j))), (k * 2 + i) * 3 + j)
+            self.assertEqual(p.producer(Word("u", ()), (k * 2 + i) * 3 + j), Point("u", (k, i, j)))
+        self.assertEqual((p.chain_length(Word("u", ())), gemm(2, 3, 5).chain_axes("C")), (12, "k"))
+
+    def test_uses_and_readers_of_a_ruled_statement_equal_enumeration(self):
+        # A read's uses are the points of its fibre, counted in closed form: each address against the plain loops that
+        # list the points reading it.
+        p = trmm(4, 3)
+        for i, k in product(range(4), range(4)):
+            self.assertEqual((p.uses_of(Word("A", (i, k))), dict(p.readers_of(Word("A", (i, k))))), (3, {"C": 3}) if k <= i else (0, {}))
+        for k, j in product(range(4), range(3)):
+            self.assertEqual(dict(p.readers_of(Word("B", (k, j)))), {"C": 4 - k})
+        self.assertEqual(dict(p.readers_of(Word("C", (0, 0)))), {})
+        q = triangular_sum(5)
+        self.assertEqual([q.uses_of(Word("a", (i, j))) for i, j in product(range(5), range(5))], [int(j <= i) for i in range(5) for j in range(5)])
+        self.assertEqual([q.uses_of(Word("b", (j,))) for j in range(5)], [5 - j for j in range(5)])
+        r = uneven_split(5, 3)
+        self.assertEqual([r.uses_of(Word("a", (i, j))) for i, j in product(range(5), range(5))], [int(j < i + 3) for i in range(5) for j in range(5)])
+
+    def test_the_fresh_array_check_names_the_first_address_a_ruled_domain_leaves_unwritten(self):
+        # Over j < i-2 the first three addresses of a fresh s would never be written: refused, naming s[0]; declared in
+        # place, they keep their input value, lie outside written(s), and have a chain of no update.
+        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        with self.assertRaisesRegex(ValueError, r"no update of s writes s\[0\]: no point of the ruled domain selects it through s\[i\] and the shape of s is \(6,\)"):
+            Program({"i": 6, "j": 6}, [short], ("s",))
+        p = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
+        self.assertEqual((p.written("s"), [p.chain_length(Word("s", (i,))) for i in range(6)]), ((range(3, 6),), [0, 0, 0, 1, 2, 3]))
+        self.assertEqual(p.sources(Point("s", (3, 0))), (Word("a", (3, 0)), Word("b", (0,)), Word("s", (3,))))  # The first step reads the input value.
+        self.assertEqual(p.update_with_most_words("s"), (Point("s", (3, 0)), (Word("a", (3, 0)), Word("b", (0,)), Word("s", (3,)))))
+        # A later reader sees the input value of an unwritten address and the last update of a written one.
+        later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
+        q = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
+        self.assertEqual((q.sources(Point("t", (0,)))[0], q.sources(Point("t", (5,)))[0]), (Word("s", (0,)), Point("s", (5, 2))))  # s[5] sums j < 3.

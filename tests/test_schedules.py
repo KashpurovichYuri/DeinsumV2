@@ -1,12 +1,14 @@
 """Check schedule construction, candidate comparison and replay when domain and reduction orders differ."""
 
+from collections import Counter
 from itertools import chain
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_supplies, box_updates, candidate_orders, consume_each_h,
-    emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows,
-    schedule_in_statement_order, trace_in_statement_order, store_x_then_tile_u,
+    Access, BoxOrder, BoxSequence, Candidate, Move, Point, Program, Replay, Statement, Word, analyze_io, best_feasible_candidate_by_replay,
+    box_spans, box_supplies, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, gemm, mttkrp,
+    recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order,
+    trace_in_statement_order, store_x_then_tile_u,
 )
 from papers.notes.control_declarations import ritj
 from tests.declarations import fan_out
@@ -367,6 +369,36 @@ class BoxUpdatesTest(unittest.TestCase):
             BoxOrder("u", {"i": 2, "l": 2}, reduction_sides={"k": 0})
         with self.assertRaisesRegex(ValueError, "reduction axis"):
             list(BoxOrder("u", {"i": 2, "l": 2}, reduction_sides={"i": 2}).trace(p))
+
+
+class RuledBoxOrderTest(unittest.TestCase):
+    def test_a_box_order_on_a_ruled_statement_visits_exactly_the_domains_points_once_each(self):
+        # A box order streams reduction steps across the box, and over a ruled domain each address's chain has its own
+        # length: C[i,j] takes i+1 steps, so the second and third steps reach only the addresses whose row allows them.
+        # The order visits each point of the domain exactly once, is legal wherever the box lies, and replays to the
+        # plain-loop product; the whole domain in one box visits the statement's points.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 5, "j": 3, "k": 5}, [trmm], ("C",))
+        A = [[1 + 3 * i + k for k in range(5)] for i in range(5)]
+        B = [[2 * k - j for j in range(3)] for k in range(5)]
+        expected = [[sum(A[i][k] * B[k][j] for k in range(i + 1)) for j in range(3)] for i in range(5)]
+        for order in (BoxOrder("C", {"i": 2, "j": 2}), BoxOrder("C", {"i": 1, "j": 1}), BoxOrder("C", {"i": 4, "j": 3})):
+            with self.subTest(order=order.label):
+                visited = [op for op in order.trace(p) if isinstance(op, Point)]
+                self.assertEqual(Counter(visited), Counter(p.points("C")))
+                self.assertEqual(len(visited), len(set(visited)))
+                run = replay(p, {"A": A, "B": B}, p.total_words, order.trace(p))
+                self.assertEqual((run.outputs, run.updates), ({"C": expected}, p.work))
+        self.assertEqual(Counter(box_updates(p, "C", {"i": range(5), "j": range(3)})), Counter(p.points("C")))
+        # The family offers the boxes and the statement orders on a ruled declaration, and its selection replays.
+        report = analyze_io(p, capacity=6)
+        chosen = report.candidate()
+        self.assertIsInstance(chosen, Candidate)
+        self.assertEqual(replay(p, {"A": A, "B": B}, 6, report.candidate_trace(), report.recomputation).outputs, {"C": expected})
+        # A block is a run of consecutive steps counted alike at every address of a rectangular domain; a ruled domain
+        # gives each address its own count, so a cut is refused there and the whole chains are streamed instead.
+        with self.assertRaisesRegex(ValueError, "a box cuts a reduction axis into runs of consecutive steps counted alike at every address, which the ruled domain of C"):
+            list(BoxOrder("C", {"i": 2, "j": 2}, reduction_sides={"k": 2}).trace(p))
 
 
 class SplitAndSpanTest(unittest.TestCase):

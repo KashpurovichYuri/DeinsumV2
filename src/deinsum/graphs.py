@@ -101,7 +101,7 @@ class DagExcerpt:
 def _consumers(program: Program, point: Point, result: Word) -> Iterator[Point]:
     """Invert the relevant declared accesses for this value version only."""
     following = program.reduction_step(point) + 1
-    if following < program.reduction_lengths[result.array]:
+    if following < program.chain_length(result):
         yield program.producer(result, following)
         return
     for name, statement in program.statements.items():
@@ -114,7 +114,8 @@ def _consumers(program: Program, point: Point, result: Word) -> Iterator[Point]:
                 continue  # The address lies outside what this access selects over the domain.
             choices = [(fixed[a],) if a in fixed else range(program.extents[a]) for a in program.axes[name]]
             for indices in product(*choices):
-                yield Point(name, indices)
+                if program.in_domain(Point(name, indices)):  # The bounding box of a ruled reader holds points outside its domain.
+                    yield Point(name, indices)
 
 
 def dependency_excerpt(program: Program, points: Iterable[Point]) -> DagExcerpt:

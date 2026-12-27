@@ -153,6 +153,19 @@ class IndexedGraphTests(unittest.TestCase):
         self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [made]).edges if edge.source == made}, {Point("O", (1,)), Point("O", (0,))})
         self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [p.point("I", i=0)]).edges if edge.source == p.point("I", i=0)}, {Point("O", (0,))})
 
+    def test_a_ruled_reader_consumes_an_address_only_at_the_points_inside_its_domain(self):
+        # x[j] = a[j], then s[i] = Σ_{j<=i} x[j]·b[j]: x[2] is read at s's points (i, 2) for i >= 2 alone, where the
+        # bounding box of the ruled reader holds (0, 2) and (1, 2) too. A reader's next version in its own chain is
+        # found through the chain's length, which the ruled domain fixes per address.
+        maker = Statement(Access("a", "j"), Access("c", "j"), Access("x", "j"), "")
+        reader = Statement(Access("x", "j"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
+        p = Program({"i": 4, "j": 4}, [maker, reader], ("s",))
+        made = p.point("x", j=2)
+        self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [made]).edges if edge.source == made},
+                         {Point("s", (i, 2)) for i in range(2, 4)})
+        self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [p.point("s", i=2, j=1)]).edges
+                          if edge.source == p.point("s", i=2, j=1)}, {Point("s", (2, 2))})  # The next step of s[2]'s chain of three.
+
     def test_query_one_vertex_of_large_domain(self):
         program = gemm(10**6, 10**6, 10**6)
         point = output(7, 2, 1)

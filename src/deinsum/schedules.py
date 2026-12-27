@@ -210,13 +210,21 @@ def box_updates(
     wherever the box lies. ``steps`` names the reduction steps visited, in
     that order: the whole reduction by default, or one block's run of
     consecutive steps for a box that cuts the reduction
-    (``BoxOrder.reduction_sides``). Only points are yielded: pass them to
-    ``emit_moves_for_grouped_updates`` for the moves.
+    (``BoxOrder.reduction_sides``). Over a ruled domain each address's chain
+    has its own length, so a step is taken only at the addresses whose chain
+    reaches it: the order visits exactly the domain's points, each once.
+    Only points are yielded: pass them to ``emit_moves_for_grouped_updates``
+    for the moves.
 
     >>> from deinsum import mttkrp
     >>> p = mttkrp(2, 2, 2, 2)
     >>> [q.indices for q in box_updates(p, "u", {"i": range(1, 3), "l": range(0, 4)})]
     [(1, 0, 0, 0), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 1, 1), (1, 1, 0, 0), (1, 1, 0, 1), (1, 1, 1, 0), (1, 1, 1, 1)]
+    >>> from deinsum import Access, Statement
+    >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+    >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+    >>> [q.indices for q in box_updates(p, "C", {"i": range(3), "j": range(2)})]  # Step by step, C[i,j] takes i+1 of them.
+    [(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (2, 0, 0), (2, 1, 0), (1, 0, 1), (1, 1, 1), (2, 0, 1), (2, 1, 1), (2, 0, 2), (2, 1, 2)]
     """
     statement = program.statement(name)
     free = list(program.free_axes(name))
@@ -226,10 +234,19 @@ def box_updates(
     if sorted(order) != sorted(free):
         raise ValueError(f"expected a permutation of the free axes {''.join(free)!r} of {name}")
     indices = [tuple(_inside(box[axis], program.extents[axis], axis)) for axis in order]
-    for step in range(program.reduction_lengths[name]) if steps is None else steps:
-        for values in product(*indices):
-            coordinates = dict(zip(order, values, strict=True))
-            yield program.producer(Word(name, tuple(coordinates[axis] for axis in statement.output.axes)), step)
+    words = [Word(name, tuple(coordinates[axis] for axis in statement.output.axes))
+             for values in product(*indices) for coordinates in [dict(zip(order, values, strict=True))]]
+    ruled = bool(statement.bounds)
+    for step in range(_longest_chain(program, name)) if steps is None else steps:
+        for word in words:
+            if ruled and step >= program.chain_length(word):  # A ruled chain may end before this step.
+                continue
+            yield program.producer(word, step)
+
+
+def _longest_chain(program: Program, name: str) -> int:
+    """Give the most steps any address's chain of a statement can have: the product of its reduction extents, exact over a rectangular domain."""
+    return prod(program.extents[axis] for axis in program.chain_axes(name))
 
 
 def _inside(values: Iterable[int], extent: int, axis: str) -> Iterator[int]:
@@ -483,11 +500,14 @@ class BoxOrder:
     def blocks(self, program: Program) -> Iterator[range]:
         """Yield the runs of reduction steps a box visits as groups: the whole reduction, or one axis cut into runs of its side in each value of the axes outside it, the axes inside it whole."""
         reduction = program.statement(self.statement).reduction
-        whole = range(program.reduction_lengths[self.statement])
+        whole = range(_longest_chain(program, self.statement))
         if not self.reduction_sides:
             yield whole
             return
         ((axis, side),) = self.reduction_sides.items()
+        if program.statement(self.statement).bounds:
+            raise ValueError(f"a box cuts a reduction axis into runs of consecutive steps counted alike at every address, which the ruled "
+                             f"domain of {self.statement} does not give: stream its whole chains, or declare a rectangular domain")
         if axis not in reduction:
             raise ValueError(f"expected a reduction axis of {self.statement}, not {axis!r}: it reduces over {reduction!r}")
         at = reduction.index(axis)
@@ -514,7 +534,7 @@ class BoxOrder:
             for access in reads:
                 word = Word(access.name, access.coordinates(point.indices, program.axes[self.statement]))
                 if word not in made:
-                    yield from (program.producer(word, step) for step in range(program.reduction_lengths[word.array]))
+                    yield from (program.producer(word, step) for step in range(program.chain_length(word)))
                     made.add(word)
             yield point
 

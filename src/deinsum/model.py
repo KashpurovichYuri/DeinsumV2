@@ -27,13 +27,13 @@ update writes.
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations, product
+from itertools import combinations, islice, product
 from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 from ._domain_count import count
-from ._domain_rules import parse_rule
+from ._domain_rules import Affine, Bound, parse_rule
 
 
 @dataclass(frozen=True)
@@ -190,6 +190,61 @@ def _nested(name: str, rule, positions: list[int]):
             coordinates.pop()
 
     yield from descend(0)
+
+
+def _span(rule, position: int, total: int) -> tuple[int, int]:
+    """Find the least and the greatest coordinate an axis takes over a non-empty ruled domain, by a binary search on the count.
+
+    The bounding interval brackets the search: every point lies in it. The
+    least coordinate is the lowest value below which the count does not
+    drop; the greatest the highest value above which it does not rise.
+    """
+    axis = rule.axes[position]
+
+    def at(value: int) -> Bound:
+        """Give the constant bound ``axis = value``, as either a lower or an upper one."""
+        return Bound(Affine(value, (0,) * len(rule.axes)), f"{axis} = {value}")
+
+    least, greatest = rule.intervals[position]
+    low, high = least, greatest + 1  # The count above ``low`` is the whole work and above ``high`` nothing.
+    while high - low > 1:
+        middle = (low + high) // 2
+        if count(rule, lower=[(position, at(middle))]) == total:
+            low = middle
+        else:
+            high = middle
+    first = low
+    low, high = least - 1, greatest  # The count below ``low`` is nothing and below ``high`` the whole work.
+    while high - low > 1:
+        middle = (low + high) // 2
+        if count(rule, upper=[(position, at(middle))]) == total:
+            high = middle
+        else:
+            low = middle
+    return first, high
+
+
+def _spans(rule, total: int) -> dict[str, tuple[int, int] | None]:
+    """Give per axis the least and the greatest coordinate it takes over the domain, ``None`` for each when no point exists."""
+    if not total:
+        return dict.fromkeys(rule.axes)
+    if not rule.declared:
+        return {axis: (0, extent - 1) for axis, extent in zip(rule.axes, rule.extents)}
+    return {axis: _span(rule, position, total) for position, axis in enumerate(rule.axes)}
+
+
+def _constant(rule, axis: str, value: int) -> Bound:
+    """Give the constant bound ``axis = value`` on a ruled domain, to serve as a lower or an upper bound."""
+    return Bound(Affine(value, (0,) * len(rule.axes)), f"{axis} = {value}")
+
+
+def _fixed(rule, coordinates: Mapping[str, int]) -> tuple[list[tuple[int, Bound]], list[tuple[int, Bound]]]:
+    """Give the bounds that fix the named axes of a ruled domain to coordinates, as lower and as upper bounds."""
+    lower, upper = [], []
+    for axis, value in coordinates.items():
+        lower.append((rule.axes.index(axis), _constant(rule, axis, value)))
+        upper.append((rule.axes.index(axis), _constant(rule, axis, value)))
+    return lower, upper
 
 
 def _rule(bounds):
@@ -513,8 +568,9 @@ class Program:
         shifted = {a.name for s in statements for a in s.accesses if a.has_offsets}
         tensors = {}
         domains = {}
-        reduction_lengths = {}
         rules = {}
+        works: dict[str, int] = {}  # The work of each statement, counted as its rule is parsed.
+        spans: dict[str, dict[str, tuple[int, int] | None]] = {}  # Per axis of each statement the coordinates it takes.
         uniform: dict[str, int] = {}  # Per tensor no access offsets, the operand slots reading each of its addresses, alike for all.
         for s in statements:
             name = s.output.name
@@ -526,8 +582,10 @@ class Program:
             # The declared order is the one order the points, the rules and a point's indices share; without one the free axes
             # keep the extents' order and the reduction its own.
             domains[name] = s.order or "".join(axis for axis in self.extents if axis in axes)
-            reduction_lengths[name] = prod(self.extents[axis] for axis in s.reduction)
             rules[name] = parse_rule(name, axes, s.order or _default_order(domains[name], s.reduction), self.extents, s.bounds)
+            # The work is counted as the rule is parsed, so a declaration whose bounds cannot be ordered is refused here.
+            works[name] = count(rules[name])
+            spans[name] = _spans(rules[name], works[name])
             for a in s.operands:
                 # A reader before its producer is a forward read, unless the producer updates an input in
                 # place: the reader then reads the array's first version. The listed output reads the
@@ -551,32 +609,34 @@ class Program:
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
                     raise ValueError(f"access {_spelled(a)} needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
-                # Every access lies inside its array at every point of the domain: each coordinate runs over the interval of its
-                # axis over the domain's bounding box, shifted by the offset, so the bounds settle it without a visit. The box is
-                # the extents for a rectangular domain and an over-estimate for a ruled one, which the message then names.
-                if rule.empty:
+                # Every access lies inside its array at every point of the domain: each coordinate runs from the least to the
+                # greatest value its axis takes over the domain, shifted by the offset, so the bounds settle it without a visit.
+                if works[name] == 0:
                     continue  # No point exists, so no access happens.
                 for axis, offset, n in zip(a.axes, a.offsets, shape):
-                    extent = self.extents[axis]
-                    least, greatest = rule.intervals[rule.axes.index(axis)]
+                    least, greatest = spans[name][axis]
                     if least + offset < 0:
                         leaving = f"its {axis} coordinate reaches {least + offset} at {axis} = {least}"
                     elif greatest + offset >= n:
                         leaving = f"its {axis} coordinate reaches {greatest + offset} at {axis} = {greatest}"
                     else:
                         continue
-                    if (least, greatest) != (0, extent - 1):
+                    if (least, greatest) != (0, self.extents[axis] - 1):
                         leaving += f", where {axis} runs over {least}..{greatest} in the domain of {name}"
                     raise ValueError(f"access {_spelled(a)} leaves {a.name}: {leaving}, outside the shape {shape}" + (
                         "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
             for a in s.operands:
                 if a.name not in shifted:  # Each address of such an array is selected at as many points as any other.
                     uniform[a.name] = uniform.get(a.name, 0) + prod(self.extents[axis] for axis in axes if axis not in a.axes)
-        # The work of every statement is counted at construction, so a declaration whose bounds cannot be ordered is refused here.
-        self._work = MappingProxyType({name: count(rule) for name, rule in rules.items()})
+        self._work = MappingProxyType(works)
         self.axes = MappingProxyType(domains)
-        self.reduction_lengths = MappingProxyType(reduction_lengths)
         self._rules = MappingProxyType(rules)
+        self._chain = MappingProxyType({name: "".join(axis for axis in self.loop_order(name) if axis in self.statements[name].reduction) for name in rules})
+        self._ruled = frozenset(name for name, rule in rules.items() if rule.declared)
+        self._uniform = {name: prod(self.extents[axis] for axis in chain) for name, chain in self._chain.items() if name not in self._ruled}
+        self._spans = MappingProxyType({name: MappingProxyType(axes) for name, axes in spans.items()})
+        self._chains: dict[Word, int] = {}  # The length of each address's chain, as it is asked for.
+        self._steps: dict[Point, int] = {}  # The position of each update in its chain, as it is asked for.
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
         self.uses_per_word = MappingProxyType(uniform)
@@ -585,14 +645,42 @@ class Program:
             # input's; an array updated in place may keep addresses no update writes at their input value.
             name = s.output.name
             shape = tensors[name].shape
+            if name in self._in_place:
+                continue
+            if self._rules[name].declared:
+                self._require_fresh_output(s)
+                continue
             image = self._image(s.output)
-            if name not in self._in_place:
-                for d, (axis, indices, n) in enumerate(zip(s.output.axes, image, shape)):
+            for d, (axis, indices, n) in enumerate(zip(s.output.axes, image, shape)):
                     if indices.start > 0 or indices.stop < n:
                         first = Word(name, tuple(0 if e != d or indices.start > 0 else indices.stop for e in range(len(shape))))
                         raise ValueError(f"no update of {name} writes {_address(first)}: {_spelled(s.output)} reaches "
                                          f"{indices.start}..{indices.stop - 1} on {axis} and the shape of {name} is {shape}; name the "
                                          "array in in_place for its unwritten addresses to keep their input value")
+
+    def _require_fresh_output(self, statement: Statement) -> None:
+        """Refuse a fresh output of a ruled statement that leaves an address unwritten, naming the first in index order.
+
+        Each address of the array is read back through the output access and
+        kept when some point of the ruled domain selects it, which a search
+        over the other axes decides exactly. Every address of a fresh array
+        must be written by some update; an array updated in place keeps its
+        unwritten addresses at their input value.
+        """
+        output = statement.output
+        name, rule = output.name, self._rules[statement.output.name]
+        for indices in product(*(range(n) for n in self.tensors[name].shape)):
+            if not self._selects(rule, output, indices):
+                raise ValueError(f"no update of {name} writes {_address(Word(name, indices))}: no point of the ruled domain selects it "
+                                 f"through {_spelled(output)} and the shape of {name} is {self.tensors[name].shape}; name the array in "
+                                 "in_place for its unwritten addresses to keep their input value")
+
+    def _selects(self, rule, access: Access, indices: tuple[int, ...]) -> bool:
+        """Tell whether some point of a ruled domain selects an address of an array through an access: its fibre is not empty."""
+        fixed = {axis: index - offset for axis, offset, index in zip(access.axes, access.offsets, indices, strict=True)}
+        if any(not 0 <= value < self.extents[axis] for axis, value in fixed.items()):
+            return False
+        return rule.has_point({rule.axes.index(axis): value for axis, value in fixed.items()})
 
     @property
     def compulsory(self) -> int:
@@ -622,8 +710,15 @@ class Program:
     def _compulsory_addresses(self) -> tuple[Mapping[str, int], Mapping[str, int]]:
         """Count per input array the addresses read at version 0 and per final output the addresses an update writes."""
         read = {name: self._read_addresses(name) for name in self.inputs}
-        stored = {name: prod(len(indices) for indices in self.written(name)) for name in self.outputs}
+        stored = {name: self._stored(name) for name in self.outputs}
         return MappingProxyType(read), MappingProxyType(stored)
+
+    def _stored(self, name: str) -> int:
+        """Count the addresses of a final output that an update writes: the written box for a rectangular statement, else its written addresses."""
+        if not self._rules[name].declared:
+            return prod(len(indices) for indices in self.written(name))
+        output = self.statements[name].output
+        return sum(self._selects(self._rules[name], output, indices) for indices in product(*self.written(name)))
 
     def _read_addresses(self, name: str) -> int:
         """Count the addresses of an input array that some read names at version 0, exactly and without a visit.
@@ -824,11 +919,83 @@ class Program:
         if (axes is None or len(point.indices) != len(axes)
                 or any(type(i) is not int or not 0 <= i < self.extents[a] for a, i in zip(axes, point.indices))):
             raise ValueError(f"out-of-domain update: {point}")
-        rule = self._rules[point.statement]
-        if rule.declared and not rule.contains(tuple(point.indices[axes.index(a)] for a in rule.axes)):
-            raise ValueError(f"out-of-domain update: {point}")
+        if point.statement in self._ruled:
+            rule = self._rules[point.statement]
+            if not rule.contains(tuple(point.indices[axes.index(a)] for a in rule.axes)):
+                raise ValueError(f"out-of-domain update: {point}")
         return tuple(Word(a.name, a.coordinates(point.indices, axes))
                      for a in self.statements[point.statement].accesses)
+
+    def chain_axes(self, name: str) -> str:
+        """List a statement's reduction axes in loop order, the order of an address's chain of versions.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
+        >>> Program({"k": 3}, [dot], ("c",)).chain_axes("c")
+        'k'
+        >>> nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij")
+        >>> Program({"i": 2, "j": 2, "k": 2}, [nest], ("u",)).chain_axes("u")  # The declared order reorders the reduction.
+        'kij'
+        """
+        self.statement(name)
+        return self._chain[name]
+
+    def chain_length(self, word: Word) -> int:
+        """Count the updates in an address's chain of versions, any length including none.
+
+        The chain is the statement's domain with the output's coordinates
+        fixed, read back through the output access as ``producer`` does. An
+        address of an array no statement writes, or one no update writes,
+        has none. Over a rectangular domain the length is the product of the
+        reduction extents at every address; over a ruled one it is counted
+        in closed form per address.
+
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        >>> [p.chain_length(Word("C", (i, 0))) for i in range(3)], p.chain_length(Word("A", (1, 1)))  # C[i,j] has i+1 steps; an input's address none.
+        ([1, 2, 3], 0)
+        >>> p.chain_length(Word("C", (7, 0)))  # An address outside its array is refused as everywhere.
+        Traceback (most recent call last):
+          ...
+        ValueError: out-of-range word: Word(array='C', indices=(7, 0))
+        """
+        if word in self._chains:
+            return self._chains[word]
+        self.validate_word(word)
+        length = 0
+        statement = self.statements.get(word.array)
+        if statement is not None:
+            coords = self._output_coordinates(statement.output, word)
+            rule = self._rules[word.array]
+            if all(0 <= coords[axis] < self.extents[axis] for axis in statement.output.axes):
+                if rule.declared:
+                    lower, upper = _fixed(rule, coords)
+                    length = count(rule, lower, upper)
+                else:
+                    length = prod(self.extents[axis] for axis in self.chain_axes(word.array))
+        self._chains[word] = length
+        return length
+
+    def in_domain(self, point: Point) -> bool:
+        """Tell whether an update's coordinates lie inside its statement's domain, the extents and every rule.
+
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        >>> p.in_domain(Point("C", (1, 0, 1))), p.in_domain(Point("C", (1, 0, 2))), p.in_domain(Point("C", (1, 0, 7)))
+        (True, False, False)
+        """
+        axes = self.axes.get(point.statement)
+        return (axes is not None and len(point.indices) == len(axes)
+                and all(type(i) is int and 0 <= i < self.extents[a] for a, i in zip(axes, point.indices))
+                and self._rules[point.statement].contains(self._loop_coordinates(point)))
+
+    def _output_coordinates(self, output: Access, word: Word) -> dict[str, int]:
+        """Read an address back through an output access: the point's coordinate on each axis is the address's less the offset."""
+        return {axis: index - offset for axis, index, offset in zip(output.axes, word.indices, output.offsets)}
+
+    def _loop_coordinates(self, point: Point) -> tuple[int, ...]:
+        """Give an update's coordinates in the loop order of its statement."""
+        axes = self.axes[point.statement]
+        return tuple(point.indices[axes.index(a)] for a in self._rules[point.statement].axes)
 
     def producer(self, word: Word, step: int = -1) -> Point:
         """Identify the producer of a word's value at a zero-based reduction step.
@@ -836,6 +1003,9 @@ class Program:
         ``step=-1`` names the completed value that later statements may read.
         The address is read back through the output access, its offsets
         taken off, so an address no point of the statement writes has none.
+        Over a rectangular domain the step is undone by divisions in the
+        chain's order; over a ruled one each reduction axis is found by a
+        binary search on the count of the chain's points before it.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> p = Program({"i": 2, "j": 3, "k": 5}, [h], ("h",))
@@ -845,7 +1015,7 @@ class Program:
         Point(statement='h', indices=(1, 2, 0))
         >>> p.producer(Word("v", (2,)))
         Traceback (most recent call last):
-        ...
+          ...
         ValueError: no producer for Word(array='v', indices=(2,))
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
         >>> p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",))  # O[i+1] is written at i = 2.
@@ -855,6 +1025,22 @@ class Program:
         Traceback (most recent call last):
           ...
         ValueError: no update of O writes O[0]
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        >>> [p.producer(Word("C", (2, 1)), step) for step in range(3)], p.producer(Word("C", (2, 1)))
+        ([Point(statement='C', indices=(2, 1, 0)), Point(statement='C', indices=(2, 1, 1)), Point(statement='C', indices=(2, 1, 2))], Point(statement='C', indices=(2, 1, 2)))
+        >>> p.producer(Word("C", (0, 1)), step=1)
+        Traceback (most recent call last):
+          ...
+        ValueError: reduction step outside domain
+        >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        >>> p = Program({"i": 5, "j": 5}, [short], ("s",), in_place=("s",))
+        >>> p.chain_length(Word("s", (2,))), p.producer(Word("s", (4,)))  # s[2]'s chain has no update; s[4] sums j < 2.
+        (0, Point(statement='s', indices=(4, 1)))
+        >>> p.producer(Word("s", (2,)))
+        Traceback (most recent call last):
+          ...
+        ValueError: no update of s writes s[2]
         """
         if word.array not in self.statements:
             raise ValueError(f"no producer for {word}")
@@ -862,16 +1048,50 @@ class Program:
         s = self.statements[word.array]
         # The output access writes the address its selected coordinate gives with the offset added, so the point's
         # coordinate is the address's less the offset.
-        coords = {axis: index - offset for axis, index, offset in zip(s.output.axes, word.indices, s.output.offsets)}
+        coords = self._output_coordinates(s.output, word)
         if any(not 0 <= coords[axis] < self.extents[axis] for axis in s.output.axes):
             raise ValueError(f"no update of {word.array} writes {_address(word)}")
-        size = self.reduction_lengths[word.array]
+        chain = self._chain[word.array]
+        if word.array not in self._uniform:  # Over a ruled domain each address's chain has its own length.
+            return self._produce(word, step, coords, chain)
+        size = self._uniform[word.array]  # Over a rectangular domain every chain has the same length.
         if step == -1:
             step = size - 1
         if not 0 <= step < size:
             raise ValueError("reduction step outside domain")
-        for a in reversed(s.reduction):
+        for a in reversed(chain):
             step, coords[a] = divmod(step, self.extents[a])
+        return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
+
+    def _produce(self, word: Word, step: int, coords: dict[str, int], chain: str) -> Point:
+        """Find the update of a ruled chain at a step: each reduction axis in turn is the least coordinate at which the count of the chain's points before it passes the step."""
+        rule = self._rules[word.array]
+        size = self.chain_length(word)
+        if not size:
+            raise ValueError(f"no update of {word.array} writes {_address(word)}")
+        if step == -1:
+            step = size - 1
+        if not 0 <= step < size:
+            raise ValueError("reduction step outside domain")
+        lower, upper = _fixed(rule, coords)
+        remaining = step
+        for a in chain:
+            position = rule.axes.index(a)
+            # The bounds of the axis name the axes outside it, which all have their coordinate by now.
+            values = [coords.get(axis, 0) for axis in rule.axes]
+            least = max(bound.value.at(values) for bound in rule.lower[position])
+            greatest = min(bound.value.at(values) for bound in rule.upper[position])
+            while least < greatest:
+                middle = (least + greatest) // 2
+                if count(rule, lower, [*upper, (position, _constant(rule, a, middle))]) > remaining:
+                    greatest = middle
+                else:
+                    least = middle + 1
+            coords[a] = least
+            if least:
+                remaining -= count(rule, lower, [*upper, (position, _constant(rule, a, least - 1))])
+            lower.append((position, _constant(rule, a, least)))
+            upper.append((position, _constant(rule, a, least)))
         return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
 
     def _image(self, access: Access) -> tuple[range, ...]:
@@ -885,10 +1105,14 @@ class Program:
                      for axis, offset, n in zip(access.axes, access.offsets, self.tensors[access.name].shape, strict=True))
 
     def written(self, name: str) -> tuple[range, ...]:
-        """Give, per dimension, the indices of its array that a statement's output access writes.
+        """Give, per dimension, the bounding range of the indices of its array that a statement's output access writes.
 
-        Every address of a fresh array is written; an array updated in place
-        may keep addresses no update writes at their input value.
+        The ranges bound the written addresses per dimension; whether an
+        address is written is ``chain_length(word) > 0``. Every address of a
+        fresh array is written; an array updated in place may keep addresses
+        no update writes at their input value. Over a rectangular domain the
+        written addresses are the box; over a ruled one each range runs from
+        the least to the greatest coordinate the axis takes.
 
         >>> from deinsum import gemm
         >>> gemm(2, 3, 5).written("C")
@@ -896,24 +1120,61 @@ class Program:
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
         >>> Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",)).written("O")  # O[0] keeps its input value.
         (range(1, 5),)
+        >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        >>> Program({"i": 5, "j": 5}, [short], ("s",), in_place=("s",)).written("s")  # s[0..2] have no update and keep their input value.
+        (range(3, 5),)
         >>> gemm(2, 3, 5).written("A")
         Traceback (most recent call last):
           ...
         ValueError: unknown statement 'A'; the program declares ('C',)
         """
         self.statement(name)
-        return self._image(self.statements[name].output)
+        output = self.statements[name].output
+        if not self._rules[name].declared:
+            return self._image(output)
+        return tuple(range(0, 0) if (span := self._spans[name][axis]) is None else range(span[0] + offset, span[1] + offset + 1)
+                     for axis, offset in zip(output.axes, output.offsets, strict=True))
 
     def reduction_step(self, point: Point) -> int:
-        """Return the zero-based position of an update in its accumulator's ordered chain.
+        """Return the zero-based position of an update in its address's chain of versions, in loop order.
+
+        Over a rectangular domain the position is read off the reduction
+        coordinates as digits. Over a ruled one it is the sum, over each
+        reduction axis, of the chain's points whose coordinate on that axis
+        is below the update's, the axes outside it in the chain fixed to the
+        update's: each a count in closed form.
 
         >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
         >>> Program({"i": 2, "j": 3}, [s], ("s",)).reduction_step(Point("s", (0, 2)))
         4
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        >>> [p.reduction_step(q) for q in p.points("C")]
+        [0, 0, 0, 1, 0, 1, 0, 1, 2, 0, 1, 2]
         """
+        name = point.statement
+        chain = self._chain[name]
+        if name not in self._ruled:
+            step = 0
+            for a in chain:
+                step = step * self.extents[a] + point.indices[self.axes[name].index(a)]
+            return step
+        rule = self._rules[name]
+        if point in self._steps:
+            return self._steps[point]
         step = 0
-        for a in self.statements[point.statement].reduction:
-            step = step * self.extents[a] + point.indices[self.axes[point.statement].index(a)]
+        if True:
+            self.words(point)  # The position is that of an update of the domain.
+            coordinates = dict(zip(rule.axes, self._loop_coordinates(point), strict=True))
+            coords = {axis: coordinates[axis] for axis in self.statements[name].output.axes}
+            lower, upper = _fixed(rule, coords)
+            for a in chain:
+                position = rule.axes.index(a)
+                if coordinates[a]:
+                    step += count(rule, lower, [*upper, (position, _constant(rule, a, coordinates[a] - 1))])
+                lower.append((position, _constant(rule, a, coordinates[a])))
+                upper.append((position, _constant(rule, a, coordinates[a])))
+        self._steps[point] = step
         return step
 
     def validate_word(self, word: Word) -> None:
@@ -986,21 +1247,27 @@ class Program:
         if word.array not in self.statements:
             return word
         updated = self.updates_in_place(word.array)
-        if updated and (self.precedes(reader, word.array)
-                        or any(index not in indices for index, indices in zip(word.indices, self.written(word.array), strict=True))):
+        if updated and (self.precedes(reader, word.array) or not self.chain_length(word)):
             return word
         return self.producer(word)
 
-    def _reads(self, access: Access, word: Word, axes: str) -> int:
-        """Count the points of a statement at which one access selects an address, without visiting them.
+    def _reads(self, name: str, access: Access, word: Word) -> int:
+        """Count the points of one statement at which an access selects an address, without visiting them.
 
-        Per dimension, the one axis value whose coordinate plus offset is the address's index exists or not;
-        the product over dimensions is multiplied by the extents of the statement's axes the access leaves free.
+        The access's axes are fixed to the address's coordinates less the
+        offsets; per dimension exactly one axis value does that or none. The
+        count is the points of the fibre: the product of the extents of the
+        axes the access leaves free over a rectangular domain, a count in
+        closed form over a ruled one.
         """
-        if any(not 0 <= index - offset < self.extents[axis]
-               for axis, offset, index in zip(access.axes, access.offsets, word.indices, strict=True)):
+        fixed = {axis: index - offset for axis, offset, index in zip(access.axes, access.offsets, word.indices, strict=True)}
+        if any(not 0 <= value < self.extents[axis] for axis, value in fixed.items()):
             return 0
-        return prod(self.extents[axis] for axis in axes if axis not in access.axes)
+        rule = self._rules[name]
+        if not rule.declared:
+            return prod(self.extents[axis] for axis in rule.axes if axis not in access.axes)
+        lower, upper = _fixed(rule, fixed)
+        return count(rule, lower, upper)
 
     def readers_of(self, word: Word) -> Mapping[str, int]:
         """Map each statement reading an address to how many prescribed operand slots read it, over all the statement's points.
@@ -1024,7 +1291,7 @@ class Program:
         self.validate_word(word)
         readers = {}
         for name, statement in self.statements.items():
-            count = sum(self._reads(access, word, self.axes[name]) for access in statement.operands if access.name == word.array)
+            count = sum(self._reads(name, access, word) for access in statement.operands if access.name == word.array)
             if count:
                 readers[name] = count
         return MappingProxyType(readers)
@@ -1113,7 +1380,13 @@ class Program:
         coordinates lie in ``0..constraints``, clipped at the extent, where
         ``constraints`` counts per axis the constraints naming it. It keeps
         the first with the most distinct words and stops as soon as no two
-        components share a word. The domain itself is never visited.
+        components share a word. The domain itself is never visited: over a
+        ruled domain only the grid's points that lie inside it are taken, and
+        since the domain may hold an update outside the grid, the count is
+        there a lower bound on the most any update needs, replay's capacity
+        check staying the authority; where no grid point lies inside, the
+        first update in loop order stands in. An empty domain has no update
+        and gives ``(None, ())``.
 
         >>> square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("C")
@@ -1124,16 +1397,32 @@ class Program:
         >>> triple = Statement(output=Access("C", "i"), operands=(Access("a", "i"), Access("b", "i"), Access("d", "i")), reduction="")
         >>> Program(dict(i=3), [triple], ("C",)).update_with_most_words("C")
         (Point(statement='C', indices=(0,)), (Word(array='a', indices=(0,)), Word(array='b', indices=(0,)), Word(array='d', indices=(0,)), Word(array='C', indices=(0,))))
+        >>> lu = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        >>> Program(dict(i=3, j=3, k=3), [lu], ("U",), in_place=("U",)).update_with_most_words("U")  # (0, 0, 0) lies outside the domain.
+        (Point(statement='U', indices=(0, 1, 1)), (Word(array='A', indices=(1, 0)), Word(array='A', indices=(0, 1)), Word(array='U', indices=(1, 1))))
         >>> Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("A")
         Traceback (most recent call last):
           ...
         ValueError: unknown statement 'A'; the program declares ('C',)
+        >>> empty = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k", bounds={"k": ("5", "K")})
+        >>> Program(dict(i=2, j=2, k=2), [empty], ("C",), in_place=("C",)).update_with_most_words("C")  # No point exists.
+        (None, ())
         """
         self.statement(name)
         axes = self.axes[name]
         accesses = self.statements[name].accesses
         components = len(accesses)
         best: tuple[Point, tuple[Word, ...]] | None = None
+
+        def consider(coordinates: tuple[int, ...]) -> bool:
+            """Keep the update at these coordinates should it need more distinct words than the best so far; tell whether no two components share a word."""
+            nonlocal best
+            point = Point(name, coordinates)
+            words = tuple(dict.fromkeys(self.words(point)))
+            if best is None or len(words) > len(best[1]):
+                best = point, words
+            return len(words) == components
+
         # Each pair of components of one array gives one constraint per dimension where they name different axes, on
         # both axes. A point with more words than any in the grid would agree with none of its pairs that the grid's
         # points break: moving each of its coordinates into the grid in turn, the values forbidden are one per
@@ -1144,11 +1433,14 @@ class Program:
                 if a.name == b.name and axis_a != axis_b:
                     constraints[axis_a] += 1
                     constraints[axis_b] += 1
-        for coordinates in product(*(range(min(constraints[axis] + 1, self.extents[axis])) for axis in axes)):
-            point = Point(name, coordinates)
-            words = tuple(dict.fromkeys(self.words(point)))
-            if best is None or len(words) > len(best[1]):
-                best = point, words
-                if len(words) == components:  # No two components select one word: the most an update can need.
-                    break
-        return best
+        grid = product(*(range(min(constraints[axis] + 1, self.extents[axis])) for axis in axes))
+        if self._rules[name].declared:
+            grid = (coordinates for coordinates in grid if self.in_domain(Point(name, coordinates)))
+        for coordinates in grid:
+            if consider(coordinates):  # No two components select one word: the most an update can need.
+                break
+        else:
+            if best is None and self._work[name]:
+                for point in islice(self.points(name), 1):
+                    consider(point.indices)
+        return best if best is not None else (None, ())
