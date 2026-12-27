@@ -9,7 +9,8 @@ The spelling of the general statement is this ticket's to settle and record.
 
 **Blocked by:** [02 — Sources as versions and the update in place](02-sources-as-versions.md).
 
-**Status:** ready-for-agent
+**Status:** closed on 2026-12-27 at `9731b11`, after a review on both axes and two confirmation
+reads. Implementation `af5fb51..901752b`; its corrections `98770e9..1b68fe2`, then `2f7f1d0` and `234aa48`.
 
 - [x] `Access(name, axes, offsets=())` adds one integer offset per tensor dimension to the selected coordinate; no offsets is the access every declaration uses today. An offset that is not integral or has the wrong arity is refused, naming the rule.
 - [x] The general form of `Statement`, by keywords, declares one output access, any number of operand components in order and the reduction axes, with the optional `function(*operands)`, and a rectangular domain by default. Without a function the statement is the n-ary multiply–accumulate, so the positional form is unchanged and is its two-operand case; with a function it assigns unless the output's address is among the operands, and a reduction that neither accumulates nor lists its output is refused, naming the rule. The general form assigns: it reads the address it writes only when that address is among its operands, and a reduction whose output no operand reads is refused, naming the rule. The shape of an array that some access offsets is stated once by the caller and every access of that array must fit it; an access that leaves its array at any point of the domain is refused, naming the access, without visiting updates. The spelling is this ticket's to settle and record.
@@ -203,3 +204,14 @@ version 0 only at unwritten addresses, which that ticket settles with the reads.
 ticket's earlier text are those of the time: the control declared here as `symm` is
 `symmetrized_product` since `e9154d4`, and `symm` is the dense symmetric product since
 `aad073b`.
+
+**Second confirmation read, 2026-12-27.** A fresh reader confirmed the floor by reading against the
+spec's rule, by re-deriving the six cases with the statement order attaining each, and by run: no
+candidate or fallback of 600 random accepted declarations undercuts the floor, on the 587 without
+a self-read the floor is exact and attained, and every exported kernel's `compulsory` is
+byte-identical at the commit before and after. It found nothing broken, and left four records
+items, closed at closure: the spec's in-place sentence lacked the later read of an unwritten
+address and the self-read's exception; two spec rows lagged the code; and `analyze_io` raises on
+four kinds of accepted declaration, against "never an exception", which tickets 05 and 07 now
+carry. The capacity program's `--replay` mode, which the reader ran, confirms the family's
+selection at every capacity the test asserts.
