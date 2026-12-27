@@ -283,15 +283,15 @@ class _Engine:
         """Check that every chain reached its final version once and each output is stored there."""
         program = self.program
         for name in program.statements:
-            tensor = program.tensors[name]
-            for indices in product(*(range(n) for n in tensor.shape)):
+            # An address of an array updated in place that no update writes keeps its input value and runs no chain.
+            for indices in product(*program.written(name)):
                 word = Word(name, indices)
                 if self.reached.get(word, 0) != program.reduction_lengths[name]:
                     raise ValueError(f"unfinished program: {word}")
         # The final store is legality, not arithmetic: it is checked without values as with them.
         for name in program.outputs:
             final = program.reduction_lengths[name]
-            for indices in product(*(range(n) for n in program.tensors[name].shape)):
+            for indices in product(*program.written(name)):
                 word = Word(name, indices)
                 if self.slow_version.get(word) != final:
                     raise ValueError(f"unfinished or unstored output {word}")

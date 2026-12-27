@@ -154,6 +154,11 @@ def _spelled(access: Access) -> str:
     return f"{access.name}[{','.join(axis if not offset else f'{axis}{offset:+d}' for axis, offset in zip(access.axes, access.offsets))}]"
 
 
+def _address(word: Word) -> str:
+    """Spell an address as a subscript, such as ``A[0,1]`` or ``s[]``."""
+    return f"{word.array}[{','.join(map(str, word.indices))}]"
+
+
 @dataclass(frozen=True)
 class Statement:
     """Declare one output access, written at every point from one or more operand components.
@@ -416,6 +421,19 @@ class Program:
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
         self.uses_per_word = MappingProxyType(uniform)
+        for s in statements:
+            # Every address of a fresh array is written by some update, so every address a read names is written or is an
+            # input's; an array updated in place may keep addresses no update writes at their input value.
+            name = s.output.name
+            shape = tensors[name].shape
+            image = self._image(s.output)
+            if name not in self._in_place:
+                for d, (axis, indices, n) in enumerate(zip(s.output.axes, image, shape)):
+                    if indices.start > 0 or indices.stop < n:
+                        first = Word(name, tuple(0 if e != d or indices.start > 0 else indices.stop for e in range(len(shape))))
+                        raise ValueError(f"no update of {name} writes {_address(first)}: {_spelled(s.output)} reaches "
+                                         f"{indices.start}..{indices.stop - 1} on {axis} and the shape of {name} is {shape}; name the "
+                                         "array in in_place for its unwritten addresses to keep their input value")
 
     @property
     def compulsory(self) -> int:
@@ -482,7 +500,7 @@ class Program:
         return prod(self.extents[axis] for axis in self.axes[name])
 
     def same_as(self, other: "Program") -> bool:
-        """Compare two declarations by extents, statement order, outputs and the arrays updated in place, ignoring extent insertion order.
+        """Compare two declarations by extents, statements, outputs, the arrays updated in place and the arrays' shapes, ignoring extent insertion order.
 
         >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
         >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 2}, [dot], ("s",)))
@@ -493,10 +511,14 @@ class Program:
         >>> fresh = Program({"i": 2, "j": 2}, [update], ("A",))
         >>> fresh.same_as(Program(fresh.extents, [update], ("A",), in_place=("A",)))  # A fresh product is no update in place.
         False
+        >>> tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
+        >>> Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)}).same_as(Program({"i": 2}, [tap], ("O",), shapes={"I": (4,)}))
+        False
         """
         return (dict(self.extents) == dict(other.extents)
                 and list(self.statements.values()) == list(other.statements.values())
                 and self.outputs == other.outputs
+                and dict(self.tensors) == dict(other.tensors)
                 and tuple(name for name in self.statements if self.updates_in_place(name))
                 == tuple(name for name in other.statements if other.updates_in_place(name)))
 
@@ -586,8 +608,13 @@ class Program:
         ...
         ValueError: no producer for Word(array='v', indices=(2,))
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
-        >>> Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}).producer(Word("O", (3,)))  # O[i+1] is written at i = 2.
+        >>> p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",))  # O[i+1] is written at i = 2.
+        >>> p.producer(Word("O", (3,)))
         Point(statement='O', indices=(2,))
+        >>> p.producer(Word("O", (0,)))  # Written by no update: an address of an array updated in place may keep its input value.
+        Traceback (most recent call last):
+          ...
+        ValueError: no update of O writes O[0]
         """
         if word.array not in self.statements:
             raise ValueError(f"no producer for {word}")
@@ -597,7 +624,7 @@ class Program:
         # coordinate is the address's less the offset.
         coords = {axis: index - offset for axis, index, offset in zip(s.output.axes, word.indices, s.output.offsets)}
         if any(not 0 <= coords[axis] < self.extents[axis] for axis in s.output.axes):
-            raise ValueError(f"no update of {word.array} writes {word}: the address is outside its output access")
+            raise ValueError(f"no update of {word.array} writes {_address(word)}")
         size = self.reduction_lengths[word.array]
         if step == -1:
             step = size - 1
@@ -606,6 +633,31 @@ class Program:
         for a in reversed(s.reduction):
             step, coords[a] = divmod(step, self.extents[a])
         return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
+
+    def _image(self, access: Access) -> tuple[range, ...]:
+        """Give, per dimension, the indices of an access's array that it selects over the rectangular domain of its statement."""
+        return tuple(range(max(0, offset), min(n, self.extents[axis] + offset))
+                     for axis, offset, n in zip(access.axes, access.offsets, self.tensors[access.name].shape, strict=True))
+
+    def written(self, name: str) -> tuple[range, ...]:
+        """Give, per dimension, the indices of its array that a statement's output access writes.
+
+        Every address of a fresh array is written; an array updated in place
+        may keep addresses no update writes at their input value.
+
+        >>> from deinsum import gemm
+        >>> gemm(2, 3, 5).written("C")
+        (range(0, 2), range(0, 3))
+        >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        >>> Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",)).written("O")  # O[0] keeps its input value.
+        (range(1, 5),)
+        >>> gemm(2, 3, 5).written("A")
+        Traceback (most recent call last):
+          ...
+        ValueError: unknown statement 'A'; the program declares ('C',)
+        """
+        self.statement(name)
+        return self._image(self.statements[name].output)
 
     def reduction_step(self, point: Point) -> int:
         """Return the zero-based position of an update in its accumulator's ordered chain.
@@ -683,9 +735,14 @@ class Program:
 
         A statement declared before a statement updating an array in place
         reads the array's first version, the input, since the in-place updates
-        come later in canonical order.
+        come later in canonical order; an address of such an array that no
+        update writes keeps that value for every reader.
         """
-        if word.array not in self.statements or self.updates_in_place(word.array) and self.precedes(reader, word.array):
+        if word.array not in self.statements:
+            return word
+        updated = self.updates_in_place(word.array)
+        if updated and (self.precedes(reader, word.array)
+                        or any(index not in indices for index, indices in zip(word.indices, self.written(word.array), strict=True))):
             return word
         return self.producer(word)
 

@@ -144,10 +144,11 @@ class IndexedGraphTests(unittest.TestCase):
     def test_a_shifted_read_finds_the_updates_that_select_the_address_through_either_offset(self):
         # I[i] = 2·a[i], then O[i] = I[i] + I[i+1] over i < 2 with I of shape (3,): the address I[1] is made at I's
         # point 1 and read at O's point 1 through I[i] and at O's point 0 through I[i+1], whose coordinate is the
-        # address's less the offset. I[2] is read at O's point 1 alone, and is no point's output.
+        # address's less the offset. I[0] is read at O's point 0 alone. I[2] is read at O's point 1 and written by
+        # no update, so I is declared updated in place and I[2] keeps its input value.
         maker = Statement(output=Access("I", "i"), operands=(Access("a", "i"),), reduction="", function=lambda x: 2 * x)
         tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
-        p = Program({"i": 2}, [maker, tap], ("O",), shapes={"I": (3,)})
+        p = Program({"i": 2}, [maker, tap], ("O",), in_place=("I",), shapes={"I": (3,)})
         made = p.point("I", i=1)
         self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [made]).edges if edge.source == made}, {Point("O", (1,)), Point("O", (0,))})
         self.assertEqual({edge.consumer for edge in dependency_excerpt(p, [p.point("I", i=0)]).edges if edge.source == p.point("I", i=0)}, {Point("O", (0,))})

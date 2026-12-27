@@ -451,7 +451,7 @@ class OffsetTests(unittest.TestCase):
         self.assertEqual((p.inputs, p.compulsory, p.total_words), (("A", "B"), 13, 13))
         # A stated shape for an array no access offsets must agree with the one its axes give.
         agreeing = Program({"i": 2, "j": 3}, [st1], ("C",), shapes={"A": (3,), "B": (4,), "C": (2, 3)})
-        self.assertEqual((agreeing.tensors["C"].shape, agreeing.same_as(p)), ((2, 3), True))  # same_as compares statements, not shapes.
+        self.assertEqual((agreeing.tensors["C"].shape, agreeing.same_as(p)), ((2, 3), True))  # A stated shape that agrees with the axes changes no shape.
 
     def test_an_access_that_leaves_its_array_at_any_point_of_the_domain_is_refused_naming_the_access(self):
         # The paper's stencil reads A[i-1,t] over a rectangle in i: at i = 0 the read is A[-1,t], outside A, so the
@@ -489,8 +489,40 @@ class OffsetTests(unittest.TestCase):
     def test_producer_inverts_the_output_accesss_offsets(self):
         # O[i+1] is written at the point i, so the address O[3] is produced at i = 2 and its chain has one step.
         shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: 2 * a)
-        p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)})
+        p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",))
         self.assertEqual(p.producer(Word("O", (3,))), Point("O", (2,)))
         self.assertEqual(p.words(Point("O", (2,))), (Word("I", (2,)), Word("O", (3,))))
-        with self.assertRaisesRegex(ValueError, "no update of O writes"):
-            p.producer(Word("O", (0,)))  # Never written: the address O[0] is no point's output.
+        with self.assertRaisesRegex(ValueError, "no update of O writes O\\[0\\]"):
+            p.producer(Word("O", (0,)))  # Written by no update: the address keeps its input value.
+
+    def test_a_fresh_array_has_every_address_written_by_some_update(self):
+        # O[i+1] = I[i] over i < 4 with O of five words: O[0] is no point's output, so a fresh O would leave it
+        # unwritten and break sources, replay and the report later; the declaration is refused, naming the address.
+        # An array updated in place may have such an address: it keeps its input value, which a later reader sees.
+        shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        later = Statement(output=Access("P", "j"), operands=(Access("O", "j"),), reduction="", function=lambda a: a + 1)
+        with self.assertRaisesRegex(ValueError, r"no update of O writes O\[0\]: O\[i\+1\] reaches 1\.\.4 on i and the shape of O is \(5,\)"):
+            Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)})
+        # I[k] = 2·a[k] over k < 3 then O[i] = I[i] + I[i+1] with I of four words: I[3] is written by no update.
+        maker = Statement(output=Access("I", "k"), operands=(Access("a", "k"),), reduction="", function=lambda x: 2 * x)
+        tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
+        with self.assertRaisesRegex(ValueError, r"no update of I writes I\[3\]: I\[k\] reaches 0\.\.2 on k and the shape of I is \(4,\)"):
+            Program({"k": 3, "i": 3}, [maker, tap], ("O",), shapes={"I": (4,)})
+        p = Program({"i": 4, "j": 5}, [shifted, later], ("P", "O"), in_place=("O",), shapes={"O": (5,)})
+        self.assertEqual((p.written("O"), p.written("P")), ((range(1, 5),), (range(0, 5),)))
+        self.assertEqual(p.sources(Point("O", (2,))), (Word("I", (2,)),))  # An assignment reads no accumulator.
+        self.assertEqual((p.sources(Point("P", (0,))), p.sources(Point("P", (1,)))), ((Word("O", (0,)),), (Point("O", (0,)),)))
+        with self.assertRaisesRegex(ValueError, "no update of O writes O\\[0\\]"):
+            p.producer(Word("O", (0,)))
+
+    def test_same_as_compares_the_shapes_of_the_arrays(self):
+        # One statement may state two shapes for an array some access offsets, both fitting the accesses: they are
+        # different declarations, with different floors, and same_as says so. A stated shape for an array no access
+        # offsets must agree with its axes' extents, so it changes nothing.
+        tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
+        three = Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})
+        four = Program({"i": 2}, [tap], ("O",), shapes={"I": (4,)})
+        self.assertEqual((three.compulsory, four.compulsory), (5, 6))
+        self.assertFalse(three.same_as(four))
+        self.assertFalse(four.same_as(three))
+        self.assertTrue(three.same_as(Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})))

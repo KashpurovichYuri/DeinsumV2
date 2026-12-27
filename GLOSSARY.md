@@ -18,7 +18,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Access map**: A map from an **iteration point** to a **logical address**, such as $(i,j,k)\mapsto A_{ik}$.
 
-**Component**: One part of an **access map**, an `Access`: a selection of one loop coordinate per tensor dimension, with one **offset** per dimension. A statement reads each operand through one component, in the order it declares them; a statement reading one array at two positions, as $A[i]$ and $A[i+1]$, lists two components of it. The output is written through one component, listed again among the operands when the statement reads the address it writes. `incidence` has a row per component and `symbolic_graph` an edge per reading component.
+**Component**: One part of an **access map**, an `Access`: a selection of one loop coordinate per tensor dimension, with one **offset** per dimension. A statement reads each operand through one component, in the order it declares them; a statement reading one array at two positions, as $A[i]$ and $A[i+1]$, lists two components of it. The output is written through one component, listed again among the operands when a statement with a **function** reads the address it writes. `incidence` has a row per component and `symbolic_graph` an edge per reading component.
 
 **Offset**: The integer a **component** adds to the coordinate it selects on one tensor dimension, as `I[i+1]` adds one on `i`; zero on every dimension unless given. Every access of every array must lie inside the array at every point of the domain, which the bounds of a rectangular domain decide without a visit; one that leaves it is refused, naming the access, where the paper counts the translated access as a vertex (restatement §5.6). An array some access **offsets** has its shape stated once by the caller (`Program`'s `shapes`); an array none does has the extents of its axes.
 
@@ -28,7 +28,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Value version**: The value at a **logical address** after a particular update, or its initial value. Consecutive GEMM updates at $C_{ij}$ produce different versions even when they reuse one accumulator slot.
 
-**Update in place**: A statement's writing of an array that is a program input and is named in `Program`'s `in_place`: the first **value version** of each address it writes is the input's value, read once by the first update needing it, where a fresh result's first version is the free zero and costs no read. Such an array is an input, never an **intermediate**, and no **recomputation rule** permits it to be made again. An update of an address waits for every reader of that address's first version in **canonical order**.
+**Update in place**: A statement's writing of an array that is a program input and is named in `Program`'s `in_place`: the first **value version** of each address it writes is the input's value, read once by the first update needing it, where a fresh result's first version is the free zero and costs no read. Such an array is an input, never an **intermediate**, and no **recomputation rule** permits it to be made again. An address of it that no update writes keeps its input value, where every address of a fresh array is written by some update. An update of an address waits for every reader of that address's first version in **canonical order**.
 
 ## Graph views
 

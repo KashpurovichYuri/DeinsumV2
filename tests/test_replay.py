@@ -520,6 +520,20 @@ class GeneralStatementTest(unittest.TestCase):
                          ((Word("C", (0, 2)), Word("a", (0,)), Word("b", (0,)), Word("b", (1,)), Word("b", (2,))), Point("C", (0, 2))))
         self.assertEqual(replay(p, None, 5, trace_in_statement_order(p)), Replay(None, 5, 6, 5, 6))
 
+    def test_an_address_of_an_array_updated_in_place_that_no_update_writes_keeps_its_input_value(self):
+        # O[i+1] = I[i] over i < 4 on the input O of five words, then P[j] = O[j] + 1 over j < 5: O[0] is written
+        # by no update and keeps its input value, which P reads at j = 0 like any input word; replay asks for the
+        # final store of the four written addresses only. O's statement assigns, so it reads none of O's input
+        # values. In one group each written O stays resident from its update to P's read. Reads: I 4 and O[0] at
+        # P(0), 5. Writes: O[1..4] 4 and P 5, 9. The peak is 6, first reached at P's (0,): O[0..4] with P[0].
+        shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        later = Statement(output=Access("P", "j"), operands=(Access("O", "j"),), reduction="", function=lambda a: a + 1)
+        p = Program({"i": 4, "j": 5}, [shifted, later], ("P", "O"), in_place=("O",), shapes={"O": (5,)})
+        run = replay(p, {"I": [3, 5, 7, 11], "O": [100, 0, 0, 0, 0]}, 6, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"P": [101, 4, 6, 8, 12], "O": [100, 3, 5, 7, 11]}, reads=5, writes=9, peak=6, updates=9))
+        self.assertEqual((run.resident_at_peak, run.peak_at), (tuple(Word("O", (j,)) for j in range(5)) + (Word("P", (0,)),), Point("P", (0,))))
+        self.assertEqual(replay(p, None, 6, trace_in_statement_order(p)), Replay(None, 5, 9, 6, 9))
+
     def test_the_n_ary_multiply_accumulate_multiplies_every_operand_before_adding(self):
         # C[i] += a[i]·b[i]·d[i]: three operands, the accumulator read implicitly. One point per address, so the
         # emitter loads the three operands, writes C and releases all four at each point: reads 3·2, 6, writes 2,
