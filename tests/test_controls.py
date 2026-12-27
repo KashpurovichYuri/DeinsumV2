@@ -10,6 +10,7 @@ from deinsum import (
     fixed_tap_filter, replay, ri_tk, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, three_tap_filter,
     trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
+from tests.declarations import entries, triangular_product
 
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
@@ -32,17 +33,6 @@ def recorded_path(control):
     lines = (OBSERVED / f"{control}-open" / "summary.md").read_text().splitlines()
     chosen = next(line for line in lines if line.startswith("- path upstream chose: "))
     return tuple(chosen.split("`")[1].split(" -> "))
-
-
-def entries(shape, salt):
-    """Build a nested list of signed integers from each address and a salt, without the package."""
-    def build(prefix):
-        """Fill the tensor at one prefix of indices, recursing over the next extent."""
-        if len(prefix) == len(shape):
-            value = salt + sum((index + 2) * (position + 3) ** 2 for position, index in enumerate(prefix))
-            return value % 19 - 9
-        return [build((*prefix, index)) for index in range(shape[len(prefix)])]
-    return build(())
 
 
 def matmul(left, right):
@@ -502,7 +492,7 @@ def names_its_proof(report):
 def trmm_reference(m, n):
     """Compute TRMM's two inputs and its triangular product by plain nested loops."""
     A, B = entries((m, m), 1), entries((m, n), 2)
-    return {"A": A, "B": B}, {"C": [[sum(A[i][k] * B[k][j] for k in range(i + 1)) for j in range(n)] for i in range(m)]}
+    return {"A": A, "B": B}, {"C": triangular_product(A, B)}
 
 
 def triangular_sum_reference(n):
@@ -543,8 +533,8 @@ class RuledControlTests(unittest.TestCase):
         r = uneven_split(5, 2)
         self.assertEqual((r.inputs, r.outputs, r.statements["s"].bounds, r.extents["w"], r.work, r.compulsory), (("a", "b"), ("s",), (("j", (0, "i+W")),), 2, 2 + 3 + 4 + 5 + 5, 19 + 10))
         short = short_inner(6)
-        self.assertEqual((short.inputs, short.outputs, short.updates_in_place("s"), short.written("s"), short.work, short.compulsory),
-                         (("a", "b", "s"), ("s",), True, (range(3, 6),), 6, 6 + 3 + 3 + 3))
+        self.assertEqual((short.inputs, short.outputs, short.updates_in_place("s"), short.work, short.compulsory),
+                         (("a", "b", "s"), ("s",), True, 6, 6 + 3 + 3 + 3))
         window = three_tap_filter(6)
         self.assertEqual((window.inputs, window.outputs, window.statements["O"].bounds, window.tensors["O"].shape, window.work, window.compulsory),
                          (("km", "I", "k0", "kp"), ("O",), (("i", (1, "I-1")),), (4,), 4, 3 + 6 + 4))

@@ -371,7 +371,10 @@ class BoxOrder:
     consecutive steps: a word's steps would come out of order, and replay
     would reject the order. Cutting the reduction trades traffic for
     peak. Even a box that makes its supply once without the cut can
-    repeat it across blocks.
+    repeat it across blocks. A ruled statement refuses the cut
+    (``blocks``): a block is a run of steps counted alike at every
+    address, and a ruled domain gives each address its own count; its
+    whole chains are streamed instead.
 
     >>> from deinsum import gemm, mttkrp, replay, store_x_then_tile_u
     >>> p = gemm(2, 3, 2)
@@ -411,6 +414,13 @@ class BoxOrder:
     Traceback (most recent call last):
         ...
     ValueError: a box cuts one reduction axis at a time, not j and k: a block is a run of consecutive steps of the declared order
+    >>> from deinsum import Access, Statement
+    >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+    >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+    >>> list(BoxOrder("C", {"i": 2, "j": 2}, reduction_sides={"k": 2}).trace(p))
+    Traceback (most recent call last):
+        ...
+    ValueError: a box cuts a reduction axis into runs of consecutive steps counted alike at every address, which the ruled domain of C does not give: stream its whole chains, or declare a rectangular domain
     """
 
     statement: str
@@ -498,7 +508,7 @@ class BoxOrder:
                 yield tuple(self._box_group(program, box, steps))
 
     def blocks(self, program: Program) -> Iterator[range]:
-        """Yield the runs of reduction steps a box visits as groups: the whole reduction, or one axis cut into runs of its side in each value of the axes outside it, the axes inside it whole."""
+        """Yield the runs of reduction steps a box visits as groups: the whole reduction, or one axis cut into runs of its side in each value of the axes outside it, the axes inside it whole; refuse the cut on a ruled statement, whose addresses count their steps each."""
         reduction = program.statement(self.statement).reduction
         whole = range(_longest_chain(program, self.statement))
         if not self.reduction_sides:

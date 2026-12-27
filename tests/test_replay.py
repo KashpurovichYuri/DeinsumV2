@@ -7,7 +7,7 @@ from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
     trace_in_statement_order,
 )
-from tests.declarations import rank_one_in_place, read_then_update_in_place
+from tests.declarations import entries, rank_one_in_place, read_then_update_in_place, triangular_product
 
 
 def move(action, array, *indices):
@@ -609,16 +609,6 @@ class GeneralStatementTest(unittest.TestCase):
         self.assertEqual(replay(p, None, 4, trace_in_statement_order(p, release=True)), Replay(None, 8, 5, 4, 8))
 
 
-def ruled_entries(shape, salt):
-    """Build a nested list of signed integers for a shape from each address and a salt, without the package."""
-    def build(prefix):
-        """Fill the array at one prefix of indices over the next extent."""
-        if len(prefix) == len(shape):
-            return salt + sum((index + 2) * (position + 3) ** 2 for position, index in enumerate(prefix)) % 19 - 9
-        return [build((*prefix, index)) for index in range(shape[len(prefix)])]
-    return build(())
-
-
 class RuledReplayTests(unittest.TestCase):
     def test_statement_order_replays_each_ruled_control_with_values_against_plain_loops(self):
         # Statement order is the canonical order of a ruled declaration too: each address receives the steps of its own
@@ -635,12 +625,12 @@ class RuledReplayTests(unittest.TestCase):
         triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
         uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
         short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
-        A, B = ruled_entries((3, 3), 1), ruled_entries((3, 2), 2)
-        a5, b5 = ruled_entries((5, 5), 1), ruled_entries((5,), 2)
-        a6, b6, s6 = ruled_entries((6, 6), 1), ruled_entries((6,), 2), [7, -3, 4, 1, 0, 5]
+        A, B = entries((3, 3), 1), entries((3, 2), 2)
+        a5, b5 = entries((5, 5), 1), entries((5,), 2)
+        a6, b6, s6 = entries((6, 6), 1), entries((6,), 2), [7, -3, 4, 1, 0, 5]
         for p, inputs, outputs, counted in [
             (Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",)), {"A": A, "B": B},
-             {"C": [[sum(A[i][k] * B[k][j] for k in range(i + 1)) for j in range(2)] for i in range(3)]}, (12, 6, 7)),
+             {"C": triangular_product(A, B)}, (12, 6, 7)),
             (Program({"i": 5, "j": 5}, [triangular], ("s",)), {"a": a5, "b": b5},
              {"s": [sum(a5[i][j] * b5[j] for j in range(i + 1)) for i in range(5)]}, (20, 5, 6)),
             (Program({"i": 5, "j": 5, "w": 3}, [uneven], ("s",)), {"a": a5, "b": b5},

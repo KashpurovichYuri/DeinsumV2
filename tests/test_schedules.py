@@ -11,7 +11,7 @@ from deinsum import (
     trace_in_statement_order, store_x_then_tile_u,
 )
 from papers.notes.control_declarations import ritj
-from tests.declarations import fan_out
+from tests.declarations import fan_out, triangular_product
 
 
 def points(trace):
@@ -381,7 +381,7 @@ class RuledBoxOrderTest(unittest.TestCase):
         p = Program({"i": 5, "j": 3, "k": 5}, [trmm], ("C",))
         A = [[1 + 3 * i + k for k in range(5)] for i in range(5)]
         B = [[2 * k - j for j in range(3)] for k in range(5)]
-        expected = [[sum(A[i][k] * B[k][j] for k in range(i + 1)) for j in range(3)] for i in range(5)]
+        expected = triangular_product(A, B)
         for order in (BoxOrder("C", {"i": 2, "j": 2}), BoxOrder("C", {"i": 1, "j": 1}), BoxOrder("C", {"i": 4, "j": 3})):
             with self.subTest(order=order.label):
                 visited = [op for op in order.trace(p) if isinstance(op, Point)]
