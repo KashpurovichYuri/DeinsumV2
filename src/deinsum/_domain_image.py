@@ -26,7 +26,7 @@ imports this module.
 >>> count(projection(trmm, (0, 2))), count(projection(trmm, (1, 2))), count(projection(trmm, (0, 1)))  # A's triangle, B and C whole.
 (500500, 1000000, 1000000)
 >>> short = parse_rule("s", "ij", "ij", {"i": 6, "j": 6}, (("j", (0, "i-2")),))
->>> projection(short, (1,)).axes, count(projection(short, (1,)))  # b is read at j < i - 2 alone, so at j < 3.
+>>> projection(short, (1,)).loop_order, count(projection(short, (1,)))  # b is read at j < i - 2 alone, so at j < 3.
 (('j',), 3)
 >>> projection(parse_rule("s", "i", "i", {"i": 2}, (("i", (5, "I")),)), ())  # An empty domain projects onto nothing.
 """
@@ -56,14 +56,14 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     >>> from deinsum._domain_rules import parse_rule
     >>> trmm = parse_rule("C", "ijk", "ijk", {"i": 4, "j": 3, "k": 4}, (("k", (0, "i+1")),))
     >>> a = projection(trmm, (2, 0))  # The axes come in loop order, whatever the order they are selected in.
-    >>> a.axes, [tuple(b.text for b in bounds) for bounds in a.upper], count(a)
+    >>> a.loop_order, [tuple(b.text for b in bounds) for bounds in a.upper], count(a)
     (('i', 'k'), [('i < 4',), ('k < 4', 'k <= i')], 10)
     """
     if rule.empty:
         return None
     order = sorted(selected)
     ranks = {position: rank for rank, position in enumerate(order)}
-    n = len(rule.axes)
+    n = len(rule.loop_order)
     held: list[Affine] | None = list(conditions)
     for position in order:
         x = Affine(0, _unit(position, n))
@@ -82,7 +82,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
             if not g.terms[position]:
                 kept.append(g)
                 continue
-            read = as_bound(g, position, rule.axes)
+            read = as_bound(g, position, rule.loop_order)
             if read is None:
                 raise ValueError(_refusal(rule, g))
             (lows if read[0] else highs).append(read[1].value)
@@ -90,7 +90,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
         held = _settled([*kept, *carried], rule.intervals)
     if held is None:
         return None
-    axes = tuple(rule.axes[position] for position in order)
+    axes = tuple(rule.loop_order[position] for position in order)
     extents = tuple(rule.extents[position] for position in order)
     zero = (0,) * len(order)
     lower = [[Bound(Affine(0, zero), f"{axis} >= 0")] for axis in axes]
@@ -106,7 +106,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
         latest = max((position for position, coefficient in enumerate(g.terms) if coefficient), default=-1)
         if latest < 0:
             continue  # A constant that holds.
-        read = as_bound(g, latest, rule.axes)
+        read = as_bound(g, latest, rule.loop_order)
         if read is None:
             raise ValueError(_refusal(rule, g))
         value = Affine(read[1].value.constant, tuple(read[1].value.terms[position] for position in order))
@@ -136,7 +136,7 @@ def concatenate(
     >>> from deinsum._domain_rules import parse_rule
     >>> trmm = parse_rule("C", "ijk", "ijk", {"i": 4, "j": 4, "k": 4}, (("k", (0, "i+1")),))
     >>> system, conditions = concatenate((trmm, trmm), ((0, 2), (2, 0)), ((0, 0), (0, 0)), (4, 4), "A")
-    >>> system.axes, len(conditions)  # A[i,k] and A[k,i]: the array's two coordinates, then each copy's free axis j; twelve conditions, three per selected axis.
+    >>> system.loop_order, len(conditions)  # A[i,k] and A[k,i]: the array's two coordinates, then each copy's free axis j; twelve conditions, three per selected axis.
     (('A0', 'A1', 'j_1', 'j_2'), 12)
     >>> count(projection(system, (0, 1), conditions, "A"))  # The lower and the upper triangle share the diagonal: four addresses.
     4
@@ -146,7 +146,7 @@ def concatenate(
     total = rank
     for rule, selection in zip(rules, selections):
         placement: list[int | None] = []
-        for position in range(len(rule.axes)):
+        for position in range(len(rule.loop_order)):
             if position in selection:
                 placement.append(None)
             else:
@@ -176,7 +176,7 @@ def concatenate(
     conditions: list[Affine] = []
     for copy, rule in enumerate(rules):
         suffix = f"_{copy + 1}" if len(rules) > 1 else ""
-        for position, axis in enumerate(rule.axes):
+        for position, axis in enumerate(rule.loop_order):
             if placements[copy][position] is not None:
                 names.append(axis + suffix)
                 extents.append(rule.extents[position])
@@ -210,5 +210,5 @@ def _settled(conditions: Sequence[Affine], box: Sequence[tuple[int, int]]) -> li
 
 def _refusal(rule: Rule, condition: Affine) -> str:
     """Name a condition whose sign the bounding box leaves open and that is no bound on one axis."""
-    return (f"cannot project {rule.name} onto its selected axes: {condition.spell(rule.axes)} >= 0 holds at some points of the "
+    return (f"cannot project {rule.name} onto its selected axes: {condition.spell(rule.loop_order)} >= 0 holds at some points of the "
             "bounding box and fails at others, and is no bound on one axis")

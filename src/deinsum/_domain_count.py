@@ -20,8 +20,9 @@ refused, naming the two bounds it orders, and the declaration with it. The
 cost depends on the bounds alone, never on the extents' values; whether a
 declaration is refused may, a condition undecided over a large box being
 sometimes settled over a small one. ``model`` imports this module for a
-statement's work, chains and fibres, and the module that projects a domain
-onto selected axes counts what its elimination leaves.
+statement's work, chains and fibres and for the coordinates an axis takes
+over a domain, found by counting (``reaches``), and the module that projects
+a domain onto selected axes counts what its elimination leaves.
 
 >>> from deinsum._domain_count import count
 >>> from deinsum._domain_rules import parse_rule
@@ -43,7 +44,7 @@ from fractions import Fraction
 from functools import cache
 from math import prod
 
-from ._domain_rules import Affine, Bound, Rule, intervals
+from ._domain_rules import Affine, Bound, Rule, constant, intervals
 
 Poly = dict[tuple[int, ...], Fraction]  # A polynomial over the axes: an exponent per axis and a rational coefficient; an absent exponent is zero.
 KEEPS = "keeps"  # What reading a condition as a bound answers when it names no axis from the level's on.
@@ -88,7 +89,7 @@ def count(
     ``budget`` the cases of a level exhaust, which bounds the work on a
     system of many copies where a caller can count otherwise.
     """
-    n = len(rule.axes)
+    n = len(rule.loop_order)
     lows = [list(bounds) for bounds in rule.lower]
     highs = [list(bounds) for bounds in rule.upper]
     for position, bound in lower:
@@ -123,7 +124,7 @@ def count(
                 if greatest < 0:
                     alive = False  # Holds nowhere over the box: the case is empty.
                     break
-                read = as_bound(condition.value, level, rule.axes)
+                read = as_bound(condition.value, level, rule.loop_order)
                 if read is None:
                     raise ValueError(_refusal(rule, condition))
                 if read == KEEPS:
@@ -145,7 +146,7 @@ def count(
                             dead = True
                             break
                         if least < 0:
-                            if as_bound(value, level, rule.axes) is None:
+                            if as_bound(value, level, rule.loop_order) is None:
                                 raise ValueError(_refusal(rule, Condition(value, pair)))
                             carried.append(Condition(value, pair))
                     if not dead:
@@ -160,6 +161,55 @@ def count(
         if all(condition.value.constant >= 0 for condition in held):  # Every condition is constant once the outermost axis is summed.
             total += sum(poly.values())
     return int(total)
+
+
+def reaches(rule: Rule) -> dict[str, tuple[int, int] | None]:
+    """Give per axis the least and the greatest coordinate it takes over a domain, ``None`` for each when no point exists.
+
+    >>> from deinsum._domain_rules import parse_rule
+    >>> trmm = parse_rule("C", "ijk", "ijk", {"i": 4, "j": 3, "k": 4}, (("k", (0, "i+1")),))
+    >>> reaches(trmm), reaches(parse_rule("C", "ijk", "ijk", {"i": 4, "j": 3, "k": 4}, ()))
+    ({'i': (0, 3), 'j': (0, 2), 'k': (0, 3)}, {'i': (0, 3), 'j': (0, 2), 'k': (0, 3)})
+    >>> reaches(parse_rule("s", "i", "i", {"i": 4}, (("i", (2, "I")),)))
+    {'i': (2, 3)}
+    """
+    if not rule.declared:
+        return {axis: (0, extent - 1) for axis, extent in zip(rule.loop_order, rule.extents)}
+    total = count(rule)
+    if not total:
+        return dict.fromkeys(rule.loop_order)
+    return {axis: reach(rule, position, total) for position, axis in enumerate(rule.loop_order)}
+
+
+def reach(rule: Rule, position: int, total: int) -> tuple[int, int]:
+    """Find the least and the greatest coordinate an axis takes over a non-empty ruled domain, by a binary search on the count.
+
+    The bounding interval brackets the search: every point lies in it. The
+    least coordinate is the lowest value below which the count does not
+    drop; the greatest the highest value above which it does not rise.
+
+    >>> from deinsum._domain_rules import parse_rule
+    >>> reach(parse_rule("s", "ij", "ij", {"i": 6, "j": 6}, (("j", (0, "i-2")),)), 1, 6)
+    (0, 2)
+    """
+    axis = rule.loop_order[position]
+    least, greatest = rule.intervals[position]
+    low, high = least, greatest + 1  # The count above ``low`` is the whole work and above ``high`` nothing.
+    while high - low > 1:
+        middle = (low + high) // 2
+        if count(rule, lower=[(position, constant(rule, axis, middle))]) == total:
+            low = middle
+        else:
+            high = middle
+    first = low
+    low, high = least - 1, greatest  # The count below ``low`` is nothing and below ``high`` the whole work.
+    while high - low > 1:
+        middle = (low + high) // 2
+        if count(rule, upper=[(position, constant(rule, axis, middle))]) == total:
+            high = middle
+        else:
+            low = middle
+    return first, high
 
 
 def _settled(bound: Bound, fixed: Mapping[int, int]) -> Bound:
@@ -216,10 +266,10 @@ def as_bound(value: Affine, level: int, names: str):
 def _refusal(rule: Rule, condition: Condition) -> str:
     """Name the two bounds a condition orders and the function whose sign the bounding box does not settle."""
     if condition.bounds is None:
-        return (f"cannot count {rule.name}: {condition.value.spell(rule.axes)} >= 0 holds at some points of the bounding box and fails at "
+        return (f"cannot count {rule.name}: {condition.value.spell(rule.loop_order)} >= 0 holds at some points of the bounding box and fails at "
                 "others, and is no bound on one axis")
     first, second = condition.bounds
-    return (f"cannot order the bounds {first} and {second} of {rule.name}: {condition.value.spell(rule.axes)} >= 0 holds at some points of "
+    return (f"cannot order the bounds {first} and {second} of {rule.name}: {condition.value.spell(rule.loop_order)} >= 0 holds at some points of "
             "the bounding box and fails at others")
 
 

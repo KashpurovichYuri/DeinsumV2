@@ -12,13 +12,16 @@ rule. An ``Affine`` is a parsed bound, an integer constant and one integer
 coefficient per axis of the domain by position in loop order; a ``Bound`` is
 one inclusive inequality, spelled as declared for messages; a ``Rule`` is a
 statement's domain, and decides membership and each axis's bounding interval.
-``model`` imports this module for a statement's domain, and the two modules
-that count a domain and project it onto selected axes build their systems of
-the same ``Affine``, ``Bound`` and ``Rule``.
+``model`` imports this module for a statement's domain and for the helpers
+that build bounds on it, as the points of a domain in loop order, an axis
+held at a coordinate, a chain axis read as a box; the modules that count a
+domain and project it onto selected axes build their systems of the same
+``Affine``, ``Bound`` and ``Rule``. The helpers that need a count, the least
+and the greatest coordinate an axis takes, sit in the counting module.
 
 >>> from deinsum._domain_rules import parse_rule
 >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
->>> rule.axes, rule.intervals, rule.contains((0, 0, 0)), rule.contains((0, 0, 1)), rule.contains((2, 1, 2))
+>>> rule.loop_order, rule.intervals, rule.contains((0, 0, 0)), rule.contains((0, 0, 1)), rule.contains((2, 1, 2))
 (('i', 'j', 'k'), ((0, 2), (0, 1), (0, 2)), True, False, True)
 >>> parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("i", ("k", "I")),))
 Traceback (most recent call last):
@@ -26,8 +29,9 @@ Traceback (most recent call last):
 ValueError: not a loop nest: 'k', the lower bound of i in C, names k, an axis inner to i in the loop order ijk
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from math import prod
 
 DIGITS = "0123456789"  # The characters a bound reads as an integer; a digit of another script, as a superscript, is no term.
 
@@ -50,10 +54,6 @@ class Affine:
             low += coefficient * (least if coefficient > 0 else greatest)
             high += coefficient * (greatest if coefficient > 0 else least)
         return low, high
-
-    def __add__(self, other: "Affine") -> "Affine":
-        """Add two functions over the same axes."""
-        return Affine(self.constant + other.constant, tuple(a + b for a, b in zip(self.terms, other.terms, strict=True)))
 
     def __sub__(self, other: "Affine") -> "Affine":
         """Subtract another function over the same axes."""
@@ -90,9 +90,10 @@ class Bound:
 class Rule:
     """Hold a ruled domain: per axis, in loop order, its name, extent, inclusive bounds and bounding interval.
 
-    ``axes`` names the axes in loop order, one name per axis; a statement's
-    are its loop order's letters, and a system of several copies of a domain
-    gives each copy's axes their own names. ``lower`` and ``upper`` hold, per
+    ``loop_order`` names the axes in loop order, one name per axis, which is
+    the order of every per-axis sequence below; a statement's are its loop
+    order's letters, and a system of several copies of a domain gives each
+    copy's axes their own names. ``lower`` and ``upper`` hold, per
     axis, the clip and the declared bounds as inclusive inequalities, each
     spelled as declared in ``text``. ``intervals`` gives, per axis, the least
     and greatest coordinate any point of the bounding box can take, by
@@ -103,7 +104,7 @@ class Rule:
     """
 
     name: str
-    axes: tuple[str, ...]
+    loop_order: tuple[str, ...]
     extents: tuple[int, ...]
     lower: tuple[tuple[Bound, ...], ...]
     upper: tuple[tuple[Bound, ...], ...]
@@ -120,7 +121,7 @@ class Rule:
         """Tell whether the bounding intervals already show that no point exists."""
         return any(least > greatest for least, greatest in self.intervals)
 
-    def has_point(self, fixed: Mapping[int, int] = ()) -> bool:
+    def has_point(self, fixed: Mapping[int, int]) -> bool:
         """Tell whether some point of the domain takes the given coordinates on the axes named by position, by a search over the other axes in loop order.
 
         Each bound on a fixed axis becomes a condition on the axes it
@@ -133,16 +134,18 @@ class Rule:
         >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
         >>> rule.has_point({0: 2, 1: 1, 2: 2}), rule.has_point({0: 0, 1: 0, 2: 1}), rule.has_point({0: 2, 2: 2}), rule.has_point({0: 3})
         (True, False, True, False)
+        >>> rule.has_point({})
+        True
         """
-        values: list[int | None] = [None] * len(self.axes)
+        values: list[int | None] = [None] * len(self.loop_order)
         for position, value in fixed.items():
             if not 0 <= value < self.extents[position]:
                 return False
             values[position] = value
-        zero = (0,) * len(self.axes)
+        zero = (0,) * len(self.loop_order)
         conditions = [Affine(value, zero) - bound.value for position, value in fixed.items() for bound in self.lower[position]]  # The lower bounds hold at the value.
         conditions += [bound.value - Affine(value, zero) for position, value in fixed.items() for bound in self.upper[position]]  # So do the upper ones.
-        free = [position for position in range(len(self.axes)) if position not in fixed]
+        free = [position for position in range(len(self.loop_order)) if position not in fixed]
 
         def latest(condition: Affine) -> int:
             """Give the last free axis a condition names, or ``-1`` when it names none."""
@@ -157,8 +160,7 @@ class Rule:
             if level == len(free):
                 return True
             position = free[level]
-            least = max(bound.value.at(values) for bound in self.lower[position])
-            greatest = min(bound.value.at(values) for bound in self.upper[position])
+            least, greatest = clipped(self, position, values)
             for value in range(least, greatest + 1):
                 values[position] = value
                 if all(condition.at(values) >= 0 for condition in due[position]) and search(level + 1):
@@ -175,8 +177,8 @@ def parse_rule(
     """Parse a statement's bounds against its axes, its loop order and the program's extents into inclusive affine bounds beside the clip.
 
     ``axes`` lists the statement's axes and ``loop`` its loop order, a
-    permutation of them; ``bounds`` holds one ``(axis, (lower, upper))`` pair
-    per ruled axis. A bound is refused, naming the rule: a coefficient,
+    permutation of them, which the rule keeps as its ``loop_order``;
+    ``bounds`` holds one ``(axis, (lower, upper))`` pair per ruled axis. A bound is refused, naming the rule: a coefficient,
     whitespace or any other character; an empty string; the bounded axis
     itself or an inner one, which is not a loop nest; a lowercase letter that
     is no axis of the statement, an extent being spelled in uppercase; an
@@ -214,7 +216,85 @@ def unclipped(rule: Rule) -> Rule:
     """
     lower = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.lower]
     upper = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.upper]
-    return Rule(rule.name, rule.axes, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), True)
+    return Rule(rule.name, rule.loop_order, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), True)
+
+
+def clipped(rule: Rule, position: int, coordinates: Sequence[int]) -> tuple[int, int]:
+    """Give the least and the greatest coordinate the axis at ``position`` takes at the coordinates of the axes around it, by its bounds; the innermost of the two is the range a search, a chain's step or a point's enumeration runs it over.
+
+    >>> rule = parse_rule("C", "ijk", "ijk", {"i": 4, "j": 3, "k": 4}, (("k", (0, "i+1")),))
+    >>> clipped(rule, 2, (2, 1)), clipped(rule, 0, ()), clipped(rule, 1, (3,))
+    ((0, 2), (0, 3), (0, 2))
+    """
+    return (max(bound.value.at(coordinates) for bound in rule.lower[position]),
+            min(bound.value.at(coordinates) for bound in rule.upper[position]))
+
+
+def nested_points(rule: Rule, positions: Sequence[int]) -> Iterator[tuple[int, ...]]:
+    """Yield the points of a ruled domain in loop order, each axis running over its clipped range at the coordinates around it, as coordinates in the axes' own order.
+
+    ``positions`` gives, per axis of the statement, its position in the loop
+    order, so that a yielded tuple is read in the statement's axis order.
+
+    >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
+    >>> list(nested_points(rule, (0, 1, 2)))
+    [(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1), (2, 0, 0), (2, 0, 1), (2, 0, 2), (2, 1, 0), (2, 1, 1), (2, 1, 2)]
+    """
+    coordinates: list[int] = []
+
+    def descend(level: int):
+        """Extend the coordinates of the axes outside ``level`` by each value inside its clipped range."""
+        if level == len(rule.loop_order):
+            yield tuple(coordinates[position] for position in positions)
+            return
+        least, greatest = clipped(rule, level, coordinates)
+        for value in range(least, greatest + 1):
+            coordinates.append(value)
+            yield from descend(level + 1)
+            coordinates.pop()
+
+    yield from descend(0)
+
+
+def constant(rule: Rule, axis: str, value: int) -> Bound:
+    """Give the constant bound ``axis = value`` on a ruled domain, to serve as a lower or as an upper bound."""
+    return Bound(Affine(value, (0,) * len(rule.loop_order)), f"{axis} = {value}")
+
+
+def fixing(rule: Rule, coordinates: Mapping[str, int]) -> tuple[list[tuple[int, Bound]], list[tuple[int, Bound]]]:
+    """Give the lower and the upper bounds that hold the named axes of a ruled domain at coordinates, as a chain, a step or a fibre needs."""
+    lower: list[tuple[int, Bound]] = []
+    upper: list[tuple[int, Bound]] = []
+    for axis, value in coordinates.items():
+        fix(lower, upper, rule, axis, value)
+    return lower, upper
+
+
+def fix(lower: list[tuple[int, Bound]], upper: list[tuple[int, Bound]], rule: Rule, axis: str, value: int) -> None:
+    """Hold an axis of a ruled domain at a value in bounds being assembled, as a lower and as an upper bound."""
+    position = rule.loop_order.index(axis)
+    lower.append((position, constant(rule, axis, value)))
+    upper.append((position, constant(rule, axis, value)))
+
+
+def chain_box(rule: Rule, values: Mapping[str, int], chain: str, index: int) -> tuple[int, int, int] | None:
+    """Give, for the chain axis at ``index`` of ``chain`` read at ``values``, its least and greatest coordinate and the number of points the chain axes inside it take at each of its values, where their bounds name no chain axis from this one in; ``None`` where one does.
+
+    The chain's points before a coordinate of the axis are then that
+    coordinate's distance from the least times the third number, and a
+    step is undone by a division, where otherwise each is a count.
+    """
+    axis = chain[index]
+    inside = chain[index + 1:]
+    position = rule.loop_order.index(axis)
+    inner = [rule.loop_order.index(c) for c in inside]
+    if any(bound.value.terms[p] for c in inner for bound in (*rule.lower[c], *rule.upper[c]) for p in (position, *inner)):
+        return None
+    coordinates = [values.get(a, 0) for a in rule.loop_order]  # A chain axis inside the one at ``index`` has no coordinate yet.
+    least, _ = clipped(rule, position, coordinates)
+    _, greatest = clipped(rule, position, coordinates)
+    points = prod(max(0, clipped(rule, c, coordinates)[1] - clipped(rule, c, coordinates)[0] + 1) for c in inner)
+    return least, greatest, points
 
 
 def intervals(
