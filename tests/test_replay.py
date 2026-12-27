@@ -77,12 +77,19 @@ class DotProductTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out-of-order"):
             self.run_trace((*self.trace[:2], Point("C", (0, 0, 1))))
 
-    def test_reloaded_partial_sum_needs_a_new_store_after_the_last_update(self):
+    def test_a_reloaded_partial_sum_feeds_the_next_step(self):
+        # Storing C after its first step, dropping it and loading it back: the next step finds version one resident
+        # and the chain completes; the spill costs a write and a read, 5 reads and 2 writes for 4 and 1.
         spill = (Move("store", self.c), Move("drop", self.c), Move("load", self.c))
         trace = (*self.trace[:5], *spill, *self.trace[5:])
         self.assertEqual(self.run_trace(trace), Replay({"C": [[-7]]}, 5, 2, 3, 2))
+
+    def test_a_reloaded_partial_sum_needs_a_new_store_after_the_last_update(self):
+        # The store on the way out holds version one of two: the final store must come after the last step.
+        spill = (Move("store", self.c), Move("drop", self.c), Move("load", self.c))
+        trace = (*self.trace[:5], *spill, *self.trace[5:])
         with self.assertRaisesRegex(ValueError, "unstored output"):
-            self.run_trace(trace[:-1])  # The stored partial sum is stale.
+            self.run_trace(trace[:-1])
 
     def test_final_store_is_checked_by_version_even_when_the_partial_equals_the_result(self):
         data = {"A": [[1, 0]], "B": [[3], [4]]}  # C = 1*3 + 0*4 = 3 equals the stored partial 1*3.
@@ -227,7 +234,7 @@ class ValueVersionTest(unittest.TestCase):
         repeated = (move("load", "a"), move("load", "b"), Point("x", ()), Point("x", ()), move("load", "c"),
                     Point("y", ()), move("store", "y"))
         self.assertEqual(DEAD_WORK.work, 3)
-        with self.assertRaisesRegex(ValueError, "unfinished program: Word\\(array='dead'"):
+        with self.assertRaisesRegex(ValueError, r"unfinished program: Word\(array='dead'"):
             replay(DEAD_WORK, DEAD_DATA, 5, repeated)  # Three executed, three prescribed, y correct.
         complete = (*repeated, move("load", "d"), move("load", "e"), Point("dead", ()))
         self.assertEqual(replay(DEAD_WORK, DEAD_DATA, 8, complete), Replay({"y": -30}, 5, 1, 8, 4))
@@ -249,7 +256,7 @@ class ValueVersionTest(unittest.TestCase):
         data, rule = {"a": 2, "b": -3, "e": 3, "d": 5}, {"y": True, "r": True}
         twice = (move("load", "a"), move("load", "b"), Point("q", ()), move("drop", "a"), move("drop", "b"),
                  move("load", "e"), Point("r", ()), Point("y", ()), Point("r", ()), Point("y", ()))
-        with self.assertRaisesRegex(ValueError, "cannot drop unsaved live word: Word\\(array='q'"):
+        with self.assertRaisesRegex(ValueError, r"cannot drop unsaved live word: Word\(array='q'"):
             replay(program, data, 4, (*twice, move("drop", "r"), move("drop", "q")), recomputation=rule)
         other = (move("load", "d"), Point("z", ()), move("store", "z"))
         self.assertEqual(replay(program, data, 6, (*twice, *other, move("drop", "r"), move("drop", "q")),
@@ -334,13 +341,13 @@ class InPlaceUpdateTest(unittest.TestCase):
         p, data = rank_one_in_place(), RANK_ONE_DATA
         emitted = tuple(trace_in_statement_order(p))
         without_load = tuple(op for op in emitted if op != move("load", "A", 0, 0))
-        with self.assertRaisesRegex(ValueError, "nonresident accumulator: Point\\(statement='A', indices=\\(0, 0\\)"):
+        with self.assertRaisesRegex(ValueError, r"nonresident accumulator: Point\(statement='A', indices=\(0, 0\)"):
             replay(p, data, 4, without_load)
         first = emitted[:emitted.index(move("store", "A", 0, 0)) + 1]  # Up to the store of A[0,0].
         with self.assertRaisesRegex(ValueError, "repeated update"):
             replay(p, data, 4, (*first, Point("A", (0, 0))))
         unstored = tuple(op for op in emitted if op != move("store", "A", 1, 1))
-        with self.assertRaisesRegex(ValueError, "unsaved live word: Word\\(array='A', indices=\\(1, 1\\)"):
+        with self.assertRaisesRegex(ValueError, r"unsaved live word: Word\(array='A', indices=\(1, 1\)"):
             replay(p, data, 4, unstored)
 
     def test_no_rule_permits_an_array_updated_in_place_to_be_made_again(self):
@@ -580,10 +587,10 @@ class GeneralStatementTest(unittest.TestCase):
         # is 4 + 4. In one group each C stays resident from its assignment to that read and is never stored: reads
         # a 2 and b 2, 4; writes s 1. Each a[i] is released after its second j and each b[j] after its second i, so
         # the peak is 6, first reached at C's (1, 0): b[0], b[1], C[0,0], C[0,1] resident, a[1] loaded and C[1,0]
-        # assigned; C's (1, 1) holds as many, and each of s's points holds a C and s. Released between statements,
-        # each C is stored at its assignment and loaded back at s's read: reads 4 + 4, 8; writes 4 + 1, 5; C's group
-        # holds at most 4, first at (0, 1), before a[0] is released: a[0], b[0], b[1] and C[0,1]; s's group never
-        # more than 2.
+        # assigned; C's (1, 1) holds as many. Then s's points hold 5, 4, 3 and 2: with all four C and s, then one C
+        # leaving after each of s's reads. Released between statements, each C is stored at its assignment and loaded
+        # back at s's read: reads 4 + 4, 8; writes 4 + 1, 5; C's group holds at most 4, first at (0, 1), before a[0]
+        # is released: a[0], b[0], b[1] and C[0,1]; s's group holds a C and s at each of its points, never more than 2.
         first = Statement(output=Access("C", "ij"), operands=(Access("a", "i"), Access("b", "j")), reduction="", function=outer_product)
         second = Statement(output=Access("s", ""), operands=(Access("C", "ij"), Access("C", "ij"), Access("s", "")), reduction="ij",
                            function=lambda x, y, previous: previous + x + y)

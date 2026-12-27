@@ -24,7 +24,7 @@ from math import floor, lcm, prod
 from .bounds import EVERY_TRACE, ChargedClass, PhaseBound, Scope, group_counts, phase_bound, supply_counts
 from .covers import Cover, optimal_cover, rational_power, tile_constants
 from .graphs import SymbolicGraph, candidate_groups, symbolic_graph
-from .model import Access, Move, Point, Program, Statement, Word
+from .model import Access, Move, Point, Program, Statement, Word, _spelled
 from .replay import Replay, Rule, describe_rule, replay, resolve_rule
 from .schedules import STRATEGIES, BoxOrder, Order, StatementOrder, box_supplies, candidate_orders, least_cost, makes_once
 
@@ -550,7 +550,7 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
     features = []
     for name in group:
         statement = program.statement(name)
-        features.extend(_Feature(OFFSETS, array) for array in dict.fromkeys(a.name for a in statement.accesses if any(a.offsets)))
+        features.extend(_Feature(OFFSETS, array) for array in dict.fromkeys(a.name for a in statement.accesses if a.has_offsets))
         count = len(statement.operands)
         if count > 2:
             features.append(_Feature(SEVERAL_OPERANDS, name))
@@ -1175,7 +1175,7 @@ def _readers(program: Program, group: tuple[str, ...]) -> dict[str, tuple[str, .
 def _box_text(program: Program, reference: SoapReference, box: BoxOrder, permitted: Set[str]) -> str:
     """Explain how the fused tile supplies the consumer and whether the rule admits this box."""
     consumer = program.statement(box.statement)
-    reads = [f"{access.name}[{','.join(access.axes)}]" for access in consumer.operands if access.name == box.supply]
+    reads = [_spelled(access) for access in consumer.operands if access.name == box.supply]
     text = f"the fused tile proposes a box of {box.statement} supplying {_joined(reads)}"
     if box.reduction_sides:
         ((axis, by),) = box.reduction_sides.items()

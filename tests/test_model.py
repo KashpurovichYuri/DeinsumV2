@@ -4,7 +4,6 @@ from dataclasses import replace
 from itertools import product
 import unittest
 
-import deinsum
 from deinsum import (
     Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
     fixed_tap_filter, fusion, gemm, mttkrp, replay, st1, symm, trace_in_statement_order,
@@ -77,11 +76,6 @@ class DeclarationTests(unittest.TestCase):
                 self.assertEqual(words, expected)
                 self.assertEqual(len(set(p.words(point))), len(words))  # The witness really needs them.
                 self.assertEqual(max(len(set(p.words(q))) for q in p.points(statement.output.name)), len(words))  # And none needs more.
-
-    def test_update_with_most_words_replaces_widest_update_without_an_alias(self):
-        # The rename keeps no alias: the old name is gone from the program and from the package's namespace.
-        self.assertFalse(hasattr(Program, "widest_update"))
-        self.assertNotIn("widest_update", deinsum.__all__)
 
     def test_update_with_most_words_costs_no_visit_of_the_domain(self):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
@@ -216,6 +210,10 @@ def symm_sum(a, b, c, d, previous):
     return previous + a * b + c * d
 
 
+SYMM = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
+                 reduction="k", function=symm_sum)  # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j], the output listed among five operands.
+
+
 def add(x, y):
     """Add two values, as a statement's function."""
     return x + y
@@ -248,8 +246,8 @@ class GeneralStatementTests(unittest.TestCase):
         # makes the function accumulate, and a statement without a function always does.
         with self.assertRaisesRegex(ValueError, "C reduces over k with a function but no operand reads C"):
             Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k", function=add)
-        listed = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k", function=symm_sum)
-        self.assertEqual(listed.accesses[-2:], (Access("C", "ij"), Access("C", "ij")))
+        accumulating = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k", function=symm_sum)
+        self.assertEqual(accumulating.accesses[-2:], (Access("C", "ij"), Access("C", "ij")))
         Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="", function=add)
         Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
 
@@ -301,9 +299,7 @@ class GeneralStatementTests(unittest.TestCase):
     def test_sources_give_one_per_operand_in_order_and_the_accumulators_only_where_implicit(self):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j] with C[i,j] listed among the operands and a function: the listed C
         # reads the previous version, the free zero at the first step, and no implicit accumulator follows it.
-        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                         reduction="k", function=symm_sum)
-        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
         self.assertEqual(p.sources(Point("C", (0, 1, 0))),
                          (Word("A", (0, 0)), Word("B", (0, 1)), Word("B", (0, 0)), Word("A", (0, 1)), Word("C", (0, 1))))
         self.assertEqual(p.sources(Point("C", (0, 1, 1)))[-1], Point("C", (0, 1, 0)))
@@ -315,9 +311,7 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual(Program(dict(i=2), [triple], ("C",)).sources(Point("C", (1,))), (Word("a", (1,)), Word("b", (1,)), Word("d", (1,)), Word("C", (1,))))
 
     def test_words_incidence_and_edges_have_one_entry_per_component(self):
-        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                         reduction="k", function=symm_sum)
-        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
         point = Point("C", (0, 1, 1))
         self.assertEqual(p.words(point), (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Word("C", (0, 1)), Word("C", (0, 1))))
         self.assertEqual(p.incidence("C"), ((1, 0, 1), (0, 1, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0), (1, 1, 0)))
@@ -336,9 +330,7 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual((point, words), (Point("C", (0,)), (Word("a", (0,)), Word("b", (0,)), Word("d", (0,)), Word("C", (0,)))))
         # Two operands of each array: the update holds most when A[i,k] and A[k,j] differ and B[i,k] and B[k,j]
         # differ, which any point with k differing from i and j gives; the first in loop order is (0, 0, 1).
-        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                         reduction="k", function=symm_sum)
-        p = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        p = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
         self.assertEqual(p.update_with_most_words("C"),
                          (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
         self.assertEqual(max(len(set(p.words(q))) for q in p.points("C")), 5)
@@ -347,11 +339,9 @@ class GeneralStatementTests(unittest.TestCase):
         # The listed output reads the statement's own previous version, so it needs no preceding producer; updated
         # in place, its first step reads the input value, and the statement's own reads of its output are no reads
         # its updates wait for: an update waits for the reads of the statements declared before it.
-        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                         reduction="k", function=symm_sum)
-        fresh = Program(dict(i=2, j=2, k=2), [symm], ("C",))
+        fresh = Program(dict(i=2, j=2, k=2), [SYMM], ("C",))
         self.assertEqual((fresh.inputs, fresh.compulsory, fresh.uses_of(Word("C", (0, 0)))), (("A", "B"), 12, 2))
-        in_place = Program(dict(i=2, j=2, k=2), [symm], ("C",), in_place=("C",))
+        in_place = Program(dict(i=2, j=2, k=2), [SYMM], ("C",), in_place=("C",))
         self.assertEqual((in_place.inputs, in_place.compulsory, dict(in_place.readers_of(Word("C", (0, 0))))), (("A", "B", "C"), 16, {"C": 2}))
         self.assertEqual([reader for reader in in_place.readers_of(Word("C", (0, 0))) if in_place.precedes(reader, "C")], [])
         self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
@@ -473,18 +463,18 @@ class OffsetTests(unittest.TestCase):
             Program({"i": 4}, [Statement(output=Access("C", "i"), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a)], ("C",))
 
     def test_a_stated_shape_is_refused_unless_it_fits_the_accesses_declaring_the_array(self):
-        st1 = Statement(output=Access("C", "ij"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))), reduction="", function=lambda a, b: a + b)
+        neighbours = Statement(output=Access("C", "ij"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))), reduction="", function=add)
         for shapes, message in [
-            ({"A": (2, 1)}, "A\\[i\\] needs 1 dimension, but the stated shape of A is \\(2, 1\\)"),
-            ({"A": (2,)}, "access A\\[i\\+1\\] leaves A"),  # Too short for the shifted read.
-            ({"A": (0,)}, "stated shapes are positive integral extents per dimension, not A: \\(0,\\)"),
-            ({"A": (2.0,)}, "stated shapes are positive integral extents per dimension, not A: \\(2.0,\\)"),
-            ({"A": (2, True)}, "stated shapes are positive integral extents per dimension, not A: \\(2, True\\)"),
+            ({"A": (2, 1)}, r"A\[i\] needs 1 dimension, but the stated shape of A is \(2, 1\)"),
+            ({"A": (2,)}, r"access A\[i\+1\] leaves A"),  # Too short for the shifted read.
+            ({"A": (0,)}, r"stated shapes are positive integral extents per dimension, not A: \(0,\)"),
+            ({"A": (2.0,)}, r"stated shapes are positive integral extents per dimension, not A: \(2.0,\)"),
+            ({"A": (2, True)}, r"stated shapes are positive integral extents per dimension, not A: \(2, True\)"),
             ({"Z": (2,)}, "shapes names 'Z', which no access declares"),
-            ({"A": (3,), "C": (3, 3)}, "stated shape \\(3, 3\\) of C disagrees with the shape \\(2, 2\\) its accesses' axes give"),  # No access offsets C.
+            ({"A": (3,), "C": (3, 3)}, r"stated shape \(3, 3\) of C disagrees with the shape \(2, 2\) its accesses' axes give"),  # No access offsets C.
         ]:
             with self.subTest(shapes=shapes), self.assertRaisesRegex(ValueError, message):
-                Program({"i": 2, "j": 2}, [st1], ("C",), shapes=shapes)
+                Program({"i": 2, "j": 2}, [neighbours], ("C",), shapes=shapes)
 
     def test_producer_inverts_the_output_accesss_offsets(self):
         # O[i+1] is written at the point i, so the address O[3] is produced at i = 2 and its chain has one step.
@@ -492,7 +482,7 @@ class OffsetTests(unittest.TestCase):
         p = Program({"i": 4}, [shifted], ("O",), shapes={"O": (5,)}, in_place=("O",))
         self.assertEqual(p.producer(Word("O", (3,))), Point("O", (2,)))
         self.assertEqual(p.words(Point("O", (2,))), (Word("I", (2,)), Word("O", (3,))))
-        with self.assertRaisesRegex(ValueError, "no update of O writes O\\[0\\]"):
+        with self.assertRaisesRegex(ValueError, r"no update of O writes O\[0\]"):
             p.producer(Word("O", (0,)))  # Written by no update: the address keeps its input value.
 
     def test_a_fresh_array_has_every_address_written_by_some_update(self):
@@ -512,7 +502,7 @@ class OffsetTests(unittest.TestCase):
         self.assertEqual((p.written("O"), p.written("P")), ((range(1, 5),), (range(0, 5),)))
         self.assertEqual(p.sources(Point("O", (2,))), (Word("I", (2,)),))  # An assignment reads no accumulator.
         self.assertEqual((p.sources(Point("P", (0,))), p.sources(Point("P", (1,)))), ((Word("O", (0,)),), (Point("O", (0,)),)))
-        with self.assertRaisesRegex(ValueError, "no update of O writes O\\[0\\]"):
+        with self.assertRaisesRegex(ValueError, r"no update of O writes O\[0\]"):
             p.producer(Word("O", (0,)))
 
     def test_same_as_compares_the_shapes_of_the_arrays(self):

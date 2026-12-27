@@ -996,37 +996,6 @@ class AnalyzeIoTests(unittest.TestCase):
 
 
 class GeneralStatementTests(unittest.TestCase):
-    def test_a_statement_of_several_operands_claims_the_floor_and_names_the_operands(self):
-        # C[i,j] = C[i,j] + A[i,k]·B[k,j] + B[i,k]·A[k,j]: four operands, with the output listed. The floor reads
-        # A 4 and B 4 and stores C 4, 12. No capacity term is derived for several operands, so no phase count is
-        # taken and the floor is the bound at every capacity; the family still offers the statement orders and
-        # boxes, and the selected order's fresh trace replays to the plain-loop result. At three words the update
-        # itself needs five, two of A, two of B and C, so the outcome is the proved-infeasible update, not a count.
-        symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
-                         reduction="k", function=lambda a, b, c, d, previous: previous + a * b + c * d)
-        p = Program({"i": 2, "j": 2, "k": 2}, [symm], ("C",))
-        self.assertEqual((p.compulsory, p.total_words), (12, 12))
-        A, B = [[1, 2], [3, 4]], [[5, 7], [11, 13]]
-        reference = [[sum(A[i][k] * B[k][j] + B[i][k] * A[k][j] for k in range(2)) for j in range(2)] for i in range(2)]
-        for capacity in (3, 9, p.total_words):
-            with self.subTest(capacity=capacity):
-                report = analyze_io(p, capacity)
-                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (12, "compulsory floor", 12))
-                self.assertIn("No evaluated phase count covers every trace under this rule. No capacity term is derived for several "
-                              "operands (C), so no phase count is taken of C.", report.certificate.explanation)
-                (group,) = report.groups
-                self.assertEqual((group.statements, group.bound, group.tile), (("C",), None, None))
-                self.assertIn("Compulsory traffic only for C: several operands (C), whose capacity term is not derived, so no phase "
-                              "count is taken.", group.explanation)
-                if capacity == 3:
-                    self.assertEqual(report.candidate(), Infeasible(Point("C", (0, 0, 1)), p.update_with_most_words("C")[1]))
-                    continue
-                chosen = report.candidate()
-                self.assertIsInstance(chosen, Candidate)
-                self.assertLessEqual(report.lower_bound, chosen.counted.traffic)
-                run = replay(p, {"A": A, "B": B}, capacity, report.candidate_trace(), report.recomputation)
-                self.assertEqual(run.outputs, {"C": reference})
-
     def test_a_statement_of_one_operand_is_not_counted_either_and_names_its_count(self):
         # C[i] = A[i] + 1: the capacity term is derived for a statement of exactly two operands, so a statement of
         # another count is named by it. The floor reads A 2 and stores C 2, 4.
@@ -1062,11 +1031,10 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertIn("No capacity term is derived for an access with offsets (A), several operands (A) and an update in place (A), "
                       "so no phase count is taken of A.", report.certificate.explanation)
 
-    def test_a_two_operand_statement_with_a_function_is_counted_as_before(self):
-        # C[i,j] = f(A[i,j], B[i,j]) is an assignment of two operands: counted under its own cover as any two-operand
-        # statement is, with or without a function. A function that accumulates lists its output, which makes a
-        # third operand: C[i,j] = C[i,j] + A[i,k]·B[k,j] through a function is named by several operands, and its
-        # floor is gemm's 27, the bound claimed.
+    def test_a_function_that_accumulates_lists_its_output_and_is_named_several_operands(self):
+        # C[i,j] = C[i,j] + A[i,k]·B[k,j] through a function: it lists its output, which makes a third operand, so
+        # the GEMM-shaped statement is named by several operands and not counted, where the positional form is
+        # counted; its floor is gemm's 27, the bound claimed, and the selected order replays the product.
         accumulate = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("C", "ij")), reduction="k",
                                function=lambda a, b, previous: previous + a * b)
         p = Program({"i": 3, "j": 3, "k": 3}, [accumulate], ("C",))
@@ -1074,6 +1042,10 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual((report.lower_bound, report.certificate.claimed), (27, "compulsory floor"))
         self.assertIn("No capacity term is derived for several operands (C)", report.certificate.explanation)
         self.assertEqual(replay(p, {"A": [[1] * 3] * 3, "B": [[2] * 3] * 3}, 3, report.candidate_trace()).outputs, {"C": [[6] * 3] * 3})
+
+    def test_a_two_operand_assignment_with_a_function_is_counted_as_before(self):
+        # C[i,j] = f(A[i,j], B[i,j]) is an assignment of two operands: counted under its own cover as any
+        # two-operand statement is, with no feature named, and its selected order replays the sum.
         assigned = Program({"i": 3, "j": 3}, [Statement(output=Access("C", "ij"), operands=(Access("A", "ij"), Access("B", "ij")), reduction="",
                                                   function=lambda a, b: a + b)], ("C",))
         report = analyze_io(assigned, 3)

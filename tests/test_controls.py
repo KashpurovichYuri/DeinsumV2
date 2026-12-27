@@ -434,16 +434,13 @@ class SymmTests(unittest.TestCase):
     def test_symm_declares_five_operands_with_the_output_among_them_and_a_function(self):
         # C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]: the output's access is the last operand, so the function accumulates
         # through it and no implicit accumulator read follows. A is read as A[i,k] and A[k,j] and B as B[k,j] and B[i,k],
-        # which forces one extent on i, j and k. The floor reads A 4 and B 4 and stores C 4, 12.
+        # which forces one extent on i, j and k. The floor reads A 4 and B 4 and stores C 4, 12. One dependence edge
+        # per reading component: the four operands, then the listed C, whose self-edge is the accumulator's.
         p = symm(2)
         self.assertEqual((p.inputs, p.outputs, p.work, p.compulsory), (("A", "B"), ("C",), 8, 12))
         self.assertEqual((p.loop_order("C"), p.statements["C"].reduction, p.statements["C"].lists_output), ("ijk", "k", True))
         self.assertEqual(p.sources(Point("C", (0, 1, 1))),
                          (Word("A", (0, 1)), Word("B", (1, 1)), Word("B", (0, 1)), Word("A", (1, 1)), Point("C", (0, 1, 0))))
-        # Five components: two of A and two of B differ wherever k differs from i and from j, so the update with the
-        # most words holds five, first at (0, 0, 1) in loop order; the listed C is the output's address.
-        self.assertEqual(p.update_with_most_words("C"),
-                         (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
         self.assertEqual([(edge.source, edge.target) for edge in symbolic_graph(p).edges], [("A", "C"), ("B", "C"), ("B", "C"), ("A", "C"), ("C", "C")])
 
     def test_statement_order_replays_symm_and_moves_what_the_emitter_holds(self):
@@ -495,8 +492,8 @@ class St1Tests(unittest.TestCase):
         # B[0], B[1] and assigns C[0,0]; each further j loads one B and stores and releases the C of the point before,
         # so (0, 2) holds A[0], A[1], B[0..3] and C[0,2]: the peak of 7, first reached there. A[0] is read in the first
         # row only and is released right after that update. The second row: (1, 0) loads A[2] and holds 7 again with
-        # C[1,0], and releases B[0], read only at j = 0; (1, 1) and (1, 2) hold 7 too, and (1, 2) releases the rest.
-        # Reads: A 3 and B 4, 7, each once. Writes: C 6. Updates 6.
+        # C[1,0]; B[0], read last at j = 0 of this row, leaves right after it, so (1, 1) holds 6 with C[1,1], and
+        # B[1] leaves there too, so (1, 2) holds 5. Reads: A 3 and B 4, 7, each once. Writes: C 6. Updates 6.
         p = st1(2, 3)
         inputs, outputs = st1_reference(2, 3)
         run = replay(p, inputs, p.total_words, trace_in_statement_order(p))

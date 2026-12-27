@@ -9,10 +9,9 @@ and version into the slow slot and a load restores both. Each access must see
 the version it reads, and an update overwrites a version only once every
 reader of it in canonical order has run. An update applies the statement's
 function to its operands' values, or the n-ary multiply–accumulate, in exact
-arithmetic. The recomputation rule decides which
-intermediates may be discarded unsaved or made again. There is no implicit
-spilling. Without inputs the same engine checks dependencies and memory and
-only counts.
+arithmetic. The recomputation rule decides which intermediates may be
+discarded unsaved or made again. There is no implicit spilling. Without
+inputs the same engine checks dependencies and memory and only counts.
 """
 
 from collections import Counter
