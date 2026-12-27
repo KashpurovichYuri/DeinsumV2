@@ -11,7 +11,7 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** ready-for-agent
+**Status:** in implementation since 2026-12-27, in two rounds (below); the decisions are taken
 
 - [ ] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
 - [ ] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
@@ -102,3 +102,108 @@ every range is `(0, S_k − 1, 1)` and every memlet a bare coordinate list
 answered); whether `sym_reduction` is ever unsound rather than weaker; and the
 collapsed-map shapes the pin's own benchmarks use, which the probes did not
 rebuild from source.
+
+## Decisions taken on 2026-12-27 before implementation
+
+Settled by the main agent under the spec's leave ("the spelling of the domain rule ... is its
+ticket's to settle and record"), each checked by a prototype under `/tmp/opencode` against plain
+loops before an implementer was briefed. The prototype is not kept; the package's tests are the
+evidence that stays.
+
+**Spelling.** A statement takes two keyword-only arguments beside the two forms it has,
+`Statement(..., order=..., bounds=...)`. `order` is a string: a permutation of the statement's axes
+that is its loop order; without it the loop order is today's, the free axes in the extents' order
+and the reduction innermost in its declared order. `bounds` maps an axis to a pair `(lower, upper)`,
+half-open as the paper's Python ranges are, `lower <= x < upper`, cut to `0 <= x < extent`; an axis
+without an entry runs from zero to its extent. A bound is an integer or a string: a sum of terms
+joined by `+` or `-`, a term being a lowercase letter naming an axis outer to the bounded one in the
+loop order, an uppercase letter naming the extent of that axis (which the program binds, whether or
+not the axis is the statement's), or an integer. A coefficient, a space or another character is
+refused, as is a bound naming its own axis or an inner one (*not a loop nest*, naming the axis and
+the loop order), a letter that names neither an outer axis nor an extent, a key that is not an axis
+of the statement, and an `order` that is not a permutation. Uppercase extents keep a window's
+`I-1`, the extent of `i` on `i`'s own bound, distinct from the coordinate `i`, which the rule forbids
+the bound to name. So TRMM is `Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"),
+"k", bounds={"k": (0, "i+1")})`; LU's update, in 05, takes `order="kij"` with `i` and `j` from
+`"k+1"`.
+
+**The loop order is the statement's.** `program.axes[name]` is the declared order where one is
+declared and today's order otherwise, and `loop_order(name)` likewise, so a declared order is the
+one order the points, the rules and `Point.indices` share. A rule is read against the loop order:
+"outer" is before it there. A declared order is what puts a reduction axis outermost, which LU's
+and Cholesky's nests and Example 1's need for their bounds to be affine in the axes around them;
+with the default order LU's rule would be `k < min(i, j)`, which the grammar cannot spell. The
+chain of an address is its updates in the loop order restricted to the reduction axes.
+
+**One summation counts everything.** A private module of the package, behind `Program` and tested
+through it, counts the integer points of a ruled domain: axes with numeric extents, per axis a
+conjunction of inclusive bounds `L <= x <= U`, each affine with unit coefficients in the earlier
+axes and an integer constant, and conditions `g >= 0` affine over any axes. It sums from the
+innermost axis outward, as the pin's `count_V` does (`soap.py:713-722`), by Faulhaber's polynomials
+in exact rationals from the standard library; where the pin has no clip, a bound here is cut at the
+extent, so at each level the range of the axis is `[max L, min U]`, and which bound is the greatest
+lower or least upper one is a case split on the axes outside, ties broken by index so the cases are
+disjoint; each case's non-emptiness is a condition carried outward. Every condition's sign is first
+settled over the axes' bounding intervals; one that stays undecided is read as a bound on its
+latest named axis, which a coefficient of one gives directly and a coefficient of another size
+gives when the condition names that axis alone (by the ceiling or floor); a condition naming two
+axes with a non-unit coefficient on the later one is refused, naming the two bounds, and the
+declaration with it, which is the spec's "where an inverse cannot be given the declaration is
+refused, and the refusal says so". Prototype: it agreed with plain loops on every accepted one of
+33,000 random domains of one to five axes with adversarial signs and on the shapes below, refused
+about one in a hundred of the random ones and none of the shapes, and ran in under two
+milliseconds at extents of a thousand (twenty-eight on a pathological five-axis nest).
+`work_of`, the chain of an address, the position of an update in it and its inverse, the points at
+which an access selects an address and the size of an access's image are all counts of such a
+domain: a chain is the statement's domain with the output's coordinates fixed, the position a
+count with one reduction axis cut at the update's coordinate, the inverse a search on that count,
+a fibre the domain with an access's axes fixed.
+
+**An access's image is a projection, taken by elimination.** The image of an access over a ruled
+domain is the projection of the domain onto the axes the access selects, in their loop order. The
+selected axes' bounds become conditions; then each non-selected axis is eliminated from the
+innermost outward: its feasible set is an interval (its bounds, the clip, and the conditions naming
+it), non-empty exactly when each lower bound is at most each upper bound, and each of those
+conditions is affine in the axes outside it and becomes a bound on its latest named axis. What
+remains is a ruled domain on the selected axes, which the summation counts. Prototype: exact on
+every accepted one of 37,756 random cases and on TRMM's three images, LU's three and Example 1's;
+it refused five in a hundred of the random ones, by the same two-axis coefficient as above, and
+none of the shapes; TRMM's `B[k,j]`, a million addresses at a thousand, in a tenth of a
+millisecond. Where elimination is refused, the image is counted by enumeration: each address of
+the access's bounding interval is kept if its fibre is non-empty, which the same elimination
+decides with every selected coordinate a constant, where nothing can be refused. `image_size(name,
+access)` returns the count and says which of the two gave it; the floor sums images, so a program
+reading a triangle of a dense array is not charged the whole array. The union of several
+accesses' images, which the floor's rule needs for an array read through several accesses or
+updated in place, is counted by inclusion and exclusion over their intersections, an intersection
+being the same elimination over one copy of the statement's domain per access with the selected
+coordinates equated in array coordinates.
+
+**Two rounds, each reviewed on both axes before the next.** Round one declares (rules, orders,
+refusals, `points`, `words`), counts work in closed form, inverts the chains and moves the four
+consumers of `reduction_lengths` to `chain_length(word)`, counts images by enumeration so the
+floor is exact from the first round, and declares the controls with the report's reason. Round two
+replaces enumeration by elimination where it is not refused, adds the intersections, and makes
+the floor of a triangular declaration at a thousand a count of milliseconds. One confirmation
+read closes the ticket.
+
+**Consumers.** `reduction_lengths` was a count per statement, which a ruled chain cannot give: it
+goes, and `chain_length(word)` answers per address, any length including none; replay's drop and
+finish, the graph's consumers and the emitter's box orders ask it. A box order visits the steps of
+each address's own chain, so it visits exactly the domain's points, and replay checks it as
+before. `written(name)` keeps its meaning, the bounding ranges per dimension of the addresses a
+statement writes; whether an address is written is `chain_length(word) > 0`. `update_with_most_words`
+visits the grid's points that lie in the domain; its docstring says that a ruled domain may hold an
+update outside the grid, so the count is a lower bound on the most any update needs there, and
+replay's capacity check stays the authority. `_underived` gains "a ruled domain" as a feature, and
+`soap_reference` records a ruled statement's work as the pin's `count_V` would spell it, a nested
+sum over its loop triples, not the product of the loop symbols, and names the clip the pin lacks.
+
+**Controls, declared in `kernels/controls.py`.** `trmm(m, n)`: `C[i,j] += A[i,k]·B[k,j]`, `k < i+1`,
+`A` m by m, `B` and `C` m by n, work `n·m(m+1)/2`, floor `m(m+1)/2 + 2mn`. `triangular_sum(n)`:
+`s[i] = Σ_{j<i+1} a[i,j]·b[j]`, work `N(N+1)/2`, floor `N(N+1)/2 + 2N`. `uneven_split(n, w)`:
+`s[i] = Σ_{j<i+w} a[i,j]·b[j]`, work `Σᵢ min(i+w, N)`. `short_inner(n)`: `s[i] = Σ_{j<i-2}
+a[i,j]·b[j]` in place, work `Σᵢ max(i-2, 0)`, whose first chains have no update. `three_tap_filter(n)`:
+`O[i-1] = k₋₁·I[i-1] + k₀·I[i] + k₁·I[i+1]` for `0 < i < N-1`, `I` of `N` and `O` of `N-2` stated
+with `shapes`, the taps scalar inputs; the same accesses over `i < N` are refused since `I[i-1]`
+leaves `I` at `i = 0`. The names are the implementer's to improve and record.
