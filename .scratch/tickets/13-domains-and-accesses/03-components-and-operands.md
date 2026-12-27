@@ -11,12 +11,113 @@ The spelling of the general statement is this ticket's to settle and record.
 
 **Status:** ready-for-agent
 
-- [ ] `Access(name, axes, offsets=(0, …))` adds one integer offset per tensor dimension to the selected coordinate; no offsets is the access every declaration uses today. An offset that is not integral or has the wrong arity is refused, naming the rule.
-- [ ] The general form of `Statement`, by keywords, declares one output access, any number of operand components in order and the reduction axes, with the optional `function(*operands)`, and a rectangular domain by default. Without a function the statement is the n-ary multiply–accumulate, so the positional form is unchanged and is its two-operand case; with a function it assigns unless the output's address is among the operands, and a reduction that neither accumulates nor lists its output is refused, naming the rule. The general form assigns: it reads the address it writes only when that address is among its operands, and a reduction whose output no operand reads is refused, naming the rule. The shape of an array that some access offsets is stated once by the caller and every access of that array must fit it; an access that leaves its array at any point of the domain is refused, naming the access, without visiting updates. The spelling is this ticket's to settle and record.
-- [ ] Two renames, decided with the user on 2026-12-26: `widest_update` becomes `update_with_most_words` as it is generalised here, and `schedule_in_statement_order` becomes `trace_in_statement_order`, the old name kept as an alias until the milestone's review, with a plainer spelling for its release flag; the README and the notes' programs use the new names.
-- [ ] Control, a filter with fixed taps: `O[i] = k₀·I[i] + k₁·I[i+1]`, the two taps scalar inputs, over the extent `i < N − 1` stated by the caller, so that every access lands inside `I`; `sources` gives each component's `Word`; the update with the most words is over the distinct words of all components; `incidence` has a row per component and `symbolic_graph` an edge per component. Statement order replays with values against a plain-loop reference and the counts are stated in the test. The same accesses over the full extent `i < N` are refused, since `I[i+1]` leaves `I` at `i = N − 1`; the three-tap interior filter waits for 04's ruled domain.
-- [ ] A kernel read as a tensor, Example 6's `O[…] += I[…+a,…]·K[a,…]` with `a` a loop variable, cannot be declared: an access is a coordinate selection plus constants, so there is nothing to write and nothing to refuse. The README says so and names the projections' §5.3 rule as the way in; that rule is the projections' control.
-- [ ] Control, four operands: Figure 2's `St1`, `C[i,j] = (A[i]+A[i+1])·(B[j]+B[j+1])`, with its function and no reduction, and SYMM, `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]` with `C[i,j]` among its operands; each replays in statement order against a plain-loop reference. Value-free replay counts the same.
-- [ ] Control, a refusal: the paper's stencil read `A[i−1,t]` on a rectangular domain in `i` is refused, since at `i = 0` it leaves `A`; the same access on Example 1's domain is not, which waits for 05.
-- [ ] `analyze_io` on each control returns the compulsory floor and a reason naming offsets or several operands for the capacity term; never an exception and never a term without a certificate.
-- [ ] Every existing test passes unchanged; the three module commands print the same numbers.
+- [x] `Access(name, axes, offsets=(0, …))` adds one integer offset per tensor dimension to the selected coordinate; no offsets is the access every declaration uses today. An offset that is not integral or has the wrong arity is refused, naming the rule.
+- [x] The general form of `Statement`, by keywords, declares one output access, any number of operand components in order and the reduction axes, with the optional `function(*operands)`, and a rectangular domain by default. Without a function the statement is the n-ary multiply–accumulate, so the positional form is unchanged and is its two-operand case; with a function it assigns unless the output's address is among the operands, and a reduction that neither accumulates nor lists its output is refused, naming the rule. The general form assigns: it reads the address it writes only when that address is among its operands, and a reduction whose output no operand reads is refused, naming the rule. The shape of an array that some access offsets is stated once by the caller and every access of that array must fit it; an access that leaves its array at any point of the domain is refused, naming the access, without visiting updates. The spelling is this ticket's to settle and record.
+- [x] Two renames, decided with the user on 2026-12-26: `widest_update` becomes `update_with_most_words` as it is generalised here, and `schedule_in_statement_order` becomes `trace_in_statement_order`, the old name kept as an alias until the milestone's review, with a plainer spelling for its release flag; the README and the notes' programs use the new names.
+- [x] Control, a filter with fixed taps: `O[i] = k₀·I[i] + k₁·I[i+1]`, the two taps scalar inputs, over the extent `i < N − 1` stated by the caller, so that every access lands inside `I`; `sources` gives each component's `Word`; the update with the most words is over the distinct words of all components; `incidence` has a row per component and `symbolic_graph` an edge per component. Statement order replays with values against a plain-loop reference and the counts are stated in the test. The same accesses over the full extent `i < N` are refused, since `I[i+1]` leaves `I` at `i = N − 1`; the three-tap interior filter waits for 04's ruled domain.
+- [x] A kernel read as a tensor, Example 6's `O[…] += I[…+a,…]·K[a,…]` with `a` a loop variable, cannot be declared: an access is a coordinate selection plus constants, so there is nothing to write and nothing to refuse. The README says so and names the projections' §5.3 rule as the way in; that rule is the projections' control.
+- [x] Control, four operands: Figure 2's `St1`, `C[i,j] = (A[i]+A[i+1])·(B[j]+B[j+1])`, with its function and no reduction, and SYMM, `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]` with `C[i,j]` among its operands; each replays in statement order against a plain-loop reference. Value-free replay counts the same.
+- [x] Control, a refusal: the paper's stencil read `A[i−1,t]` on a rectangular domain in `i` is refused, since at `i = 0` it leaves `A`; the same access on Example 1's domain is not, which waits for 05.
+- [x] `analyze_io` on each control returns the compulsory floor and a reason naming offsets or several operands for the capacity term; never an exception and never a term without a certificate.
+- [x] Every existing test passes unchanged; the three module commands print the same numbers.
+
+## Verification
+
+Done on 2026-12-27, implementation `af5fb51..e7f04f9` in six commits, one per part. `PYTHONPATH=src python3 -m
+unittest discover -s tests`: 426 tests, all passing, from 382 before: forty test methods and four doctests are new, and every existing test passes with its assertions
+unchanged, its two renamed calls following the renames below. The three module commands print output identical
+to the commit before, diffed whole. Each control's counts are derived by hand in a comment beside its assertion
+from how the emitter holds a word from its first to its last touch, and each replay with values is compared with
+a plain-loop reference in the test file:
+
+- SYMM at `n = 2`, one group: reads 8 (`A` 4 and `B` 4, each word read once: every `A[v,w]` is read at `(v, w, j)`
+  for every `j` and at `(i, w, v)` for every `i`), writes 4 (`C`, each at its last `k`), peak 9, first reached at
+  the load of `A[1,1]` before `(0, 1, 1)`, all of `A` and `B` being resident with `C[0,1]`; `(1, 0, 0)` holds 9
+  again. Eight updates, the prescribed work, and the traffic is the floor 12. At `n = 3` the values match the
+  reference. Released between statements there is still one group: the same trace.
+- Figure 2's `St1` at `n = 2, m = 3`: reads 7 (`A` 3, `B` 4, each once), writes 6, peak 7, first reached at
+  `(0, 2)`: `A[0]`, `A[1]`, `B[0..3]` and `C[0,2]`; `A[0]`, read in the first row only, is released right after
+  that update, and `(1, 0)`, `(1, 1)` and `(1, 2)` hold 7 again. Six updates; the traffic is the floor 13.
+- The filter at `N = 4`: reads 6 (`k0` 1, `k1` 1, `I` 4), writes 3, peak 5, first reached at `(0,)`, the two taps,
+  `I[0]`, `I[1]` and `O[0]`; each point releases its `I[i]` clean and stores and releases its `O[i]`. Three updates;
+  the traffic is the floor 9. Over the full extent `i < 4` the same accesses are refused: `I[i+1]` reaches 4 at
+  `i = 3`.
+- Value-free replay counts the same for each, and `analyze_io` on each claims the floor, names the features in the
+  spec's order (SYMM: several operands; `St1` and the filter: an access with offsets on each shifted array, then
+  several operands), takes no count and derives no tile, while its candidate's fresh trace replays to the
+  reference at the fallback's peak and at `total_words`; one word below the five an update needs, the outcome is
+  the proved-infeasible update.
+
+Two first derivations were wrong where the replay's were right, and replay's `peak_at` and `resident_at_peak`
+showed each: SYMM's peak was placed at `(1, 0, 0)`, which ties the load of `A[1,1]` that first reaches it, and
+`St1`'s peak was counted as 8, `A[0]`'s release after the first row and `B[0]`'s at `(1, 0)` having been missed.
+Both were derived again by hand before the numbers were kept. The refusals are tested beside the module whose
+rule they are: `tests/test_model.py` for a non-integral offset, one of the wrong arity, the stencil read
+`A[i-1,t]` with `i` from zero (refused from the bounds at extents of a billion), a stated shape that does not fit
+its accesses, a reduction that neither accumulates nor lists its output and a statement of no operand;
+`tests/test_controls.py` for the filter over the full extent; `tests/test_gemm.py` for the GEMM tiler on a shifted
+or functional look-alike.
+
+## Decisions taken while implementing
+
+- **Stated shapes** are `Program(..., shapes={"I": (N,)})`: a mapping from an array to one positive integral
+  extent per dimension. An array some access offsets takes the stated shape, and every access of it must fit it; an
+  array no access offsets keeps the extents of its axes, and a stated shape for one must agree with them. A shape
+  naming an array no access declares is refused.
+- **The two forms of `Statement`.** The fields are `output`, `operands`, `reduction` and `function`; a hand-written
+  `__init__` takes the positional form `(left, right, output, reduction)` or the keyword form
+  `(output=…, operands=…, reduction=…, function=…)`, and refuses the two mixed except as `dataclasses.replace`
+  passes them: `replace(s, left=a)` or `right=b` replaces the first or second operand of a statement of exactly
+  two, so every existing `replace` call works unchanged. `left` and `right` are properties that name the operands of
+  a statement of exactly two and refuse another count by naming it. `accesses` and `words` are the operands in
+  order and then the output, so a listed output appears twice. `sources` gives one source per operand and appends
+  the accumulator's only for the n-ary multiply–accumulate whose output is not listed. `array_edges` yields one
+  edge per reading component and the implicit accumulator's self-edge; an assignment gets no self-edge and a listed
+  output one. A statement declares at least one operand: a constant needs no declaration, and no count, floor text
+  or data is stated for one (zero was first accepted and then refused for that reason).
+- **The refusal of a reduction that neither accumulates nor lists its output** is raised where the statement is
+  constructed, before any program sees it.
+- **The release flag** is `release`, as `StatementOrder.release` and the fallback's name spell it. The alias
+  `schedule_in_statement_order` accepts `release` and the former `release_between_statements`, and refuses the two
+  together when they disagree. `widest_update` keeps no alias.
+- **`Access.offsets`** defaults to `()` (or `None`), spelled as zero on every dimension once the access exists, so
+  an access with zero offsets is the access every declaration uses and compares equal to one declared with them.
+  The repr leaves zero offsets out, which keeps the two doctests that print an access unchanged; a non-integral
+  offset or one per dimension not given is refused where the access is constructed, naming the rule. An access that
+  leaves its array is refused by `Program`, naming the access, the coordinate, the point and the shape, and saying
+  that the shape is the extents of its axes when none was stated.
+- **The update with the most words** searches the points whose coordinates lie below the number of the statement's
+  axes, clipped at the extents, and near each offset difference where two components of one array name different
+  axes; it keeps the first with the most distinct words and stops when no two components share one. Every pattern
+  of equal coordinates the domain allows appears among such points, and for every existing declaration it names
+  the same words as before. The domain is never visited.
+- **What `analyze_io` names.** "an access with offsets (A)" for each array a statement reads through a shifted
+  component; "several operands (C)" for more than two operands and "one operand (C)" for one; then "an update in
+  place (A)", in the spec's order. A function that accumulates lists its output and so has a third operand: the
+  GEMM-shaped `C = f(A, B, C)` is therefore named as several operands, and the two-operand statement analysed as
+  today is the assignment `C = f(A, B)`.
+- **A statement reading its own array through another access**, the shape of LU's update, keeps today's treatment:
+  a forward read unless `in_place` names the array, then a read of the completed version that the statement order
+  refuses; that is ticket 05's. `readers_before` no longer lists the statement among the readers of the array it
+  updates in place, so a listed output updated in place reads the input value at its first step and waits for no
+  read of its own.
+- **`producer`** takes the output access's offsets off the address it is asked about, and refuses an address no
+  point of the statement writes; an output access with offsets is accepted by the declaration, and what replay
+  makes of the boundary addresses no point writes is left to ticket 05's domain rules.
+- **The controls.** `symm(n)` takes one extent, since `A[i,k]` with `A[k,j]` and `B[k,j]` with `B[i,k]` force one
+  extent on `i`, `j` and `k` (the paper's `2M²N/√S` reads `M = N`); `st1(n, m)` binds `i` then `j`; the filter's
+  function is `two_taps(k0, sample, k1, successor)` with the taps as scalar inputs named `k0` and `k1`, and
+  `fixed_tap_filter(n)` takes `N`, the length of `I`, binding `i` to `N − 1`. The functions are named functions of
+  scalars under `kernels/controls.py`, not lambdas, so a declaration's repr names them.
+- **The GEMM tiler** refuses offsets and a function by name, beside its three-distinct-accesses check.
+- **Glossary:** component, offset and function are entered; the README documents the general form, offsets, stated
+  shapes and the three controls, and says that a kernel read as a tensor cannot be declared, naming §5.3's rule.
+
+## Notes for the review
+
+- The second checkbox repeats its assign rule in two sentences of the same meaning; both hold.
+- "Any number of operand components" is read as one or more, as above.
+- The decision "a two-operand statement without offsets, with or without a function, is analysed as today" can
+  cover only an assignment: a function that reduces must list its output, which makes a third operand.
+- `symm` cannot be declared at `M ≠ N` under the package's shape agreement; the solver stage should know that the
+  paper's row does not state its arrays' extents.
