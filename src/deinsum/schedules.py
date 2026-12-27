@@ -228,7 +228,7 @@ def _inside(values: Iterable[int], extent: int, axis: str) -> Iterator[int]:
             yield index
 
 
-def schedule_in_statement_order(program: Program, *, release_between_statements: bool = False) -> Iterator[Move | Point]:
+def trace_in_statement_order(program: Program, *, release: bool = False) -> Iterator[Move | Point]:
     """Finish each statement in order, retaining live words unless release is requested.
 
     Each statement runs in its default legal loop order. A release stores dirty
@@ -239,14 +239,28 @@ def schedule_in_statement_order(program: Program, *, release_between_statements:
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
     >>> data = {"T": [[[2]]], "v": [3], "w": [5]}
-    >>> [replay(p, data, 4, schedule_in_statement_order(p, release_between_statements=r)).traffic
-    ...  for r in (False, True)]
+    >>> [replay(p, data, 4, trace_in_statement_order(p, release=r)).traffic for r in (False, True)]
     [4, 6]
     """
     groups = [program.points(name) for name in program.statements]
-    if release_between_statements:
+    if release:
         return emit_moves_for_grouped_updates(program, groups)
     return emit_moves_for_grouped_updates(program, [chain.from_iterable(groups)])
+
+
+def schedule_in_statement_order(
+    program: Program, *, release: bool | None = None, release_between_statements: bool | None = None,
+) -> Iterator[Move | Point]:
+    """Keep the former name of ``trace_in_statement_order`` as an alias until the milestone's review.
+
+    The alias accepts the flag under its new spelling, ``release``, and under
+    the former one; given both, they must agree.
+    """
+    if release_between_statements is not None:
+        if release is not None and bool(release_between_statements) != bool(release):
+            raise ValueError("release and release_between_statements spell one flag and must agree")
+        release = bool(release_between_statements)
+    return trace_in_statement_order(program, release=bool(release))
 
 
 @dataclass(frozen=True)
@@ -277,7 +291,7 @@ class StatementOrder:
 
     def trace(self, program: Program) -> Iterator[Move | Point]:
         """Make a fresh trace of this order."""
-        return schedule_in_statement_order(program, release_between_statements=self.release)
+        return trace_in_statement_order(program, release=self.release)
 
 
 # Largest side of the boxes the candidate family tries around the reference tile, in any axis.
@@ -832,7 +846,7 @@ def best_feasible_candidate_by_replay(
     >>> from deinsum import fusion, consume_each_h
     >>> p = fusion(2, 2, 2)
     >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
-    >>> separate = schedule_in_statement_order(p, release_between_statements=True)
+    >>> separate = trace_in_statement_order(p, release=True)
     >>> best_feasible_candidate_by_replay(p, data, 4, [("materialized", separate), ("fused", consume_each_h(p))])
     ('materialized', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))
     """
@@ -845,8 +859,8 @@ def least_cost(measured: Iterable[tuple[Parameter, Replay]]) -> tuple[Parameter,
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
-    >>> stored = schedule_in_statement_order(p, release_between_statements=True)
-    >>> measured = replay_candidates(p, None, 4, [("stored", stored), ("retained", schedule_in_statement_order(p))])
+    >>> stored = trace_in_statement_order(p, release=True)
+    >>> measured = replay_candidates(p, None, 4, [("stored", stored), ("retained", trace_in_statement_order(p))])
     >>> label, run = least_cost([(label, run) for label, run in measured if run is not None])
     >>> label, run.traffic
     ('retained', 4)
@@ -871,10 +885,10 @@ def replay_candidates(
     >>> from deinsum import fusion, consume_each_h
     >>> p = fusion(2, 2, 2)
     >>> data = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
-    >>> stored = schedule_in_statement_order(p, release_between_statements=True)
+    >>> stored = trace_in_statement_order(p, release=True)
     >>> replay_candidates(p, data, 4, [("fused", consume_each_h(p)), ("stored", stored)])
     [('fused', None), ('stored', Replay(outputs={'y': [-4, 0]}, reads=16, writes=6, peak=4, updates=12))]
-    >>> replay_candidates(p, None, 4, [("stored", schedule_in_statement_order(p, release_between_statements=True))])
+    >>> replay_candidates(p, None, 4, [("stored", trace_in_statement_order(p, release=True))])
     [('stored', Replay(outputs=None, reads=16, writes=6, peak=4, updates=12))]
     """
     return list(_measure_candidates(program, inputs, capacity, candidates, recomputation))

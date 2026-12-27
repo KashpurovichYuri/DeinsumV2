@@ -10,7 +10,7 @@ from itertools import chain, product
 
 from ..model import Access, Move, Point, Program, Statement, Word
 from ..replay import Replay
-from ..schedules import box_updates, emit_moves_for_grouped_updates, schedule_in_statement_order
+from ..schedules import box_updates, emit_moves_for_grouped_updates, trace_in_statement_order
 
 
 def mttkrp(i: int, j: int, k: int, l: int) -> Program:
@@ -203,8 +203,8 @@ def candidate_schedules(program: Program) -> list[tuple[tuple[str, str], Iterato
              for c in range(1, min(program.extents["l"], BOX_SIDE) + 1)]
     once, again = "reuse", "recompute"  # Each x once, so every rule accepts the trace; x made again.
     return [
-        ((once, "statement order, store and release"), schedule_in_statement_order(program, release_between_statements=True)),
-        ((once, "statement order, retain x"), schedule_in_statement_order(program)),
+        ((once, "statement order, store and release"), trace_in_statement_order(program, release=True)),
+        ((once, "statement order, retain x"), trace_in_statement_order(program)),
         *[((once, f"rank slab {b}"), reuse_each_x_across_rows(program, b)) for b in range(1, rank + 1)],
         *[((once, f"store x, tile u {r}x{c}"), store_x_then_tile_u(program, r, c)) for r, c in boxes],
         *[((again if r < rows else once, f"recompute x in {r}x{c}, w per step"),
@@ -237,8 +237,8 @@ def demonstrate() -> None:
     data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]],
             "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
     print(f"{p.work} updates; compulsory traffic {p.compulsory} words")
-    print("Store x:", replay(p, data, 10, schedule_in_statement_order(p, release_between_statements=True)))
-    print("Retain x:", replay(p, data, 11, schedule_in_statement_order(p)))
+    print("Store x:", replay(p, data, 10, trace_in_statement_order(p, release=True)))
+    print("Retain x:", replay(p, data, 11, trace_in_statement_order(p)))
     print("One extra read:", replay(p, data, 10, one_extra_read_witness(p)))
     for capacity in (10, 11, 12):
         widths = ((b, reuse_each_x_across_rows(p, b)) for b in range(1, p.extents["l"] + 1))

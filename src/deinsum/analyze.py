@@ -285,9 +285,9 @@ class Miss:
     peak and its witnesses, since this order has no cost at the requested
     capacity.
 
-    >>> from deinsum import gemm, replay, schedule_in_statement_order
+    >>> from deinsum import gemm, replay, trace_in_statement_order
     >>> p = gemm(2, 2, 2)
-    >>> trace = schedule_in_statement_order(p, release_between_statements=True)
+    >>> trace = trace_in_statement_order(p, release=True)
     >>> miss = Miss(StatementOrder(release=True), replay(p, None, p.total_words, trace))
     >>> miss.order.label, miss.counted.peak, miss.counted.peak_at
     ('statement order, store and release', 6, Point(statement='C', indices=(0, 1, 0)))
@@ -918,7 +918,7 @@ def _tile(cover: Cover, budget: Fraction, accesses: Sequence[Access]) -> tuple[t
 def _infeasible(program: Program, capacity: int) -> Infeasible | None:
     """Find a prescribed update whose distinct words exceed the capacity, from the declaration alone."""
     for name in program.statements:
-        point, words = program.widest_update(name)
+        point, words = program.update_with_most_words(name)
         if len(words) > capacity:
             return Infeasible(point, words)
     return None

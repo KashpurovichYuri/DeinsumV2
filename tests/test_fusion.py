@@ -4,7 +4,7 @@ from dataclasses import replace
 import unittest
 
 from deinsum import (
-    Access, Point, Program, Replay, consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic, recompute_h_after_split, recompute_h_in_place, replay, schedule_in_statement_order,
+    Access, Point, Program, Replay, consume_each_h, emit_moves_for_grouped_updates, fusion, min_capacity_at_compulsory_traffic, recompute_h_after_split, recompute_h_in_place, replay, trace_in_statement_order,
 )
 from deinsum.kernels.fusion import TINY_WITNESS
 
@@ -38,7 +38,7 @@ class FusionTests(unittest.TestCase):
             p = fusion(I, J, K)
             inputs, expected = fusion_reference(I, J, K)
             for label, trace, extra, tiny_peak in [
-                ("stored h", schedule_in_statement_order(p, release_between_statements=True), I * J, 4),
+                ("stored h", trace_in_statement_order(p, release=True), I * J, 4),
                 ("immediate use", consume_each_h(p), 0, 7),
             ]:
                 with self.subTest(extents=(I, J, K), schedule=label):
@@ -78,7 +78,7 @@ class RecomputeFusionTest(unittest.TestCase):
         p = fusion(2, 2, 2)
         inputs, expected = fusion_reference(2, 2, 2)
         again = replay(p, inputs, 6, recompute_h_after_split(p))
-        stored = replay(p, inputs, 4, schedule_in_statement_order(p, release_between_statements=True))
+        stored = replay(p, inputs, 4, trace_in_statement_order(p, release=True))
         self.assertEqual((again.outputs, again.reads, again.writes, again.peak, again.updates), ({"y": expected}, 22, 2, 6, 20))
         self.assertLess((stored.reads + stored.writes, stored.updates), (again.reads + again.writes, again.updates))
         order = [op for op in recompute_h_after_split(p) if isinstance(op, Point)]

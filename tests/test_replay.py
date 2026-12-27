@@ -5,7 +5,7 @@ import unittest
 
 from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
-    schedule_in_statement_order,
+    trace_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -304,17 +304,17 @@ class InPlaceUpdateTest(unittest.TestCase):
         # first reached at the load of A[0,1]: u[0], v[0], v[1] and the A being updated, A[0,0] having been stored
         # and released, the most that first-to-last residency of u and v over a two by two needs.
         p = rank_one_in_place()
-        run = replay(p, RANK_ONE_DATA, 4, schedule_in_statement_order(p))
+        run = replay(p, RANK_ONE_DATA, 4, trace_in_statement_order(p))
         self.assertEqual(run, Replay({"A": rank_one_reference(*RANK_ONE_DATA.values())}, reads=8, writes=4, peak=4, updates=4))
         self.assertEqual((run.resident_at_peak, run.peak_at),
                          ((Word("A", (0, 1)), Word("u", (0,)), Word("v", (0,)), Word("v", (1,))), move("load", "A", 0, 1)))
-        self.assertEqual(replay(p, None, 4, schedule_in_statement_order(p)), Replay(None, 8, 4, 4, 4))
+        self.assertEqual(replay(p, None, 4, trace_in_statement_order(p)), Replay(None, 8, 4, 4, 4))
         # One statement, so the release between statements changes nothing.
-        self.assertEqual(replay(p, RANK_ONE_DATA, 4, schedule_in_statement_order(p, release_between_statements=True)), run)
+        self.assertEqual(replay(p, RANK_ONE_DATA, 4, trace_in_statement_order(p, release=True)), run)
 
     def test_an_in_place_first_step_needs_its_accumulator_resident_and_its_word_cannot_repeat_or_be_left_unstored(self):
         p, data = rank_one_in_place(), RANK_ONE_DATA
-        emitted = tuple(schedule_in_statement_order(p))
+        emitted = tuple(trace_in_statement_order(p))
         without_load = tuple(op for op in emitted if op != move("load", "A", 0, 0))
         with self.assertRaisesRegex(ValueError, "nonresident accumulator: Point\\(statement='A', indices=\\(0, 0\\)"):
             replay(p, data, 4, without_load)
@@ -329,7 +329,7 @@ class InPlaceUpdateTest(unittest.TestCase):
         # A is an input and the output: the rule refuses to name it, as it refuses inputs and final outputs, and
         # under every rule the trace costs the same.
         p = rank_one_in_place()
-        emitted = tuple(schedule_in_statement_order(p))
+        emitted = tuple(trace_in_statement_order(p))
         for rule in ({"A": True}, {"A": False}):
             with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "recomputation rule names input 'A'"):
                 replay(p, RANK_ONE_DATA, 4, emitted, recomputation=rule)
@@ -350,7 +350,7 @@ class InPlaceUpdateTest(unittest.TestCase):
         self.assertEqual((internal.inputs, internal.intermediates, dict(internal.readers_before("A"))), (("u", "v", "A", "z"), (), {}))
         data = {**RANK_ONE_DATA, "z": [1, 1]}
         a_words = Word("A", (0, 0)), Word("A", (0, 1)), Word("A", (1, 0)), Word("A", (1, 1))
-        run = replay(internal, data, 6, schedule_in_statement_order(internal))
+        run = replay(internal, data, 6, trace_in_statement_order(internal))
         self.assertEqual(run, Replay({"s": [28, 2]}, reads=10, writes=2, peak=6, updates=8))  # (11 + 17)·1 and (1 + 1)·1.
         self.assertEqual((run.resident_at_peak, run.peak_at),
                          (a_words[:3] + (Word("u", (1,)), Word("v", (0,)), Word("v", (1,))), move("load", "A", 1, 0)))
@@ -358,7 +358,7 @@ class InPlaceUpdateTest(unittest.TestCase):
         # after its read. Reads: A 4 for the updates, u 2, v 2, then A 4 and z 2 for s, 14. Writes: A 4 and s 2.
         # The peak is 4, first reached at A's load of A[0,1] before its update (0, 1): u[0], v[0], v[1] and the A
         # being updated; s's (0, 1) holds as many with z[0], z[1], s[0] and A[0,1].
-        released = replay(internal, data, 4, schedule_in_statement_order(internal, release_between_statements=True))
+        released = replay(internal, data, 4, trace_in_statement_order(internal, release=True))
         self.assertEqual(released, Replay({"s": [28, 2]}, reads=14, writes=6, peak=4, updates=8))
         self.assertEqual((released.resident_at_peak, released.peak_at),
                          (a_words[1:2] + (Word("u", (0,)), Word("v", (0,)), Word("v", (1,))), move("load", "A", 0, 1)))
@@ -391,24 +391,24 @@ class ReaderBeforeInPlaceUpdateTest(unittest.TestCase):
         # and kept until A's update of it. Reads: A 4, w 2, u 2, v 2, each once, 10, the floor with A counted
         # once as an input. Writes: y 2 and A 4. The peak is 6, first reached at y(1,0): A[0,*], A[1,0],
         # w[0], w[1] and y[1], w[0] being released right after that update.
-        run = replay(p, READ_THEN_UPDATE_DATA, 6, schedule_in_statement_order(p))
+        run = replay(p, READ_THEN_UPDATE_DATA, 6, trace_in_statement_order(p))
         A, w, u, v = (READ_THEN_UPDATE_DATA[k] for k in "Awuv")
         y = [sum(A[i][j] * w[j] for j in range(2)) for i in range(2)]
         self.assertEqual(run, Replay({"y": y, "A": rank_one_reference(A, u, v)}, reads=10, writes=6, peak=6, updates=8))
         self.assertEqual((run.resident_at_peak, run.peak_at),
                          (tuple(Word("A", (i, j)) for i, j in ((0, 0), (0, 1), (1, 0))) + (Word("w", (0,)), Word("w", (1,)), Word("y", (1,))),
                           Point("y", (1, 0))))
-        self.assertEqual(replay(p, None, 6, schedule_in_statement_order(p)), Replay(None, 10, 6, 6, 8))
+        self.assertEqual(replay(p, None, 6, trace_in_statement_order(p)), Replay(None, 10, 6, 6, 8))
         # Released between statements: y's group drops each A word right after its read without a store, the word
         # being clean and still in slow memory, and A's group loads each word again at its first step. Reads: A 4 for
         # y, w 2, then A 4, u 2 and v 2 for the update, 14, the floor plus A's second read. Writes: y 2 and A 4.
         # The peak is 4, first reached at y's load of w[1], before y(0,1): A[0,1], w[0], w[1] and y[0]; A's
         # group holds as many at its (0, 1) and (1, 0): u[i], v[0], v[1] and the A being updated.
-        released = replay(p, READ_THEN_UPDATE_DATA, 4, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, READ_THEN_UPDATE_DATA, 4, trace_in_statement_order(p, release=True))
         self.assertEqual(released, Replay({"y": y, "A": rank_one_reference(A, u, v)}, reads=14, writes=6, peak=4, updates=8))
         self.assertEqual((released.resident_at_peak, released.peak_at),
                          ((Word("A", (0, 1)), Word("w", (0,)), Word("w", (1,)), Word("y", (0,))), move("load", "w", 1)))
-        self.assertEqual(replay(p, None, 4, schedule_in_statement_order(p, release_between_statements=True)), Replay(None, 14, 6, 4, 8))
+        self.assertEqual(replay(p, None, 4, trace_in_statement_order(p, release=True)), Replay(None, 14, 6, 4, 8))
 
     def test_an_interleaved_order_updates_each_address_right_after_its_read(self):
         # A hand-written order interleaving the two statements: each A address is read by y and updated in place

@@ -5,7 +5,8 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, BoxSequence, Move, Point, Program, Replay, Statement, Word, best_feasible_candidate_by_replay, box_spans, box_updates, candidate_orders, consume_each_h,
-    emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    emit_moves_for_grouped_updates, fusion, gemm, mttkrp, recompute_h_in_place, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows,
+    schedule_in_statement_order, trace_in_statement_order, store_x_then_tile_u,
 )
 from papers.notes.control_declarations import ritj
 from tests.declarations import fan_out
@@ -38,7 +39,7 @@ class ScheduleTests(unittest.TestCase):
 
         def recompute():
             """Make x[0,0,0] again after the stored statement order has finished."""
-            stored = schedule_in_statement_order(p, release_between_statements=True)
+            stored = trace_in_statement_order(p, release=True)
             return chain(stored, (Move("load", Word("v", (0, 0))), Move("load", Word("w", (0, 0))),
                                   p.point("x", j=0, k=0, l=0)))
 
@@ -48,7 +49,7 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):
             best_feasible_candidate_by_replay(p, data, 10, [("recompute", recompute())], recomputation=False)
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update"):  # Illegal even after exceeding S.
-            replay_candidates(p, data, 2, [("stored", schedule_in_statement_order(p, release_between_statements=True)),
+            replay_candidates(p, data, 2, [("stored", trace_in_statement_order(p, release=True)),
                                            ("recompute", recompute())], recomputation=False)
 
     def test_traffic_and_peak_tie_is_broken_by_fewer_updates(self):
@@ -67,10 +68,10 @@ class ScheduleTests(unittest.TestCase):
 
     def test_an_illegal_candidate_is_an_error_without_values_never_a_miss_or_a_winner(self):
         p = gemm(1, 1, 2)
-        unstored = (op for op in schedule_in_statement_order(p) if not (isinstance(op, Move) and op.word.array == "C"))
+        unstored = (op for op in trace_in_statement_order(p) if not (isinstance(op, Move) and op.word.array == "C"))
         # Without the final store the trace moves fewer words, so a checker that skipped it would prefer it.
         with self.assertRaisesRegex(ValueError, "unstored output"):
-            best_feasible_candidate_by_replay(p, None, 3, [("unstored", unstored), ("complete", schedule_in_statement_order(p))])
+            best_feasible_candidate_by_replay(p, None, 3, [("unstored", unstored), ("complete", trace_in_statement_order(p))])
 
     def test_candidate_orders_make_a_fresh_trace_in_a_stable_tie_breaking_order(self):
         p = fusion(2, 2, 2)
@@ -117,9 +118,23 @@ class ScheduleTests(unittest.TestCase):
              lambda p: recompute_x_in_box(p, 1, 1, hold={"w": "jk"}), {"u": [[-36]]}),
         ]:
             p = Program(dict(reversed(original.extents.items())), original.statements.values(), original.outputs)
-            for schedule in (candidate, schedule_in_statement_order):
+            for schedule in (candidate, trace_in_statement_order):
                 with self.subTest(outputs=p.outputs, schedule=schedule):
                     self.assertEqual(replay(p, data, 32, schedule(p)).outputs, expected)
+
+    def test_trace_in_statement_order_keeps_the_old_name_as_an_alias_under_either_spelling_of_its_release_flag(self):
+        # The old name stays an alias until the milestone's review: it gives the same trace as trace_in_statement_order
+        # and accepts the flag's new spelling beside its old one. The two spellings together must agree.
+        p = fusion(1, 1, 1)
+        retained = list(trace_in_statement_order(p))
+        released = list(trace_in_statement_order(p, release=True))
+        self.assertNotEqual(retained, released)
+        self.assertEqual(list(schedule_in_statement_order(p)), retained)
+        self.assertEqual(list(schedule_in_statement_order(p, release=True)), released)
+        self.assertEqual(list(schedule_in_statement_order(p, release_between_statements=True)), released)
+        self.assertEqual(list(schedule_in_statement_order(p, release=True, release_between_statements=True)), released)
+        with self.assertRaisesRegex(ValueError, "release and release_between_statements"):
+            schedule_in_statement_order(p, release=True, release_between_statements=False)
 
     def test_release_policy_changes_memory_moves_but_not_the_arithmetic(self):
         weighted_sum = Program(
@@ -136,8 +151,8 @@ class ScheduleTests(unittest.TestCase):
             (weighted_sum, {"A": [[1, 2, 3], [4, 0, 1]], "v": [2, -1, 1], "w": [-1, 2]}),
         ]:
             with self.subTest(outputs=p.outputs):
-                retained = list(schedule_in_statement_order(p))
-                released = list(schedule_in_statement_order(p, release_between_statements=True))
+                retained = list(trace_in_statement_order(p))
+                released = list(trace_in_statement_order(p, release=True))
                 self.assertEqual(points(retained), points(released))
                 self.assertGreater(stores(released), stores(retained))
                 capacity = sum(t.size for t in p.tensors.values())
@@ -322,7 +337,7 @@ class BoxUpdatesTest(unittest.TestCase):
         data = {"t": [[[n, 2 * n, 3 * n, -n, n + 1] for n in range(2)] for _ in range(2)],
                 "v": [[1, -2], [3, 1]], "w": [[2, 1], [-1, 4], [0, 3], [5, -2], [1, 1]]}
         self.assertEqual(replay(q, data, q.total_words, cut.trace(q)).outputs,
-                         replay(q, data, q.total_words, schedule_in_statement_order(q)).outputs)
+                         replay(q, data, q.total_words, trace_in_statement_order(q)).outputs)
         self.assertEqual([point.indices[1:3] for point in points(cut.trace(q)) if point.statement == "u"][:10],
                          [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4)])
         # A block is a run of consecutive steps of the declared order, so one axis is cut at a time: with j and k both cut in
@@ -367,7 +382,7 @@ class SplitAndSpanTest(unittest.TestCase):
                     yield [q for j in range(2) for k in range(2)
                            for q in (p.point("x", j=j, k=k, l=l), p.point("u", i=i, j=j, k=k, l=l))]
 
-        read = list(schedule_in_statement_order(p, release_between_statements=True))  # The next group loads x.
+        read = list(trace_in_statement_order(p, release=True))  # The next group loads x.
         again = list(emit_moves_for_grouped_updates(p, [produced, *boxes()]))  # The next group defines x again.
         self.assertEqual((stores_of("x", read), stores_of("x", again)), (8, 0))
         self.assertFalse(any(isinstance(op, Move) and op.word.array == "x" and op.action != "drop" for op in again))

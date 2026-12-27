@@ -8,7 +8,7 @@ import unittest
 from deinsum import (
     Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
     candidate_orders, fusion, gemm,
-    mttkrp, recompute_x_in_box, replay, schedule_in_statement_order,
+    mttkrp, recompute_x_in_box, replay, trace_in_statement_order,
 )
 from papers.notes.control_declarations import four_axis, ritj
 from tests.declarations import fan_out, rank_one_in_place, read_then_update_in_place
@@ -382,7 +382,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 "v": [[(j - l) % 5 - 2 for l in range(8)] for j in range(8)], "w": [[(k + 2 * l) % 6 - 3 for l in range(8)] for k in range(8)]}
         run = replay(p, data, report.capacity, cut.trace(p), report.recomputation)
         self.assertEqual(run.cost, (9152, 8, 6144))
-        self.assertEqual(run.outputs, replay(p, data, p.total_words, schedule_in_statement_order(p)).outputs)
+        self.assertEqual(run.outputs, replay(p, data, p.total_words, trace_in_statement_order(p)).outputs)
 
     def test_a_reference_carries_what_the_pass_may_state_beyond_its_data_as_a_field(self):
         # recorded_data is the package's own data. What the pinned pass may state beyond it, where the declaration does not
@@ -734,7 +734,7 @@ class AnalyzeIoTests(unittest.TestCase):
                                            Statement(Access("v", "k"), Access("w", "k"), Access("y", "k"), "")], ("y",))
         for release in (True, False):
             for rule in (True, False):
-                trace = schedule_in_statement_order(unread, release_between_statements=release)
+                trace = trace_in_statement_order(unread, release=release)
                 run = replay(unread, None, unread.total_words, trace, recomputation=rule)
                 self.assertEqual((run.writes, run.traffic), (unread.tensors["y"].size, unread.compulsory))  # Only y is stored.
         report = analyze_io(unread, capacity=4)

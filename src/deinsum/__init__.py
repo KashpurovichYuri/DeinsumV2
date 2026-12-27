@@ -1,7 +1,7 @@
 """Declare ordered dense programs and measure sequential I/O in scalar words.
 
 >>> p = gemm(1, 1, 2)
->>> run = replay(p, {"A": [[2, -3]], "B": [[4], [5]]}, 3, schedule_in_statement_order(p))
+>>> run = replay(p, {"A": [[2, -3]], "B": [[4], [5]]}, 3, trace_in_statement_order(p))
 >>> run.outputs, run.reads, run.writes, run.peak
 ({'C': [[-7]]}, 4, 1, 3)
 """
@@ -28,7 +28,7 @@ from .replay import Replay, replay
 from .schedules import (
     BOX_SIDE, STRATEGIES, BoxOrder, BoxSequence, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
     box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
-    schedule_in_statement_order,
+    schedule_in_statement_order, trace_in_statement_order,
 )
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
@@ -46,6 +46,6 @@ __all__ = [
     "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows", "ri_tk",
     "schedule_in_statement_order", "store_x_then_tile_u", "syrk", "symbolic_graph", "tensor_weights", "three_mm", "three_projection_bound",
-    "tile_constants", "tile_gemm_output", "two_mm", "uncovered_axes", "WorkCap",
+    "tile_constants", "tile_gemm_output", "trace_in_statement_order", "two_mm", "uncovered_axes", "WorkCap",
     "each_intermediate_feeds_one_consumer",
 ]

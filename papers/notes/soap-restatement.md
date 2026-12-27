@@ -878,7 +878,7 @@ apply, with the package's present form:
 | one vertex per point; edges from all accessed elements (p. 4) | `sources`: final version of a produced operand, previous step of the accumulator, free zero at step zero (`model.py:356-361`) | same with several operands; which version of an array a read names |
 | reduction order: the version chain (the paper's §5.2) | `Statement.reduction`, `reduction_step`, `loop_order` (`model.py:337-347`, `264-275`) | keep; the ordered replay checks it |
 | work $\lvert\mathcal D\rvert$ | `work_of` (`model.py:219-232`) | a count for a non-rectangular domain |
-| the update's words must fit ((2.1) move 3) | `Infeasible`, `widest_update` (`model.py:401-426`) | over all components |
+| the update's words must fit ((2.1) move 3) | `Infeasible`, `update_with_most_words` (`model.py:401-426`) | over all components |
 
 Two conventions to settle in A3's spec because the paper does not: whether
 an access translated outside its array names a vertex (5.6), and the

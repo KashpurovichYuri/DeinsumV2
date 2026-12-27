@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from deinsum import (
-    Candidate, Replay, analyze_io, deinsum_chain, replay, ri_tk, schedule_in_statement_order, syrk, three_mm, two_mm,
+    Candidate, Replay, analyze_io, deinsum_chain, replay, ri_tk, trace_in_statement_order, syrk, three_mm, two_mm,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,7 +74,7 @@ class TwoMMTests(unittest.TestCase):
         # holds at most 22 words (at (1, 0, 0): A[1,0] 1, every B 15, X[0,*] with X[1,0] 6). The peak is first
         # reached at C's (0, 6, 0), the last l of the first row at its first k: every X 10, D[k<5,l<6] 30 with
         # D[0,6] 1, and C[0,6] 1.
-        retained = replay(p, inputs, p.total_words, schedule_in_statement_order(p))
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=56, writes=14, peak=42, updates=100))
         self.assertEqual(retained.traffic, p.compulsory)
         # Released between statements, one group per statement: X is stored at its last j and loaded back at its
@@ -82,11 +82,11 @@ class TwoMMTests(unittest.TestCase):
         # again. X's group holds at most 17 (at (0, 4, 0): A[0,*] 3, B[j<3,k<4] 12 with B[0,4] 1, X[0,4] 1). The
         # peak is first reached at C's (0, 6, 0): X[0,*] 5, D[k<5,l<6] 30 with D[0,6] 1, and C[0,6] 1; C's
         # (1, 0, k) holds as many, X[1,0..k] against every D but D[k'<k,0].
-        released = replay(p, inputs, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
         self.assertEqual(released, Replay(outputs, reads=66, writes=24, peak=37, updates=100))
         self.assertEqual(released.traffic, p.compulsory + 2 * p.tensors["X"].size)
         # Without values the same moves are counted.
-        self.assertEqual(replay(p, None, p.total_words, schedule_in_statement_order(p)), Replay(None, 56, 14, 42, 100))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 56, 14, 42, 100))
 
 
 def three_mm_reference(i, j, k, l, m):
@@ -114,7 +114,7 @@ class ThreeMMTests(unittest.TestCase):
         # is first reached at C's (0, 6, 0), the last m of the first row at its first l: every Y 10, E[l<5,m<6]
         # 30 with E[0,6] 1, and C[0,6] 1; C's (0, 6, l) holds as many, Y[0,l..4] with Y[1,*] 10 - l against
         # E[l<6,m<6] 30 with E[0..l,6] l + 1.
-        retained = replay(p, inputs, p.total_words, schedule_in_statement_order(p))
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=73, writes=14, peak=42, updates=134))
         self.assertEqual(retained.traffic, p.compulsory)
         # Released between statements: X is stored at its last j and Y at its last k, each loaded back at its
@@ -122,10 +122,10 @@ class ThreeMMTests(unittest.TestCase):
         # 14 (at (0, 3, 0): A[0,*] 3, B 10, X[0,3] 1) and Y's 22 (at (0, 4, 0): D 17, X[0,*] 4, Y[0,4] 1). The
         # peak is first reached at C's (0, 6, 0): Y[0,*] 5, E[l<5,m<6] 30 with E[0,6] 1, and C[0,6] 1; C's
         # (1, 0, l) holds as many, Y[1,0..l] against every E but E[l'<l,0].
-        released = replay(p, inputs, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
         self.assertEqual(released, Replay(outputs, reads=91, writes=32, peak=37, updates=134))
         self.assertEqual(released.traffic, p.compulsory + 2 * (p.tensors["X"].size + p.tensors["Y"].size))
-        self.assertEqual(replay(p, None, p.total_words, schedule_in_statement_order(p)), Replay(None, 73, 14, 42, 134))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 73, 14, 42, 134))
 
 
 def deinsum_chain_reference(i, j, k, a, l):
@@ -157,7 +157,7 @@ class ChainTests(unittest.TestCase):
         # first reached at Z's (0, 10, 0), the last l of the first row at its first a: every Y 35, L[a<7,l<10] 70
         # with L[0,10] 1, and Z[0,10] 1; Z's (0, 10, a) holds as many, Y[0,a..6] with Y[1..4,*] 35 - a against
         # L[0..a,10] a + 1.
-        retained = replay(p, inputs, p.total_words, schedule_in_statement_order(p))
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=142, writes=55, peak=107, updates=637))
         self.assertEqual(retained.traffic, p.compulsory)
         # Released between statements: X is stored as it is made and Y at its last (j,k), each loaded back once,
@@ -165,10 +165,10 @@ class ChainTests(unittest.TestCase):
         # one X) and Y's 49 (every X 42 with T 6 and one Y). The peak is first reached at the load of Y[1,6],
         # before Z's (1, 0, 6): Y[1,*] 7, every L 77 (each is read until row 4), and Z[1,0] 1; Z's (1, l, a) for
         # l < 10 holds as many.
-        released = replay(p, inputs, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
         self.assertEqual(released, Replay(outputs, reads=219, writes=132, peak=85, updates=637))
         self.assertEqual(released.traffic, p.compulsory + 2 * (p.tensors["X"].size + p.tensors["Y"].size))
-        self.assertEqual(replay(p, None, p.total_words, schedule_in_statement_order(p)), Replay(None, 142, 55, 107, 637))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 142, 55, 107, 637))
 
 
 def ri_tk_reference(i, m, s, p, n):
@@ -201,7 +201,7 @@ class RiTKTests(unittest.TestCase):
         # first reached at K's (0, 10, 0, 0), in (m, n, p, i) order the last n of the first m at its first p and i:
         # every B 42, B′[i,n<10,p] 140 with B′[0,10,0] 1, and K[0,10] 1. K's (0, 10, p, i) holds as many: each p
         # loads B′[0,10,p] and B′[1,10,p] and releases B[0,0,p] at i = 0 and B[1,0,p] at i = 1.
-        retained = replay(p, inputs, p.total_words, schedule_in_statement_order(p))
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=269, writes=33, peak=184, updates=672))
         self.assertEqual(retained.traffic, p.compulsory)
         # Released between statements: B is stored at its last s and loaded back at its first n, so the traffic is
@@ -209,10 +209,10 @@ class RiTKTests(unittest.TestCase):
         # p=6, s=4): X[1,*,*] 35, every C 10 and one B. The peak is first reached at the load of B[1,1,6], before
         # K's (1, 0, 6, 1), the second m at its first n and last p: B[*,1,*] 14, every B′ 154 (each is read until
         # m = 2), and K[1,0] 1; each K (1, n, p, i) with n ≥ 1 holds as many.
-        released = replay(p, inputs, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
         self.assertEqual(released, Replay(outputs, reads=311, writes=75, peak=169, updates=672))
         self.assertEqual(released.traffic, p.compulsory + 2 * p.tensors["B"].size)
-        self.assertEqual(replay(p, None, p.total_words, schedule_in_statement_order(p)), Replay(None, 269, 33, 184, 672))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 269, 33, 184, 672))
 
 
 def syrk_reference(m, n):
@@ -239,13 +239,13 @@ class SyrkTests(unittest.TestCase):
         # is loaded while i = 0, at its j, and stays until i = 2, and each C[i,j] is the only accumulator of its
         # (i,j). The peak is first reached at the load of A[2,4], before C's (0, 2, 4), the last k of the first
         # row: every A 15 and C[0,2] 1, C[0,0] and C[0,1] having been stored at k = 4 of their j.
-        retained = replay(p, inputs, p.total_words, schedule_in_statement_order(p))
+        retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
         self.assertEqual(retained, Replay(outputs, reads=15, writes=9, peak=16, updates=45))
         self.assertEqual(retained.traffic, p.compulsory)
         # Released between statements there is still one group: the same trace.
-        released = replay(p, inputs, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+        released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
         self.assertEqual(released, retained)
-        self.assertEqual(replay(p, None, p.total_words, schedule_in_statement_order(p)), Replay(None, 15, 9, 16, 45))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 15, 9, 16, 45))
 
 
 class ControlTests(unittest.TestCase):
@@ -285,7 +285,7 @@ class ControlTests(unittest.TestCase):
             ("ri_tk", ri_tk(2, 3, 5, 7, 11), [("B",), ("K",), ("B", "K")]),
             ("syrk", syrk(5, 3), [("C",)]),
         ]:
-            fallback = replay(p, None, p.total_words, schedule_in_statement_order(p, release_between_statements=True))
+            fallback = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
             for capacity in (fallback.peak, p.total_words):
                 with self.subTest(control=name, capacity=capacity):
                     report = analyze_io(p, capacity)

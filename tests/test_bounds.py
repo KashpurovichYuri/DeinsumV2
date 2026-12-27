@@ -9,7 +9,7 @@ from deinsum import (
     Access, BoxOrder, EVERY_TRACE, Move, PhaseBound, PhaseLocal, Point, Program, Scope, Statement, StatementOrder, Word, WorkCap,
     emit_moves_for_grouped_updates, fusion, gemm,
     group_counts, min_capacity_at_compulsory_traffic, mttkrp, phase_bound, phase_bounds, phase_local_holds,
-    recompute_x_in_box, replay, schedule_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
+    recompute_x_in_box, replay, trace_in_statement_order, store_x_then_tile_u, three_projection_bound, tile_gemm_output,
 )
 from papers.notes.control_declarations import ritj
 
@@ -185,7 +185,7 @@ class PhaseCountTests(unittest.TestCase):
                          sum(cover.cap(program.statements[name].accesses).floor(6) for cover, name in zip(counts[0].covers, ("V", "J"))))
         # Lower bound: every replayed trace of the declared points that makes V once and fits the capacity pays at least the count.
         # The fallback stores V and loads it back, and E is read twice; J's 64 accumulators stay resident through its statement.
-        run = replay(program, None, program.total_words, schedule_in_statement_order(program, release_between_statements=True))
+        run = replay(program, None, program.total_words, trace_in_statement_order(program, release=True))
         self.assertEqual((run.traffic, run.peak, run.updates), (1168, 66, program.work))
         self.assertLessEqual(group_counts(program, ("V", "J"), run.peak)[0].value, run.traffic)
         large = mttkrp(8, 8, 8, 8)

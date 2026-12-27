@@ -114,11 +114,11 @@ def demonstrate() -> None:
     from ..exact import min_capacity_at_compulsory_traffic
     from ..graphs import each_intermediate_feeds_one_consumer
     from ..replay import replay
-    from ..schedules import emit_moves_for_grouped_updates, schedule_in_statement_order
+    from ..schedules import emit_moves_for_grouped_updates, trace_in_statement_order
 
     p = fusion(2, 2, 2)
     inputs = {"T": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], "v": [2, -1], "w": [3, -2]}
-    print("Materialized:", replay(p, inputs, 4, schedule_in_statement_order(p, release_between_statements=True)))
+    print("Materialized:", replay(p, inputs, 4, trace_in_statement_order(p, release=True)))
     print("Preloaded vectors:", replay(p, inputs, 7, consume_each_h(p)))
     result = min_capacity_at_compulsory_traffic(p)
     rules = "every rule" if each_intermediate_feeds_one_consumer(p) else "the strict rule"  # Each h has one consumer.
@@ -128,7 +128,7 @@ def demonstrate() -> None:
     for label, legal, trace in [
         ("consume each h", "every rule", consume_each_h(p)),
         ("recompute h in place", "the default rule, or one permitting h", recompute_h_in_place(p)),
-        ("split, store and reload h", "every rule", schedule_in_statement_order(p, release_between_statements=True)),
+        ("split, store and reload h", "every rule", trace_in_statement_order(p, release=True)),
         ("split, recompute h", "the default rule, or one permitting h", recompute_h_after_split(p)),
         ("six-word witness", "every rule", emit_moves_for_grouped_updates(p, [TINY_WITNESS])),
     ]:

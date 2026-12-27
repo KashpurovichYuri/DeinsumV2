@@ -6,7 +6,7 @@ from math import ceil
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Word, best_feasible_candidate_by_replay, candidate_schedules, emit_moves_for_grouped_updates, min_capacity_at_compulsory_traffic, mttkrp, one_extra_read_witness, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, schedule_in_statement_order, store_x_then_tile_u,
+    Access, Move, Point, Program, Replay, Word, best_feasible_candidate_by_replay, candidate_schedules, emit_moves_for_grouped_updates, min_capacity_at_compulsory_traffic, mttkrp, one_extra_read_witness, recompute_x_in_box, replay, replay_candidates, reuse_each_x_across_rows, trace_in_statement_order, store_x_then_tile_u,
 )
 
 
@@ -48,7 +48,7 @@ class MttkrpTest(unittest.TestCase):
             groups = p.address_groups(p.points("u"))
             self.assertEqual(groups[Word("x", at)], {Point("u", (i, *at)) for i in range(I)})
             capacity = sum(t.size for t in p.tensors.values())
-            separate = replay(p, data, capacity, schedule_in_statement_order(p, release_between_statements=True))
+            separate = replay(p, data, capacity, trace_in_statement_order(p, release=True))
             self.assertEqual(separate.outputs, expected)
             self.assertEqual(separate.reads + separate.writes, p.compulsory + 2*J*K*L)
             for b in range(1, L+1):
@@ -69,10 +69,10 @@ class MttkrpTest(unittest.TestCase):
         data, expected = example(2, 2, 2, 2)
         result = min_capacity_at_compulsory_traffic(p)
         self.assertEqual((result.capacity, result.legal_orders), (11, 619518072549376))
-        for trace in [emit_moves_for_grouped_updates(p, [result.order], recomputation=False), schedule_in_statement_order(p)]:
+        for trace in [emit_moves_for_grouped_updates(p, [result.order], recomputation=False), trace_in_statement_order(p)]:
             run = replay(p, data, 11, trace, recomputation=False)
             self.assertEqual(run, Replay(expected, 16, 4, 11, 24))
-        run = replay(p, data, 10, schedule_in_statement_order(p, release_between_statements=True))
+        run = replay(p, data, 10, trace_in_statement_order(p, release=True))
         self.assertEqual((run.reads, run.writes, run.peak), (24, 12, 10))
 
     def test_wider_rank_block_saves_traffic_only_when_it_fits(self):

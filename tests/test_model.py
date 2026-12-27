@@ -4,9 +4,10 @@ from dataclasses import replace
 from itertools import product
 import unittest
 
+import deinsum
 from deinsum import (
     Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
-    fusion, gemm, mttkrp, replay, schedule_in_statement_order,
+    fusion, gemm, mttkrp, replay, trace_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -55,11 +56,11 @@ class DeclarationTests(unittest.TestCase):
     def test_matrix_square_uses_two_access_maps_into_one_stored_input(self):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         p = Program(dict(i=2, j=2, k=2), [square], ("C",))
-        run = replay(p, {"A": [[1, -2], [3, 4]]}, 8, schedule_in_statement_order(p))
+        run = replay(p, {"A": [[1, -2], [3, 4]]}, 8, trace_in_statement_order(p))
         self.assertEqual(run.outputs, {"C": [[-5, -10], [15, 10]]})
         self.assertEqual((run.reads, run.writes), (4, 4))
 
-    def test_widest_update_names_an_update_needing_the_most_distinct_words(self):
+    def test_update_with_most_words_names_an_update_needing_the_most_distinct_words(self):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         share = Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k")
         for statement, extents, expected in [
@@ -71,16 +72,21 @@ class DeclarationTests(unittest.TestCase):
             (Statement(Access("a", ""), Access("a", ""), Access("x", ""), ""), {}, (Word("a", ()), Word("x", ()))),
         ]:
             p = Program(extents, [statement], (statement.output.name,))
-            point, words = p.widest_update(statement.output.name)
+            point, words = p.update_with_most_words(statement.output.name)
             with self.subTest(statement=statement, extents=extents):
                 self.assertEqual(words, expected)
                 self.assertEqual(len(set(p.words(point))), len(words))  # The witness really needs them.
                 self.assertEqual(max(len(set(p.words(q))) for q in p.points(statement.output.name)), len(words))  # And none needs more.
 
-    def test_widest_update_costs_no_visit_of_the_domain(self):
+    def test_update_with_most_words_replaces_widest_update_without_an_alias(self):
+        # The rename keeps no alias: the old name is gone from the program and from the package's namespace.
+        self.assertFalse(hasattr(Program, "widest_update"))
+        self.assertNotIn("widest_update", deinsum.__all__)
+
+    def test_update_with_most_words_costs_no_visit_of_the_domain(self):
         square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
         p = Program(dict(i=10**9, j=10**9, k=10**9), [square], ("C",))
-        self.assertEqual(p.widest_update("C")[1], (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0))))
+        self.assertEqual(p.update_with_most_words("C")[1], (Word("A", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0))))
 
     def test_a_later_access_may_permute_a_square_tensors_axes_and_reads_the_transposed_element(self):
         basic = fusion(3, 3, 2)
@@ -93,7 +99,7 @@ class DeclarationTests(unittest.TestCase):
         intended = [sum(hh[i][j] * w[j] for j in range(3)) for i in range(3)]
         transposed = [sum(hh[j][i] * w[j] for j in range(3)) for i in range(3)]
         self.assertNotEqual(intended, transposed)
-        run = replay(p, {"T": tensor, "v": v, "w": w}, 40, schedule_in_statement_order(p))
+        run = replay(p, {"T": tensor, "v": v, "w": w}, 40, trace_in_statement_order(p))
         self.assertEqual(run.outputs, {"y": transposed})
 
     def test_free_axes_keep_the_declared_order_without_the_reduction(self):
@@ -121,7 +127,7 @@ class DeclarationTests(unittest.TestCase):
         inputs = {"a": [[1, 2, 3], [4, 5, 6]], "b": [[1, 0], [0, 2], [3, 0]]}
         run = replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [order]))
         self.assertEqual(run.outputs, {"s": 20})
-        self.assertEqual(replay(p, inputs, 3, schedule_in_statement_order(p)), run)
+        self.assertEqual(replay(p, inputs, 3, trace_in_statement_order(p)), run)
         with self.assertRaisesRegex(ValueError, "out-of-order"):
             replay(p, inputs, 3, emit_moves_for_grouped_updates(p, [p.points("s", traversal="ij")]))
 

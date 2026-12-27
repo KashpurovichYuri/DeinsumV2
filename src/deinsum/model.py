@@ -519,7 +519,7 @@ class Program:
                 groups[word].add(point)
         return dict(groups)
 
-    def widest_update(self, name: str) -> tuple[Point, tuple[Word, ...]]:
+    def update_with_most_words(self, name: str) -> tuple[Point, tuple[Word, ...]]:
         """Find an update of one statement needing as many distinct words as any of its updates.
 
         Only the two operands can select one word, since an operand never
@@ -529,7 +529,7 @@ class Program:
         domain is never visited.
 
         >>> square = Statement(Access("A", "ik"), Access("A", "kj"), Access("C", "ij"), "k")
-        >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).widest_update("C")
+        >>> point, words = Program(dict(i=2, j=2, k=2), [square], ("C",)).update_with_most_words("C")
         >>> point
         Point(statement='C', indices=(0, 0, 1))
         >>> words
