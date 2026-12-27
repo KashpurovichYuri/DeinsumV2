@@ -7,6 +7,8 @@ and the producer of a version be answered without visiting updates.
 
 **Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the domain rule row and the decisions on work and chains.
 
+**Reading first:** the pin's ranges and access offsets (`update_ranges`, `_get_SSA_dim`, `AccessParams` in the pin's `soap.py` and `sdg.py`), reviewed with `code-review`'s two axes against the paper's §3 before implementation, as the [plan directs](../../plans/soap-engine.md#reviewing-the-pin-before-an-interface-is-settled); its adopt, adapt or replace lines are cited in the decisions.
+
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
 **Status:** ready-for-agent

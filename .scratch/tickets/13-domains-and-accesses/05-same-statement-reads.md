@@ -8,6 +8,8 @@ through the same `Program` as a GEMM.
 
 **Spec:** [13 — Declare general statements](../../specs/13-domains-and-accesses.md), the decisions on a read's version and on a same-statement read's producer.
 
+**Reading first:** the pin's SSA dimensions and versions (`_get_SSA_dim`, `AccessParams.ssa_dim`), reviewed with `code-review`'s two axes against the paper's §3 before implementation, as the [plan directs](../../plans/soap-engine.md#reviewing-the-pin-before-an-interface-is-settled); its adopt, adapt or replace lines are cited in the decisions.
+
 **Blocked by:** [04 — Domain rules](04-domain-rules.md), which needs [02 — Sources as versions and the update in place](02-sources-as-versions.md).
 
 **Status:** ready-for-agent

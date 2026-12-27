@@ -131,6 +131,28 @@ statement or tracer bullet interrupts the fundamentals on the way.
 
 ## Notes
 
+### Reviewing the pin before an interface is settled
+
+Agreed on 2026-12-27. Before each ticket that rebuilds a part of the pinned
+estimator, review that part of the original DaCe code with the `code-review`
+skill's two axes, as fresh read-only reviewers. On code that is not ours the
+axes read: **Spec**, the section of the SOAP or Deinsum paper that defines the
+stage, so a shortcut is told from the method (merged ranges, a largest
+member's work, a pruning rule, a sampled comparison); **Standards**, the smell
+baseline alone, since the repository's documented standards do not bind
+upstream, to see which structure is worth taking and which is a hazard to
+refuse (a bare `except`, an exit on a solver's error, dead strategies, a mode
+compared as a string). The report names adopt, adapt or replace per mechanism
+with source lines and a check, and the ticket's decisions cite it. Where to
+run it: 13/04 and 13/05 on ranges, access offsets and SSA dimensions
+(`update_ranges`, `_get_SSA_dim`, `AccessParams`); A4 on `solve`,
+`parse_solution`, `simplify_dom_size` and `solver.py`; A5 on the overlap rules
+(`eq_accesses`, `add_edge_to_statement`); A7 on `recursive_SDG_subgraphing`,
+which [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) already
+reads; A8 on `compare_st` and `calculate_IO_of_SDG`; B1 on `create_schedule`;
+B2 and B3 on `init_decomposition`, `get_data_decomposition` and `deinsum.py`;
+C1 on `einsum_to_sdfg.py`.
+
 ### What the engine needs before it can analyse any program
 
 | Layer | SOAP paper | Pin | Ours today | Missing |
