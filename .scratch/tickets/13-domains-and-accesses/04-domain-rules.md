@@ -11,7 +11,7 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** in implementation since 2026-12-27, in two rounds (below); the decisions are taken
+**Status:** both rounds implemented; the second's review is half done and the work is stopped on 2026-12-28 at the user's word (below)
 
 - [ ] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
 - [ ] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
@@ -305,3 +305,50 @@ upper triangle unwritten. `Rule.empty` has a caller, an empty copy that projects
 Ruled-or-rectangular is one spelling, `statement.bounds`, across the package's modules; the
 private modules read their own `Rule.declared`. A ruled replay still costs about one and a half a
 GEMM per update, in `sources` and the emitter's per-point touches.
+
+## Review of round two, 2026-12-28: the Standards axis
+
+Range `112b146..44f7dde`, a fresh read-only reviewer, every command under a timeout; 514 tests in
+180 seconds. Of round one's eleven findings on this axis, seven are closed (the repeated checks,
+the module's role, the box order's documented refusal, the helpers moved beside the rule, the
+misleading names, the dead code, the glossary's *Offset* entry) and one is closed on its
+measurement (the floor and the fresh-output check no longer enumerate; a ruled replay costs 1.42
+times a GEMM of the same work; no new test above 1.25 seconds). Three are partly closed: the same
+kind of duplication was reintroduced (the floor's rule in three spellings, the clip bound at four
+sites, `_settled` and `_refusal` defined in two modules with different meanings); twenty sites
+still test ruled-or-rectangular, though in one spelling; and the tests still spell a control's
+statement inline at a dozen sites rather than through the shared declaration, so the last commit's
+body overstates.
+
+**Hard violations.** A repeated check: `RuledImageTests` still loops over programs another of its
+tests covers across every control. **The case budget has no test**: instrumented over the suite's
+ruled classes, `count` received a budget 1,838 times and refused none; the record's "every floor
+stayed exact" was a probe, not a test; only the terms cap is tested. Three commit bodies state
+what moved without why.
+
+**Judgement calls.** The budget's two numbers say what they cap and not why. **The fallback is
+invisible where it matters**: on a nine-access program the floor visited addresses, yet
+`enumerated_images` was empty and every `ImageSize` read `formula=True`, because a bare
+`ValueError` is caught and a spent budget, a refused projection and a programming error cannot be
+told apart, and the floor's own fallback records nothing. Dead code: `Budget.spend` has no caller;
+the `_produced` memo added for round one never hits (31,200 misses in one replay). Primitive
+obsession: a positional bool in `ImageSize`, `chain_box`'s bare three-tuple, a system as a pair;
+`_address_ranges`'s `shape` parameter cannot bind. `chain_box` borrows the glossary's *Box* for a
+reduction axis's interval. In tests: a local `syrk` shadows the kernel, `w` for a boolean and
+`first` for an access in `floor_by_rule`, a mutable default, and wall-clock assertions with six
+times headroom. `analyze.py` calls a private method of the model, by an existing precedent.
+
+**Decision on the budget, for the follow-up.** It was a net against the explosion of a formulation
+that no longer exists, the copies spelled with equalities, which the array-coordinate spelling
+replaced. The follow-up searches for an accepted declaration whose union of images needs more
+cases than the budget: if one is found, a public test trips the budget and asserts the exact
+fallback; if none is, the budget and `Budget` go as speculative and the terms cap, which is
+tested, stays. Either way the fallback becomes observable: a refused projection and a spent budget
+raise one private exception, distinct from a programming error, and `enumerated_images` names every
+array the floor counted by visiting addresses.
+
+**The Spec axis of this review was interrupted at the user's word before reporting** and is to be
+run again at resumption over the same range, with round one's spec findings to confirm closed and
+the clip in the record to evaluate independently in the SymPy environment. The follow-up round
+then closes both axes' findings, three commit bodies are reworded on a clean tree, and one
+confirmation read closes the ticket.
