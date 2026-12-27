@@ -11,7 +11,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 **Status:** ready-for-agent
 
-- [x] `Access(name, axes, offsets=(0, …))` adds one integer offset per tensor dimension to the selected coordinate; no offsets is the access every declaration uses today. An offset that is not integral or has the wrong arity is refused, naming the rule.
+- [x] `Access(name, axes, offsets=())` adds one integer offset per tensor dimension to the selected coordinate; no offsets is the access every declaration uses today. An offset that is not integral or has the wrong arity is refused, naming the rule.
 - [x] The general form of `Statement`, by keywords, declares one output access, any number of operand components in order and the reduction axes, with the optional `function(*operands)`, and a rectangular domain by default. Without a function the statement is the n-ary multiply–accumulate, so the positional form is unchanged and is its two-operand case; with a function it assigns unless the output's address is among the operands, and a reduction that neither accumulates nor lists its output is refused, naming the rule. The general form assigns: it reads the address it writes only when that address is among its operands, and a reduction whose output no operand reads is refused, naming the rule. The shape of an array that some access offsets is stated once by the caller and every access of that array must fit it; an access that leaves its array at any point of the domain is refused, naming the access, without visiting updates. The spelling is this ticket's to settle and record.
 - [x] Two renames, decided with the user on 2026-12-26: `widest_update` becomes `update_with_most_words` as it is generalised here, and `schedule_in_statement_order` becomes `trace_in_statement_order`, the old name kept as an alias until the milestone's review, with a plainer spelling for its release flag; the README and the notes' programs use the new names.
 - [x] Control, a filter with fixed taps: `O[i] = k₀·I[i] + k₁·I[i+1]`, the two taps scalar inputs, over the extent `i < N − 1` stated by the caller, so that every access lands inside `I`; `sources` gives each component's `Word`; the update with the most words is over the distinct words of all components; `incidence` has a row per component and `symbolic_graph` an edge per component. Statement order replays with values against a plain-loop reference and the counts are stated in the test. The same accesses over the full extent `i < N` are refused, since `I[i+1]` leaves `I` at `i = N − 1`; the three-tap interior filter waits for 04's ruled domain.
@@ -23,7 +23,7 @@ The spelling of the general statement is this ticket's to settle and record.
 
 ## Verification
 
-Done on 2026-12-27, implementation `af5fb51..e7f04f9` in six commits, one per part. `PYTHONPATH=src python3 -m
+Done on 2026-12-27, implementation `af5fb51..49a6702` in eight commits, one per part and two tidy-ups. `PYTHONPATH=src python3 -m
 unittest discover -s tests`: 426 tests, all passing, from 382 before: forty test methods and four doctests are new, and every existing test passes with its assertions
 unchanged, its two renamed calls following the renames below. The three module commands print output identical
 to the commit before, diffed whole. Each control's counts are derived by hand in a comment beside its assertion
