@@ -989,7 +989,7 @@ class RuledChainTests(unittest.TestCase):
                     if chain:
                         self.assertEqual(p.producer(word), chain[-1])
                     else:
-                        with self.assertRaisesRegex(ValueError, f"no update of {name} writes {name}\[{','.join(map(str, address))}\]"):
+                        with self.assertRaisesRegex(ValueError, f"no update of {name} writes {re.escape(name + '[' + ','.join(map(str, address)) + ']')}"):
                             p.producer(word)
                 for point in p.points(name):
                     self.assertIn(point, chains[tuple(point.indices[p.axes[name].index(a)] for a in output.axes)] if output.axes else chains[()])
