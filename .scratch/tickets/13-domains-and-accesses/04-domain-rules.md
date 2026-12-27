@@ -112,8 +112,9 @@ evidence that stays.
 
 **Spelling.** A statement takes two keyword-only arguments beside the two forms it has,
 `Statement(..., order=..., bounds=...)`. `order` is a string: a permutation of the statement's axes
-that is its loop order; without it the loop order is today's, the free axes in the extents' order
-and the reduction innermost in its declared order. `bounds` maps an axis to a pair `(lower, upper)`,
+that is its loop order; without it the loop order is today's, every axis in the extents' order with the
+reduction axes in their places in their declared order. (Corrected on review: the first text of this
+paragraph said the reduction ran innermost.) `bounds` maps an axis to a pair `(lower, upper)`,
 half-open as the paper's Python ranges are, `lower <= x < upper`, cut to `0 <= x < extent`; an axis
 without an entry runs from zero to its extent. A bound is an integer or a string: a sum of terms
 joined by `+` or `-`, a term being a lowercase letter naming an axis outer to the bounded one in the
@@ -207,3 +208,62 @@ a[i,j]·b[j]` in place, work `Σᵢ max(i-2, 0)`, whose first chains have no upd
 `O[i-1] = k₋₁·I[i-1] + k₀·I[i] + k₁·I[i+1]` for `0 < i < N-1`, `I` of `N` and `O` of `N-2` stated
 with `shapes`, the taps scalar inputs; the same accesses over `i < N` are refused since `I[i-1]`
 leaves `I` at `i = 0`. The names are the implementer's to improve and record.
+
+## Round one, implemented and reviewed on 2026-12-27
+
+Implemented in `8e41302..112b146`, seven commits: `c99e2eb` the rule and the order, `729d855`
+the summation (`_domain_count.py`, with `_domain_rules.py`), `d34ccbf` the chains and the four
+consumers, `005bb29` the images by enumeration and the exact floor, `df98bfd` the controls and the
+report's reason, then two follow-ups, a chain count in integer arithmetic and a test's escape.
+Two bodies were reworded after the review with an identical tree, so the range was reviewed at
+`eb63e37` and reads as above. 495 tests in about 180 seconds; the three module commands
+byte-identical to the base.
+
+**Numbers, each equal to a plain-loop reference with values.** `trmm(4,3)`: work 30, floor 34,
+reads 22, writes 12, peak 12. `triangular_sum(5)`: 15, 25, 20, 5, 6. `uneven_split(5,3)`: 22,
+32, 27, 5, 7. `short_inner(6)`, in place: 6, 15, 12, 3, 4. `three_tap_filter(7)`: 5, 15, 10, 5, 7.
+The short inner's floor is `(N-3)(N-2)/2 + 3(N-3)`: the image of `a` is the work, `b` is read at
+`N-3` addresses and `s` is read at its first steps and stored at `N-3`. The brief gave
+`(N-2)(N-1)/2 + (N-2) + 2(N-3)`, which does not follow from the rule; the implementer was right.
+
+**Surface the code has and the spec's rows did not name.** `Program.chain_length(word)`, the
+updates in an address's chain, any length including none, which replaces `reduction_lengths`;
+`chain_axes(name)`, the loop order restricted to the reduction axes, since a declared order may
+reorder a reduction; `in_domain(point)`; `image_size(name, access)`. `Statement.bounds` is kept
+as a tuple of `(axis, (lower, upper))` pairs sorted by axis. `update_with_most_words` returns
+`(None, ())` for an empty domain and, off the grid, stands the first update in loop order in, so
+`_infeasible` can still find an update no capacity holds. `BoxOrder.blocks` refuses a cut
+reduction on a ruled statement, naming the reason; no tile reaches it, since a ruled group has
+none. Whether a two-axis comparison is refused depends on the extents: a condition undecided over
+a large bounding box may be settled over a small one. A repeated term such as `i+i` is a sum, not
+the coefficient `2i` the rule refuses, as the spec's row reads "a sum of such terms".
+
+**Review, two axes, fresh reviewers.** *Spec:* every round-one requirement agreed with plain loops
+on the reviewer's own probes, points on seven shapes and every traversal, work on 5,976 random
+domains with none wrong, chains on 4,495, the floor against the rule on 777 random programs, every
+box order on TRMM. Found: the pin's clip is named in docstrings only, so the uneven split's
+recorded expression evaluates to fourteen beside our thirteen; the fresh-output check's cost is
+stated in no record; `uses_per_word` keeps a stale entry for a tensor a ruled statement reads
+(`trmm(3,2)` says three for `B` where `uses_of(B[2,0])` is one); a superscript digit is refused
+by `int()` and not by name; an `if True:` and an unread local remain. New with this round and
+given to ticket 07: `candidate()` raises `unfinished program` on an accepted program whose ruled
+consumer leaves part of an intermediate unread, since a supplied box makes each word once before
+its first reader. *Standards:* three repeated checks, a module's role misstated one commit after
+it was written, a new public refusal in no docstring; as judgement calls, helpers in `model.py`
+that reach only into the private rule representation, four duplicated shapes, ruled-or-rectangular
+tested at seventeen sites in three spellings, names that mislead (`Rule.axes` holds the loop
+order; `_chain` a string and `_chains` an integer; `_span` beside the glossary's span), dead code,
+tests that re-declare the kernels they exercise and assert whole sentences where the house style
+asserts the key phrase. Measured: rectangular construction 12.6 to 51.6 microseconds, O(axes);
+ruled replay spends half its time in an uncached `_produce`, 203 microseconds an update against
+26 for a GEMM; and `trmm(1000,1000)` constructs in 19.5 seconds and its floor takes 474, because
+the fresh-output check and the floor enumerate every address, which `Program`'s docstring does
+not say and the extent test sidesteps by its one shape that skips both.
+
+**Disposition.** Round two takes the performance findings, which share one cause, enumeration
+where elimination is due: images by elimination where it is not refused, the intersections, the
+fresh-output check and the floor by `image_size`, a cached `_produce`, the clip in the record with
+both counts, `uses_per_word`, the superscript digit, and the hygiene findings above, with the
+docstrings disclosing what still enumerates. Ticket 07 takes the new raise. Ticket 06 re-scopes
+its README and glossary work against what this round delivered and takes the glossary's stale
+*Offset* entry and the operation table's new queries.
