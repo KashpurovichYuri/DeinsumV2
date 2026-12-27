@@ -273,6 +273,24 @@ class IntermediateReplayTests(unittest.TestCase):
         split = emit_moves_for_grouped_updates(p, [[order[0]], order[1:]])
         self.assertEqual(replay(p, data, 5, split).outputs, {"y": [-3]})
 
+    def test_an_intermediate_read_through_offsets_is_released_when_its_last_read_has_run(self):
+        # I[k] = 2·a[k] over k < 3, then O[i] = I[i] + I[i+1] over i < 2 with I of three words: I[1] is read at O(0)
+        # and O(1), I[0] and I[2] at one point each. One count per tensor, 2 // 3, named no read, so under the
+        # strict rule no read ever discharged an I word and each unsaved drop was refused; per address, I[0] is
+        # discharged at O(0) and I[1] only at O(1). Reads a 3, writes O 2, peak 6 at I's (2,), with a and I resident.
+        maker = Statement(output=Access("I", "k"), operands=(Access("a", "k"),), reduction="", function=double)
+        tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=add)
+        p = Program({"k": 3, "i": 2}, [maker, tap], ("O",), shapes={"I": (3,)})
+        second = Point("O", (1,))
+        trace = (move("load", "a", 0), move("load", "a", 1), move("load", "a", 2),
+                 Point("I", (0,)), Point("I", (1,)), Point("I", (2,)), *(move("drop", "a", k) for k in range(3)),
+                 Point("O", (0,)), move("drop", "I", 0), second, *(move("drop", "I", k) for k in (1, 2)),
+                 move("store", "O", 0), move("store", "O", 1))
+        self.assertEqual(replay(p, {"a": [3, 5, 7]}, 6, trace, recomputation=False), Replay({"O": [16, 24]}, reads=3, writes=2, peak=6, updates=5))
+        early = (*trace[:trace.index(second)], move("drop", "I", 1), *trace[trace.index(second):])
+        with self.assertRaisesRegex(ValueError, r"cannot drop unsaved live word: Word\(array='I', indices=\(1,\)\)"):
+            replay(p, {"a": [3, 5, 7]}, 6, early, recomputation=False)
+
     def test_produced_tensor_can_be_required_as_output_and_feed_two_statements(self):
         basic = fusion(1, 1, 1)
         h, y = basic.statements.values()
@@ -347,7 +365,10 @@ class InPlaceUpdateTest(unittest.TestCase):
         p = rank_one_in_place()
         update, = p.statements.values()
         internal = Program(p.extents, [update, Statement(Access("A", "ij"), Access("z", "j"), Access("s", "i"), "j")], ("s",), in_place=("A",))
-        self.assertEqual((internal.inputs, internal.intermediates, dict(internal.readers_before("A"))), (("u", "v", "A", "z"), (), {}))
+        # s, declared after A's update, is a reader of the updated values, not of the first version: no reader precedes
+        # the update, so it waits for none, and A is no intermediate a rule may permit.
+        self.assertEqual((internal.inputs, internal.intermediates, dict(internal.readers_of(Word("A", (0, 0))))), (("u", "v", "A", "z"), (), {"s": 1}))
+        self.assertEqual([reader for reader in internal.readers_of(Word("A", (0, 0))) if internal.precedes(reader, "A")], [])
         data = {**RANK_ONE_DATA, "z": [1, 1]}
         a_words = Word("A", (0, 0)), Word("A", (0, 1)), Word("A", (1, 0)), Word("A", (1, 1))
         run = replay(internal, data, 6, trace_in_statement_order(internal))
@@ -434,10 +455,47 @@ class ReaderBeforeInPlaceUpdateTest(unittest.TestCase):
                                                 r"Word\(array='A', indices=\(0, 1\)\) before y read it"):
             replay(read_then_update_in_place(), READ_THEN_UPDATE_DATA, 6, other_address)
 
+    def test_the_wait_counts_the_reads_of_the_address_through_each_offset(self):
+        # y[i] = A[i] + A[i+1] over i < 3 reads A of four words, then A[k] += u[k]·v in place: A[1] and A[2] are read
+        # at two points of y each, A[0] and A[3] at one. One count per tensor, 3 // 4, named no read, so an update
+        # before y's reads passed; per address the update waits for both reads of A[1].
+        reader = Statement(output=Access("y", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,))), reduction="", function=add)
+        update = Statement(Access("u", "k"), Access("v", ""), Access("A", "k"), "")
+        p = Program({"i": 3, "k": 4}, [reader, update], ("y", "A"), in_place=("A",), shapes={"A": (4,)})
+        self.assertEqual([dict(p.readers_of(Word("A", (i,)))) for i in range(4)], [{"y": 1}, {"y": 2}, {"y": 2}, {"y": 1}])
+        data = {"A": [1, 2, 3, 4], "u": [5, 6, 7, 8], "v": 2}  # y = [3, 5, 7]; A += u·v = [11, 14, 17, 20].
+        early = (move("load", "u", 1), move("load", "v"), move("load", "A", 1), Point("A", (1,)))
+        for inputs in (data, None):
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(
+                    ValueError, r"in-place update Point\(statement='A', indices=\(1,\)\) overwrites Word\(array='A', indices=\(1,\)\) before y read it"):
+                replay(p, inputs, 4, early)
+        # After y(0) alone A[1] still has a read to come, at y(1): the update of A[1] waits for it too.
+        after_first = (move("load", "A", 0), move("load", "A", 1), Point("y", (0,)), move("load", "u", 1), move("load", "v"), Point("A", (1,)))
+        with self.assertRaisesRegex(ValueError, r"overwrites Word\(array='A', indices=\(1,\)\) before y read it"):
+            replay(p, data, 5, after_first)
+        # Statement order in one group: each A word stays from y's first read of it to its update, read once, and
+        # each y word is stored at its only point. Reads: A 4, u 4 and v 1, 9. Writes: y 3 and A 4. The peak is 6,
+        # first reached at the load of v before A's (0,): A[0..3], u[0] and v resident, y's words being stored and
+        # released at once.
+        run = replay(p, data, 6, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"y": [3, 5, 7], "A": [11, 14, 17, 20]}, reads=9, writes=7, peak=6, updates=7))
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                          (tuple(Word("A", (i,)) for i in range(4)) + (Word("u", (0,)), Word("v", ())), move("load", "v")))
+
 
 def outer_product(x, y):
     """Multiply two values, as the function of an outer product declared without a reduction."""
     return x * y
+
+
+def double(x):
+    """Double a value, as the function of a statement that scales an array."""
+    return 2 * x
+
+
+def add(x, y):
+    """Add two values, as the function of an assignment."""
+    return x + y
 
 
 def double_and_add(a, previous):
@@ -490,10 +548,12 @@ class GeneralStatementTest(unittest.TestCase):
 
     def test_a_listed_output_updated_in_place_reads_the_input_value_at_its_first_step(self):
         # The same statement on an input s named in in_place: the first step reads s's input value, which the trace
-        # loads before the update; no earlier statement reads s, so its updates wait for none.
+        # loads before the update; the statement's own two reads of each address precede nothing, so its updates wait
+        # for none.
         p = Program({"k": 2}, [Statement(output=Access("s", ""), operands=(Access("A", "k"), Access("s", "")), reduction="k", function=double_and_add)],
                     ("s",), in_place=("s",))
-        self.assertEqual(dict(p.readers_before("s")), {})
+        self.assertEqual(dict(p.readers_of(Word("s", ()))), {"s": 2})
+        self.assertEqual([reader for reader in p.readers_of(Word("s", ())) if p.precedes(reader, "s")], [])
         trace = (move("load", "A", 0), move("load", "s"), Point("s", (0,)), move("load", "A", 1), Point("s", (1,)), move("store", "s"))
         self.assertEqual(replay(p, {"A": [3, 5], "s": 100}, 3, trace), Replay({"s": 116}, reads=3, writes=1, peak=3, updates=2))
         without = tuple(op for op in trace if op != move("load", "s"))

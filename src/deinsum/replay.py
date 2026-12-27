@@ -217,9 +217,10 @@ class _Engine:
                 self.read_by[operand, point.statement] += 1
             values.append(0 if free else self.fast[operand])
         if step == 0 and program.updates_in_place(point.statement):
-            # The first step of an in-place statement overwrites the array's first version, an input's: no
-            # reader of this address's first version may still be to run.
-            pending = [reader for reader, count in program.readers_before(point.statement).items() if self.read_by[dest, reader] < count]
+            # The first step of an in-place statement overwrites the array's first version, an input's: no read of
+            # this address by a statement declared before it may still be to run, through any operand.
+            pending = [reader for reader, count in program.readers_of(dest).items()
+                       if program.precedes(reader, point.statement) and self.read_by[dest, reader] < count]
             if pending:
                 raise ValueError(f"in-place update {point} overwrites {dest} before {' and '.join(pending)} read it")
         # A statement that accumulates without listing its output reads its accumulator implicitly: the previous step's
@@ -273,7 +274,7 @@ class _Engine:
         if (word.array in program.statements and not self._permitted(word) and word not in self.slow
                 and (word.array in program.outputs
                      or self.fast_version[word] != program.reduction_lengths[word.array]
-                     or self.operand_uses[word] != program.uses_per_word.get(word.array, 0))):
+                     or self.operand_uses[word] != program.uses_of(word))):
             raise ValueError(f"cannot drop unsaved live word: {word}")
         del self.fast[word]
         self.fast_version.pop(word, None)

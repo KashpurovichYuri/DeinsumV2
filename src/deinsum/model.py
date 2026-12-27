@@ -19,15 +19,13 @@ final store.
 (Point(statement='h', indices=(1, 2, 4)), Word(array='w', indices=(2,)), Point(statement='y', indices=(1, 1)))
 """
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import combinations, product
 from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
-
-_NO_READERS = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -292,20 +290,21 @@ class Program:
 
     A statement is the two-operand multiply–accumulate of its positional
     form or the general form of any number of operand components and a
-    function (``Statement``); every query below answers for either.
-    ``uses_per_word`` counts prescribed operand reads per address. An update
-    reading the same word through two operands contributes two uses. An array
-    no statement writes is a program input; ``in_place`` names the arrays a
-    statement writes that the program also starts with, which that statement
-    then updates in place, each address's first step reading the array's
-    input value. ``updates_in_place`` answers whether a statement does, and
-    ``readers_before`` maps the earlier statements reading that value to how
-    often each reads one address. ``shapes`` states the shape of an array
-    some access offsets, one positive extent per dimension; every access of
-    the array must lie inside it at every point of the domain, which the
-    bounds of the rectangular domain decide without a visit, and an access
-    that leaves it is refused by name. An array no access offsets has the
-    extents of its axes, and a stated shape for one must agree with them.
+    function (``Statement``); every query below answers for either. An
+    array no statement writes is a program input; ``in_place`` names the
+    arrays a statement writes that the program also starts with, which that
+    statement then updates in place, each address's first step reading the
+    array's input value, and ``updates_in_place`` answers whether a
+    statement does. ``uses_of`` and ``readers_of`` count, for one address,
+    the prescribed operand slots that read it, in all and per reading
+    statement; ``uses_per_word`` keeps that count per tensor only where it
+    is the same at every address, a tensor no access of which offsets.
+    ``shapes`` states the shape of an array some access offsets, one
+    positive extent per dimension; every access of the array must lie
+    inside it at every point of the domain, which the bounds of the
+    rectangular domain decide without a visit, and an access that leaves it
+    is refused by name. An array no access offsets has the extents of its
+    axes, and a stated shape for one must agree with them.
 
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
@@ -367,8 +366,7 @@ class Program:
         tensors = {}
         domains = {}
         reduction_lengths = {}
-        reads: dict[str, dict[str, int]] = defaultdict(dict)  # Per array, the reads each reader prescribes of every address.
-        before = {}
+        uniform: dict[str, int] = {}  # Per tensor no access offsets, the operand slots reading each of its addresses, alike for all.
         for s in statements:
             name = s.output.name
             axes = s.output.axes + s.reduction
@@ -376,7 +374,6 @@ class Program:
                 raise ValueError(f"invalid free or reduction axes for {name}")
             domains[name] = "".join(axis for axis in self.extents if axis in axes)
             reduction_lengths[name] = prod(self.extents[axis] for axis in s.reduction)
-            volume = prod(self.extents[axis] for axis in axes)
             for a in s.operands:
                 # A reader before its producer is a forward read, unless the producer updates an input in
                 # place: the reader then reads the array's first version. The listed output reads the
@@ -412,18 +409,13 @@ class Program:
                     raise ValueError(f"access {_spelled(a)} leaves {a.name}: {leaving}, outside the shape {shape}" + (
                         "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
             for a in s.operands:
-                reads[a.name][name] = reads[a.name].get(name, 0) + volume // tensors[a.name].size
-            if self.updates_in_place(name):
-                # The first step of each address reads the array's first version, an input's, so the reads the
-                # earlier statements prescribe of that version are the ones the statement's updates wait for;
-                # its own read of that version comes at that first step itself.
-                before[name] = MappingProxyType({reader: count for reader, count in reads.get(name, {}).items() if reader != name})
+                if a.name not in shifted:  # Each address of such an array is selected at as many points as any other.
+                    uniform[a.name] = uniform.get(a.name, 0) + prod(self.extents[axis] for axis in axes if axis not in a.axes)
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
-        self._readers_before = MappingProxyType(before)
-        self.uses_per_word = MappingProxyType(Counter({array: sum(readers.values()) for array, readers in reads.items()}))
+        self.uses_per_word = MappingProxyType(uniform)
 
     @property
     def compulsory(self) -> int:
@@ -693,29 +685,75 @@ class Program:
         reads the array's first version, the input, since the in-place updates
         come later in canonical order.
         """
-        if word.array not in self.statements or reader in self.readers_before(word.array):
+        if word.array not in self.statements or self.updates_in_place(word.array) and self.precedes(reader, word.array):
             return word
         return self.producer(word)
 
-    def readers_before(self, name: str) -> Mapping[str, int]:
-        """Map each earlier statement reading the addresses a statement updates in place to how many times it reads one address.
+    def _reads(self, access: Access, word: Word, axes: str) -> int:
+        """Count the points of a statement at which one access selects an address, without visiting them.
 
-        An update of the statement overwrites that first version, so it
-        waits for these reads. A statement whose result is fresh has no such
-        reader, and the mapping is empty.
+        Per dimension, the one axis value whose coordinate plus offset is the address's index exists or not;
+        the product over dimensions is multiplied by the extents of the statement's axes the access leaves free.
+        """
+        if any(not 0 <= index - offset < self.extents[axis]
+               for axis, offset, index in zip(access.axes, access.offsets, word.indices, strict=True)):
+            return 0
+        return prod(self.extents[axis] for axis in axes if axis not in access.axes)
+
+    def readers_of(self, word: Word) -> Mapping[str, int]:
+        """Map each statement reading an address to how many prescribed operand slots read it, over all the statement's points.
+
+        A slot reading the address at a point counts once, so an update
+        reading a word through two operands counts two; the accumulator a
+        statement reads implicitly is no operand slot. The count is exact
+        for an access with offsets and costs no visit (``_reads``). An
+        update in place waits, at each address, for the reads of the
+        statements declared before it (``precedes``).
 
         >>> reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
         >>> update = Statement(Access("u", "i"), Access("v", "j"), Access("A", "ij"), "")
         >>> p = Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), in_place=("A",))
-        >>> p.readers_before("A"), dict(p.readers_before("y"))
-        (mappingproxy({'y': 1}), {})
-        >>> p.readers_before("w")
-        Traceback (most recent call last):
-            ...
-        ValueError: unknown statement 'w'; the program declares ('y', 'A')
+        >>> dict(p.readers_of(Word("A", (1, 0)))), dict(p.readers_of(Word("w", (1,))))
+        ({'y': 1}, {'y': 2})
+        >>> from deinsum import fixed_tap_filter
+        >>> dict(fixed_tap_filter(4).readers_of(Word("I", (1,))))  # I[1] is read as I[i] at i = 1 and as I[i+1] at i = 0.
+        {'O': 2}
         """
-        self.statement(name)
-        return self._readers_before.get(name, _NO_READERS)
+        self.validate_word(word)
+        readers = {}
+        for name, statement in self.statements.items():
+            count = sum(self._reads(access, word, self.axes[name]) for access in statement.operands if access.name == word.array)
+            if count:
+                readers[name] = count
+        return MappingProxyType(readers)
+
+    def uses_of(self, word: Word) -> int:
+        """Count the prescribed operand slots that read an address, over the points of every statement.
+
+        >>> from deinsum import fixed_tap_filter, gemm
+        >>> [fixed_tap_filter(4).uses_of(Word("I", (i,))) for i in range(4)]  # The ends are read at one point each, the middle at two.
+        [1, 2, 2, 1]
+        >>> gemm(2, 3, 5).uses_of(Word("A", (1, 4))), gemm(2, 3, 5).uses_of(Word("C", (0, 0)))  # A at every j; C through no operand slot.
+        (3, 0)
+        """
+        return sum(self.readers_of(word).values())
+
+    def precedes(self, first: str, second: str) -> bool:
+        """Tell whether one statement is declared before another, the order the canonical order visits them in.
+
+        >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
+        >>> p = Program({"k": 2}, [dot], ("s",))
+        >>> p.precedes("s", "s")
+        False
+        >>> p.precedes("a", "s")
+        Traceback (most recent call last):
+          ...
+        ValueError: unknown statement 'a'; the program declares ('s',)
+        """
+        self.statement(first)
+        self.statement(second)
+        order = tuple(self.statements)
+        return order.index(first) < order.index(second)
 
     def array_edges(self) -> Iterator[tuple[Access, str]]:
         """Yield one access-annotated SDG edge per read: each operand component's, and the accumulator's self-edge where its read is implicit."""

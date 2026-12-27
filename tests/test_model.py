@@ -7,7 +7,7 @@ import unittest
 import deinsum
 from deinsum import (
     Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
-    fusion, gemm, mttkrp, replay, st1, symm, trace_in_statement_order,
+    fixed_tap_filter, fusion, gemm, mttkrp, replay, st1, symm, trace_in_statement_order,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -137,12 +137,13 @@ class InPlaceUpdateTests(unittest.TestCase):
         # A[i,j] += u[i]·v[j] in place: the positional form reads the address it writes, and A named in in_place, each
         # address's one step reads A's input value, so the accumulator's source is the output's own word and A is both
         # an input and the output, never an intermediate. The floor reads A once and stores it once: u 2 + v 2 + A 4 +
-        # A 4, 12. The eight words are u 2, v 2 and A 4. No earlier statement reads A, so its updates wait for none.
+        # A 4, 12. The eight words are u 2, v 2 and A 4. No other statement reads an address of A, so its updates wait
+        # for no read.
         p = rank_one_in_place()
         self.assertEqual(p.sources(Point("A", (1, 0))), (Word("u", (1,)), Word("v", (0,)), Word("A", (1, 0))))
         self.assertEqual((p.updates_in_place("A"), p.inputs, p.intermediates, p.outputs), (True, ("u", "v", "A"), (), ("A",)))
         self.assertEqual((p.compulsory, p.total_words), (12, 8))
-        self.assertEqual(dict(p.readers_before("A")), {})
+        self.assertEqual(dict(p.readers_of(Word("A", (0, 0)))), {})
 
     def test_the_same_statement_without_its_array_named_in_place_makes_a_fresh_result(self):
         # With A not named, the first step reads the free zero, A is no input and the floor reads u and v only, 2 + 2 +
@@ -195,10 +196,10 @@ class InPlaceUpdateTests(unittest.TestCase):
 
     def test_an_in_place_statement_waits_for_the_earlier_statements_that_read_its_first_version(self):
         # y[i] = sum_j A[i,j]·w[j], then A[i,j] += u[i]·v[j]: y reads each A address once before A is updated in
-        # place, so readers_before maps y to its one read per address, the read each of A's updates waits for at
+        # place, so each A address has y for a reader of its one read, the read each of A's updates waits for at
         # its address. The floor reads A 4, w 2, u 2 and v 2 and stores y 2 and A 4, 16.
         p = read_then_update_in_place()
-        self.assertEqual(dict(p.readers_before("A")), {"y": 1})
+        self.assertEqual(dict(p.readers_of(Word("A", (1, 0)))), {"y": 1})
         self.assertEqual(p.sources(Point("y", (0, 1))), (Word("A", (0, 1)), Word("w", (1,)), Point("y", (0, 0))))
         self.assertEqual((p.inputs, p.compulsory), (("A", "w", "u", "v"), 4 + 2 + 2 + 2 + 2 + 4))
 
@@ -342,16 +343,17 @@ class GeneralStatementTests(unittest.TestCase):
                          (Point("C", (0, 0, 1)), (Word("A", (0, 1)), Word("B", (1, 0)), Word("B", (0, 1)), Word("A", (1, 0)), Word("C", (0, 0)))))
         self.assertEqual(max(len(set(p.words(q))) for q in p.points("C")), 5)
 
-    def test_an_output_listed_among_the_operands_is_no_forward_read_and_the_statement_is_no_reader_of_itself(self):
+    def test_an_output_listed_among_the_operands_is_no_forward_read_and_its_own_reads_wait_for_nothing(self):
         # The listed output reads the statement's own previous version, so it needs no preceding producer; updated
-        # in place, its first step reads the input value, and the statement's own reads are not readers its
-        # updates wait for.
+        # in place, its first step reads the input value, and the statement's own reads of its output are no reads
+        # its updates wait for: an update waits for the reads of the statements declared before it.
         symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
                          reduction="k", function=symm_sum)
         fresh = Program(dict(i=2, j=2, k=2), [symm], ("C",))
-        self.assertEqual((fresh.inputs, fresh.compulsory, fresh.uses_per_word["C"]), (("A", "B"), 12, 2))
+        self.assertEqual((fresh.inputs, fresh.compulsory, fresh.uses_of(Word("C", (0, 0)))), (("A", "B"), 12, 2))
         in_place = Program(dict(i=2, j=2, k=2), [symm], ("C",), in_place=("C",))
-        self.assertEqual((in_place.inputs, in_place.compulsory, dict(in_place.readers_before("C"))), (("A", "B", "C"), 16, {}))
+        self.assertEqual((in_place.inputs, in_place.compulsory, dict(in_place.readers_of(Word("C", (0, 0))))), (("A", "B", "C"), 16, {"C": 2}))
+        self.assertEqual([reader for reader in in_place.readers_of(Word("C", (0, 0))) if in_place.precedes(reader, "C")], [])
         self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
 
     def test_a_statement_needs_a_preceding_producer_of_the_array_it_reads_through_another_access(self):
@@ -368,6 +370,46 @@ class GeneralStatementTests(unittest.TestCase):
 def shifted_sum(previous, left, right):
     """Add two neighbours to the previous value, as the function of a stencil-like statement."""
     return previous + left + right
+
+
+def double(x):
+    """Double a value, as the function of a statement that copies an array."""
+    return 2 * x
+
+
+class AddressUseTests(unittest.TestCase):
+    def test_uses_and_readers_are_counted_per_address_over_every_statement(self):
+        # The filter O[i] = k0·I[i] + k1·I[i+1] over i < 3 reads I of four words: I[0] and I[3] at one point each and
+        # I[1] and I[2] at two, and each tap at all three. One count per tensor, a volume over a size, gave 6 // 4 = 1
+        # for I, wrong at every address. Per address the count is exact without a visit: each dimension contributes
+        # the number of axis values whose coordinate plus offset is the address's index, one or none, multiplied by
+        # the extents of the axes the access leaves free.
+        p = fixed_tap_filter(4)
+        self.assertEqual([p.uses_of(Word("I", (i,))) for i in range(4)], [1, 2, 2, 1])
+        self.assertEqual([dict(p.readers_of(Word("I", (i,)))) for i in range(4)], [{"O": 1}, {"O": 2}, {"O": 2}, {"O": 1}])
+        self.assertEqual((p.uses_of(Word("k0", ())), dict(p.readers_of(Word("k1", ())))), (3, {"O": 3}))
+        # A GEMM reads A[i,k] at every j, two for B[k,j] at every i, and its accumulator through no operand slot.
+        g = gemm(2, 3, 5)
+        self.assertEqual((g.uses_of(Word("A", (1, 4))), dict(g.readers_of(Word("B", (4, 2))))), (3, {"C": 2}))
+        self.assertEqual((g.uses_of(Word("C", (0, 0))), dict(g.readers_of(Word("C", (0, 0))))), (0, {}))
+        # The uniform count stays for a tensor no access offsets and is absent for one some access offsets.
+        self.assertEqual((p.uses_per_word["k0"], "I" in p.uses_per_word), (3, False))
+        with self.assertRaisesRegex(ValueError, "out-of-range word"):
+            p.uses_of(Word("I", (4,)))
+
+    def test_the_reads_of_an_address_through_two_statements_are_summed_per_reader(self):
+        # I[k] = 2·a[k] over k < 3, then O[i] = I[i] + I[i+1] over i < 2 with I of three words: O reads I[1] at both
+        # of its points and I[0] and I[2] at one each, and I's own statement reads none of I.
+        maker = Statement(output=Access("I", "k"), operands=(Access("a", "k"),), reduction="", function=double)
+        tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=add)
+        p = Program({"k": 3, "i": 2}, [maker, tap], ("O",), shapes={"I": (3,)})
+        self.assertEqual([(p.uses_of(Word("I", (i,))), dict(p.readers_of(Word("I", (i,))))) for i in range(3)],
+                         [(1, {"O": 1}), (2, {"O": 2}), (1, {"O": 1})])
+        self.assertEqual(dict(p.readers_of(Word("a", (0,)))), {"I": 1})
+        # Statement order is the canonical order: a statement precedes another when declared before it.
+        self.assertEqual([(p.precedes("I", "O"), p.precedes("O", "I"), p.precedes("I", "I"))], [(True, False, False)])
+        with self.assertRaisesRegex(ValueError, "unknown statement 'a'"):
+            p.precedes("a", "O")
 
 
 class OffsetTests(unittest.TestCase):

@@ -1006,7 +1006,7 @@ def _supply(program: Program, group: Sequence[str], tensor: str, graph: Symbolic
     # read its first version, an input's, so only later readers take what the statement writes.
     updated = tensor in group and program.updates_in_place(tensor)
     if updated:
-        readers = tuple(reader for reader in readers if reader not in program.readers_before(tensor))
+        readers = tuple(reader for reader in readers if not program.precedes(reader, tensor))
     made = "updated in place" if updated else "created"
     here = tuple(reader for reader in readers if reader in group)
     later = tuple(reader for reader in readers if reader not in group)
