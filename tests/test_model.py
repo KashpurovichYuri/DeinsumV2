@@ -1038,3 +1038,98 @@ class RuledChainTests(unittest.TestCase):
         later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
         q = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
         self.assertEqual((q.sources(Point("t", (0,)))[0], q.sources(Point("t", (5,)))[0]), (Word("s", (0,)), Point("s", (5, 2))))  # s[5] sums j < 3.
+
+
+def three_tap(n, **options):
+    """Declare O[i-1] = k₋₁·I[i-1] + k₀·I[i] + k₁·I[i+1] over 0 < i < N-1, the taps scalars: the ruled control of a window."""
+    taps = (Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,)))
+    window = Statement(output=Access("O", "i", offsets=(-1,)), operands=taps, reduction="",
+                       function=lambda km, im, k0, i0, kp, ip: km * im + k0 * i0 + kp * ip, bounds={"i": (1, "I-1")})
+    return Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}, **options)
+
+
+class RuledImageTests(unittest.TestCase):
+    def test_the_image_of_a_ruled_access_is_its_projection_compared_with_enumeration(self):
+        # An access's image is the set of addresses its points select: TRMM reads A's triangle and B and writes C whole;
+        # the short inner domain reads a triangle off the diagonal, b[0..2] and writes s[3..5]; the window's three
+        # shifted reads of I cover I once; Example 1's stencil reads A at t, t-1 and t+1 and B at the rows of its window.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",))
+        self.assertEqual([p.image_size("C", access) for access in p.statements["C"].accesses], [10, 12, 12])
+        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        q = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
+        self.assertEqual([q.image_size("s", access) for access in q.statements["s"].accesses], [6, 3, 3])
+        window = three_tap(7)
+        self.assertEqual([window.image_size("O", access) for access in window.statements["O"].operands if access.name == "I"], [5, 5, 5])
+        stencil = example_one(7, 3)
+        for declared in (p, q, window, stencil):
+            statement = declared.statements[declared.outputs[0]]
+            points = list(declared.points(statement.output.name))
+            for access in statement.accesses:
+                selected = {declared.words(point)[statement.accesses.index(access)] for point in points}
+                with self.subTest(statement=statement.output.name, access=access):
+                    self.assertEqual(declared.image_size(statement.output.name, access), len(selected))
+        # A scalar's image is its one address where the domain has a point, none where it is empty; an access that is
+        # not the statement's is refused.
+        dot = bare("ij", {"i": 3, "j": 3}, {"j": (0, "i+1")})
+        self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [1, 1, 1])
+        empty = bare("i", {"i": 2}, {"i": (5, "I")})
+        self.assertEqual([empty.image_size("s", access) for access in empty.statements["s"].accesses], [0, 0, 0])
+        with self.assertRaisesRegex(ValueError, r"a\[i,j\] is no access of s: it declares a\[\], b\[\], s\[\]"):
+            dot.image_size("s", Access("a", "ij"))
+
+    def test_the_floor_of_each_ruled_control_is_its_closed_form_and_its_replayed_traffic(self):
+        # The floor sums images: TRMM reads A's triangle and B whole and stores C whole; the triangular sum reads a's
+        # triangle and b whole and stores s; the uneven split reads Σ min(i+w, N) addresses of a; the short inner domain,
+        # in place, reads a's (N-3)(N-2)/2 addresses, b[0..N-4] and the input value of each written s, and stores those;
+        # the window reads its three taps and I once, through three shifted accesses whose union is I, and stores N-2.
+        for label, p, floor in [
+            ("trmm", trmm(4, 3), 4 * 5 // 2 + 2 * 4 * 3),
+            ("trmm", trmm(5, 2), 5 * 6 // 2 + 2 * 5 * 2),
+            ("triangular", triangular_sum(5), 5 * 6 // 2 + 2 * 5),
+            ("uneven", uneven_split(5, 3), sum(min(i + 3, 5) for i in range(5)) + 2 * 5),
+            ("uneven", uneven_split(6, 1), sum(min(i + 1, 6) for i in range(6)) + 2 * 6),
+            ("short", short_inner(6), (6 - 3) * (6 - 2) // 2 + 3 * (6 - 3)),
+            ("short", short_inner(7), (7 - 3) * (7 - 2) // 2 + 3 * (7 - 3)),
+            ("window", three_tap(7), 3 + 7 + 5),
+        ]:
+            with self.subTest(control=label, extents=p.extents):
+                self.assertEqual(p.compulsory, floor)
+                run = replay(p, None, p.total_words, trace_in_statement_order(p))
+                self.assertEqual((run.traffic, run.updates), (floor, p.work))
+
+    def test_on_random_ruled_declarations_the_floor_equals_an_address_by_address_enumeration_and_the_replayed_traffic(self):
+        # The independent reference enumerates the nest by plain loops and applies the floor's rule address by address:
+        # every address an operand reads, and, for an output updated in place, every address an update writes, read at
+        # its first step and stored. A fresh output must have every address written; one that has not is refused.
+        # Statement order in one group reads each input word once and stores each written output word once, so its
+        # traffic is the floor.
+        random = Random(17)
+        checked = refused = 0
+        while checked < 300:
+            extents = {"i": random.randint(1, 6), "j": random.randint(1, 6)}
+            bounds = {}
+            for axis, outer in (("i", ""), ("j", "i")):
+                if random.random() < 0.8:
+                    bounds[axis] = tuple(random_bound(random, outer, "ij") for _ in range(2))
+            left = Access("a", random.choice(["ij", "ji", "j", "i"]))
+            statement = Statement(left, Access("b", "j"), Access("s", "i"), "j", bounds=bounds)
+            in_place = random.random() < 0.5
+            try:
+                p = Program(extents, [statement], ("s",), in_place=("s",) if in_place else ())
+            except ValueError:
+                refused += 1  # A bound that cannot be ordered, or a fresh output an address of which no update writes.
+                continue
+            checked += 1
+            points = nest_points("ij", extents, bounds)
+            floor = len({(access.name, tuple(point["ij".index(a)] for a in access.axes)) for point in points for access in statement.operands})
+            written = {point[0] for point in points}
+            if in_place:
+                floor += 2 * len(written)
+            else:
+                self.assertEqual(written, set(range(extents["i"])), (extents, bounds))
+                floor += extents["i"]
+            with self.subTest(extents=extents, bounds=bounds, left=left.axes, in_place=in_place):
+                self.assertEqual((p.compulsory, p.work_of("s")), (floor, len(points)))
+                self.assertLessEqual(p.compulsory, replay(p, None, p.total_words, trace_in_statement_order(p)).traffic)
+        self.assertGreater(refused, 0)

@@ -695,14 +695,21 @@ class Program:
         overwrites unread. Each address of a final output that its statement
         writes costs a store, so one updated in place leaves its unwritten
         addresses in slow memory. Intermediates are charged nothing. Every
-        count is exact over the rectangular domains and visits no update;
-        where arrays are read and written whole it is the sum of the inputs'
-        and outputs' sizes.
+        count is exact over rectangular and ruled domains and visits no
+        update: a rectangular domain gives boxes whose unions and
+        differences are counted by box arithmetic, and where a ruled
+        statement reads or writes an array, each address of the array is
+        kept when a search over the axes a read leaves free finds a point of
+        the domain selecting it (``image_size``). Where arrays are read and
+        written whole it is the sum of the inputs' and outputs' sizes.
 
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
         >>> p = Program({"i": 4}, [shifted], ("O",), in_place=("O",), shapes={"O": (5,)})
         >>> p.compulsory  # I[0..3] read, 4, and O[1..4] stored, 4: O is overwritten unread and O[0] never leaves slow memory.
         8
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",)).compulsory  # A's triangle 10, B whole 12 and C whole 12.
+        34
         """
         read, stored = self._compulsory_addresses()
         return sum(read.values()) + sum(stored.values())
@@ -710,15 +717,45 @@ class Program:
     def _compulsory_addresses(self) -> tuple[Mapping[str, int], Mapping[str, int]]:
         """Count per input array the addresses read at version 0 and per final output the addresses an update writes."""
         read = {name: self._read_addresses(name) for name in self.inputs}
-        stored = {name: self._stored(name) for name in self.outputs}
+        stored = {name: self.image_size(name, self.statements[name].output) for name in self.outputs}
         return MappingProxyType(read), MappingProxyType(stored)
 
-    def _stored(self, name: str) -> int:
-        """Count the addresses of a final output that an update writes: the written box for a rectangular statement, else its written addresses."""
-        if not self._rules[name].declared:
-            return prod(len(indices) for indices in self.written(name))
-        output = self.statements[name].output
-        return sum(self._selects(self._rules[name], output, indices) for indices in product(*self.written(name)))
+    def image_size(self, name: str, access: Access) -> int:
+        """Count the addresses of an access's array that the access selects over a statement's domain, exactly and without visiting an update.
+
+        Over a rectangular domain the image is the box of each selected
+        axis's extent shifted by the offset. Over a ruled one it is the
+        projection of the domain onto the selected axes: each address of the
+        box of the coordinates those axes take, shifted and cut to the
+        shape, is kept when some point of the domain selects it, which a
+        search over the axes the access leaves free decides exactly.
+
+        >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        >>> p = Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",))
+        >>> [p.image_size("C", access) for access in p.statements["C"].accesses]  # A's triangle, B and C whole.
+        [10, 12, 12]
+        >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        >>> q = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
+        >>> [q.image_size("s", access) for access in q.statements["s"].accesses]  # a's triangle off the diagonal, b[0..2] and s[3..5].
+        [6, 3, 3]
+        >>> p.image_size("C", Access("B", "jk"))
+        Traceback (most recent call last):
+          ...
+        ValueError: B[j,k] is no access of C: it declares A[i,k], B[k,j], C[i,j]
+        """
+        self.statement(name)
+        if access not in self.statements[name].accesses:
+            raise ValueError(f"{_spelled(access)} is no access of {name}: it declares "
+                             f"{', '.join(_spelled(a) for a in self.statements[name].accesses)}")
+        if name not in self._ruled:
+            return prod(len(indices) for indices in self._image(access))
+        rule = self._rules[name]
+        return sum(self._selects(rule, access, address) for address in product(*self._address_box(name, access)))
+
+    def _address_box(self, name: str, access: Access) -> tuple[range, ...]:
+        """Give per dimension the addresses an access can select over a ruled domain: the coordinates its axis takes, shifted by the offset and cut to the shape."""
+        return tuple(range(0, 0) if (span := self._spans[name][axis]) is None else range(max(0, span[0] + offset), min(n, span[1] + offset + 1))
+                     for axis, offset, n in zip(access.axes, access.offsets, self.tensors[access.name].shape, strict=True))
 
     def _read_addresses(self, name: str) -> int:
         """Count the addresses of an input array that some read names at version 0, exactly and without a visit.
@@ -732,19 +769,38 @@ class Program:
         version 0 only at an address no update writes. So the addresses read
         first are the earlier reads' images with the written image where the
         statement accumulates, and the later reads' images outside the
-        written image and the earlier ones, each union counted once.
+        written image and the earlier ones, each union counted once. Over
+        rectangular domains the images are boxes and the unions and
+        differences are box arithmetic; where a ruled statement reads or
+        writes the array, each address of the array is kept by the same rule
+        with ``image_size``'s membership deciding each image.
         """
         shape = self.tensors[name].shape
-        images = tuple((statement.output.name, self._image(access)) for statement in self.statements.values()
+        images = tuple((statement.output.name, access) for statement in self.statements.values()
                        for access in statement.operands if access.name == name)
-        if name not in self.statements:
-            return _box_size(shape, [image for _, image in images])
-        writer = self.statements[name]
-        written = self._image(writer.output)
-        before = [image for reader, image in images if self.precedes(reader, name)]
-        later = [image for reader, image in images if not self.precedes(reader, name)]
-        first = [*before, written] if writer.accumulates else before
-        return _box_size(shape, first) + _box_size(shape, later, [*before, written])
+        writer = self.statements.get(name)
+        if name not in self._ruled and all(reader not in self._ruled for reader, _ in images):
+            boxes = [(reader, self._image(access)) for reader, access in images]
+            if writer is None:
+                return _box_size(shape, [image for _, image in boxes])
+            written = self._image(writer.output)
+            before = [image for reader, image in boxes if self.precedes(reader, name)]
+            later = [image for reader, image in boxes if not self.precedes(reader, name)]
+            first = [*before, written] if writer.accumulates else before
+            return _box_size(shape, first) + _box_size(shape, later, [*before, written])
+
+        read = 0
+        for address in product(*(range(n) for n in shape)):
+            if writer is None:
+                read += any(self._selects(self._rules[reader], access, address) for reader, access in images)
+                continue
+            written = self._selects(self._rules[name], writer.output, address)
+            before = any(self._selects(self._rules[reader], access, address) for reader, access in images if self.precedes(reader, name))
+            later = any(self._selects(self._rules[reader], access, address) for reader, access in images if not self.precedes(reader, name))
+            # The first version is read by an earlier reader, by the writer's first step where it accumulates, and by a
+            # later reader at an address no update writes; a later reader of a written address sees a later version.
+            read += before or (written and writer.accumulates) or (later and not written and not before)
+        return read
 
     @property
     def total_words(self) -> int:
