@@ -550,6 +550,19 @@ class RuledControlTests(unittest.TestCase):
                          (("km", "I", "k0", "kp"), ("O",), (("i", (1, "I-1")),), (4,), 4, 3 + 6 + 4))
         self.assertEqual(window.image_size("O", Access("I", "i", offsets=(-1,))).addresses, 4)  # Each shifted read covers four addresses; together I.
 
+    def test_the_explanations_name_the_clip_the_pin_lacks_where_it_changes_the_work(self):
+        # The pin's count_V sums the declared triples and never cuts a bound at the extent: over j < i+W past N it counts
+        # every j up to i+W, where the package's count stops at N. Where the two differ the record carries both numbers and
+        # each explanation repeats them; where the clip never binds, as on TRMM's k <= i, neither says anything.
+        uneven = analyze_io(uneven_split(4, 2), capacity=5)
+        self.assertEqual(uneven.soap_reference[0].work_counts, (13, 14))
+        for explanation in (uneven.groups[0].explanation, uneven.certificate.explanation):
+            self.assertIn("Work of s: 13 with each bound cut at the extent, 14 under the pinned count_V", explanation)
+        report = analyze_io(trmm(4, 3), capacity=5)
+        self.assertIsNone(report.soap_reference[0].work_counts)
+        for explanation in (report.groups[0].explanation, report.certificate.explanation):
+            self.assertNotIn("count_V", explanation)
+
     def test_the_three_tap_filters_accesses_over_the_full_extent_are_refused_since_i_minus_one_leaves_the_signal(self):
         # Over i < N the read I[i-1] reaches I[-1] at i = 0: refused from the bounds alone, naming the access. The window
         # 0 < i < N-1 is the rule that keeps every shifted read inside I.

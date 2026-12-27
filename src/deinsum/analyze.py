@@ -148,7 +148,9 @@ class SoapReference:
     statement is spelled as the pin's ``count_V`` spells it, nested sums
     over its loops' triples (``_ruled_work``), not as the product of its
     symbols; the pin never clips a bound at the extent, where the package's
-    count does.
+    count does, so ``work_counts`` gives both numbers where they differ,
+    the package's first, and ``None`` where they agree or the group is not
+    one ruled statement; the explanations repeat them.
 
     ``required_data`` lists operand and result occurrences for a single
     statement, and distinct external tensor/access pairs for a fused
@@ -183,6 +185,7 @@ class SoapReference:
     work: str
     branch: str | None
     beyond: str | None = None  # What the pinned pass may state beyond recorded_data where the declaration does not settle it.
+    work_counts: tuple[int, int] | None = None  # For one ruled statement whose counts differ: the package's, each bound cut at the extent, then the pin's count_V over the declared bounds alone.
     responder: str | None = None
     intensity: tuple[Fraction, Fraction] | None = None
     budget: Fraction | None = None
@@ -730,8 +733,9 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     rule = describe_rule(program, permitted)
     repeats = [name for name, allowed in rule.items() if allowed]
     premise = f"This rule permits {_joined(repeats)} to repeat." if repeats else "Every point must execute once."
+    clips = "".join(_work_text(entry.reference) for entry in analyzed)
     explanation = (f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}). "
-                   f"{premise} {floor_text} {comparison} {COMBINED} {considered} {FALLBACK}")
+                   f"{premise} {floor_text} {comparison} {COMBINED} {considered}{clips} {FALLBACK}")
     return Certificate(program.inputs, program.outputs, sum(read_by.values()), sum(stored_by.values()), compulsory, capacity, rule,
                        value, claimed, groups, explanation)
 
@@ -792,9 +796,14 @@ def _reference(
     beyond, nothing = _data_scope(program, statements, pinned, inside, graph)
     recorded, entries = _recorded(pinned, nothing)
     data = _Data(accesses, inside, entries)
-    work = _ruled_work(program, statements[0]) if len(group) == 1 and statements[0].bounds else "*".join(variables) or "1"
+    ruled = len(group) == 1 and bool(statements[0].bounds)
+    work = _ruled_work(program, statements[0]) if ruled else "*".join(variables) or "1"
+    work_counts = None
+    if ruled:
+        ours, theirs = program.work_of(group[0]), program._unclipped_work(group[0])
+        work_counts = (ours, theirs) if theirs is not None and theirs != ours else None
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=required,
-                              recorded_data=recorded, work=work, branch=NO_FREE_SYMBOLS, beyond=beyond)
+                              recorded_data=recorded, work=work, branch=NO_FREE_SYMBOLS, beyond=beyond, work_counts=work_counts)
     if not capacity:
         return replace(reference, branch=None), data
     if not variables:
@@ -1282,7 +1291,16 @@ def _reference_text(program: Program, reference: SoapReference, data: _Data, box
         text = " Continuous reference: no free symbol, so there is no intensity, budget or tile."
     else:
         text = " Continuous reference: no certified cover of least exponent, so the budget is a free parameter and no tile is derived."
-    return text + _data_text(reference, data)
+    return text + _work_text(reference) + _data_text(reference, data)
+
+
+def _work_text(reference: SoapReference) -> str:
+    """Say the work of a ruled statement as the package counts it and as the pin's count_V does, where the clip tells them apart."""
+    if reference.work_counts is None:
+        return ""
+    ours, theirs = reference.work_counts
+    return (f" Work of {reference.statements[0]}: {ours} with each bound cut at the extent, {theirs} under the pinned count_V, "
+            "which never clips.")
 
 
 def _data_text(reference: SoapReference, data: _Data) -> str:

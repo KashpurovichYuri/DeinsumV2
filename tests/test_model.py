@@ -503,6 +503,15 @@ class AddressUseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out-of-range word"):
             p.uses_of(Word("I", (4,)))
 
+    def test_uses_per_word_keeps_no_entry_for_a_tensor_a_ruled_statement_reads(self):
+        # Over a ruled domain a read's uses differ from address to address: B[k,j] of TRMM is read at N-k points. The
+        # per-tensor count, which promises one count at every address, is absent for such a tensor while uses_of answers
+        # per address; the rectangular controls keep theirs.
+        p = trmm(3, 2)
+        self.assertEqual(("A" in p.uses_per_word, "B" in p.uses_per_word), (False, False))
+        self.assertEqual([p.uses_of(Word("B", (k, 0))) for k in range(3)], [3, 2, 1])
+        self.assertEqual((gemm(2, 3, 5).uses_per_word["A"], gemm(2, 3, 5).uses_per_word["B"], fixed_tap_filter(4).uses_per_word["k0"]), (3, 2, 3))
+
     def test_the_reads_of_an_address_through_two_statements_are_summed_per_reader(self):
         # I[k] = 2·a[k] over k < 3, then O[i] = I[i] + I[i+1] over i < 2 with I of three words: O reads I[1] at both
         # of its points and I[0] and I[2] at one each, and I's own statement reads none of I.
@@ -720,6 +729,7 @@ class DomainRuleTests(unittest.TestCase):
             ({"k": (0, "2*i+1")}, r"a bound carries no coefficient: '2\*i\+1', the upper bound of k in C, puts the number 2 on i\+1"),
             ({"k": (0, "i + 1")}, r"a bound admits no whitespace: 'i \+ 1', the upper bound of k in C"),
             ({"k": (0, "i*1")}, r"a bound joins its terms with \+ or - and admits no other character: 'i\*1', the upper bound of k in C"),
+            ({"k": (0, "i+²")}, r"a bound joins its terms with \+ or - and admits no other character: 'i\+²', the upper bound of k in C"),
             ({"k": (0, "i+")}, r"a term follows each \+ or - in a bound: 'i\+', the upper bound of k in C"),
             ({"k": (0, "")}, r"a bound is a sum of terms joined by \+ or -, not the empty string: the upper bound of k in C"),
             ({"k": ("k", "K")}, r"not a loop nest: 'k', the lower bound of k in C, names k, the bounded axis itself"),

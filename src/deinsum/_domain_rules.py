@@ -29,6 +29,8 @@ ValueError: not a loop nest: 'k', the lower bound of i in C, names k, an axis in
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+DIGITS = "0123456789"  # The characters a bound reads as an integer; a digit of another script, as a superscript, is no term.
+
 
 @dataclass(frozen=True)
 class Affine:
@@ -198,6 +200,23 @@ def parse_rule(
                 intervals(lower, upper, [extents[axis] for axis in loop]), bool(bounds))
 
 
+def unclipped(rule: Rule) -> Rule:
+    """Give the rule as the pin reads a domain: each ruled axis's declared bounds alone, the clip kept on an axis without a rule.
+
+    The pin's ``count_V`` sums the declared triples and never cuts a bound
+    at the extent, so its work is the count of this rule where the package's
+    is the count of ``rule``. A ruled axis is one with a declared bound, kept
+    after the clip in ``rule``.
+
+    >>> rule = parse_rule("s", "ij", "ij", {"i": 4, "j": 4, "w": 2}, (("j", (0, "i+W")),))
+    >>> [bound.text for bound in unclipped(rule).upper[1]], [bound.text for bound in rule.upper[1]]
+    (['j < i+W'], ['j < 4', 'j < i+W'])
+    """
+    lower = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.lower]
+    upper = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.upper]
+    return Rule(rule.name, rule.axes, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), True)
+
+
 def intervals(
     lower: Sequence[Sequence[Bound]], upper: Sequence[Sequence[Bound]], extents: Sequence[int],
 ) -> tuple[tuple[int, int], ...]:
@@ -242,9 +261,9 @@ def _affine(bound, side: str, axis: str, name: str, loop: str, position: Mapping
         if index == len(bound):
             raise ValueError(f"a term follows each + or - in a bound: {bound!r}, {where}")
         character = bound[index]
-        if character.isdigit():
+        if character in DIGITS:
             end = index
-            while end < len(bound) and bound[end].isdigit():
+            while end < len(bound) and bound[end] in DIGITS:
                 end += 1
             if end < len(bound) and (bound[end].isalpha() or bound[end] == "*"):
                 raise ValueError(f"a bound carries no coefficient: {bound!r}, {where}, puts the number {bound[index:end]} on {bound[end:].lstrip('*')}")
