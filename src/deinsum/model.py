@@ -5,9 +5,11 @@ updated once per point, unless ``Program``'s ``in_place`` names its array:
 the statement then updates that program input in place, and where the
 statement accumulates each address's first step reads the array's current
 value; one that assigns overwrites it without a read. Its free axes and ordered
-reduction axes together define a rectangular domain. A statement reads any
-number of operand components through a function, or is the n-ary
-multiply–accumulate of its operands. Statements read external inputs or
+reduction axes together define its domain: rectangular over the extents,
+unless a rule per axis (``Statement``'s ``bounds``) bounds an axis between
+affine functions of the loops around it, in the loop order (``order``). A
+statement reads any number of operand components through a function, or is
+the n-ary multiply–accumulate of its operands. Statements read external inputs or
 *completed elements* of earlier results. Only designated outputs require a
 final store. The compulsory floor counts addresses: those an input's read
 names before any update overwrites them, and those of the final outputs an
@@ -29,6 +31,8 @@ from itertools import combinations, product
 from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
+
+from ._domain_rules import parse_rule
 
 
 @dataclass(frozen=True)
@@ -162,6 +166,42 @@ def _address(word: Word) -> str:
     return f"{word.array}[{','.join(map(str, word.indices))}]"
 
 
+def _default_order(axes: str, reduction: str) -> str:
+    """Give a statement's default loop order: its free axes keep their positions in the extents' order, its reduction axes take the rest in their declared order."""
+    inner = iter(reduction)
+    return "".join(next(inner) if axis in reduction else axis for axis in axes)
+
+
+def _nested(name: str, rule, positions: list[int]):
+    """Yield the points of a ruled domain in loop order, each axis running over the range its bounds give at the coordinates around it."""
+    coordinates: list[int] = []
+
+    def descend(level: int):
+        """Extend the coordinates of the axes outside ``level`` by each value inside its clipped range."""
+        if level == len(rule.axes):
+            yield Point(name, tuple(coordinates[position] for position in positions))
+            return
+        least = max(bound.value.at(coordinates) for bound in rule.lower[level])
+        greatest = min(bound.value.at(coordinates) for bound in rule.upper[level])
+        for value in range(least, greatest + 1):
+            coordinates.append(value)
+            yield from descend(level + 1)
+            coordinates.pop()
+
+    yield from descend(0)
+
+
+def _rule(bounds):
+    """Keep a statement's rules as one ``(axis, (lower, upper))`` pair per ruled axis in axis order, from a mapping or such a sequence."""
+    if bounds is None:
+        return ()
+    try:
+        pairs = tuple(sorted(bounds.items(), key=lambda item: str(item[0])) if isinstance(bounds, Mapping) else bounds)
+    except TypeError:
+        raise ValueError(f"bounds maps each axis of the statement to a pair (lower, upper), not {bounds!r}") from None
+    return pairs
+
+
 def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed: Sequence[tuple[range, ...]] = ()) -> int:
     """Count exactly the addresses of an array's shape that lie in some box of ``kept`` and in none of ``removed``.
 
@@ -229,12 +269,37 @@ class Statement:
     for. The I/O analysis never inspects ``function``; replay applies it in
     exact arithmetic.
 
+    ``order`` is the statement's loop order, a permutation of its output's
+    and reduction axes; without it the axes keep the order the program
+    binds their extents in, the reduction axes taking their places in their
+    declared order.
+    ``bounds`` gives each ruled axis a lower and an upper bound, half-open
+    as Python's ranges are and cut to the extent; an axis without a rule
+    runs from zero to its extent. A bound is an integer or a string of
+    terms joined by ``+`` or ``-``: an axis around the bounded one in the
+    loop order, an extent in uppercase or an integer. So ``k < i+1`` makes
+    a triangular reduction and ``1 <= i < I-1`` a window that keeps offset
+    accesses inside their arrays. A rule naming its own axis or an inner
+    one is no loop nest, and ``Program`` refuses it, naming the axis and
+    the loop order.
+
     >>> product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
     >>> [access.name for access in product.accesses], product.reduction
     (['A', 'B', 'C'], 'k')
     >>> same = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj")), reduction="k")
     >>> same == product, (same.left, same.right) == same.operands
     (True, True)
+    >>> from dataclasses import replace
+    >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+    >>> trmm.bounds, replace(trmm, bounds=None) == Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+    ((('k', (0, 'i+1')),), True)
+    >>> window = Statement(output=Access("O", "i"), operands=(Access("I", "i"),), reduction="", function=lambda x: x, bounds={"i": (1, "I-1")})
+    >>> window.order, window.bounds
+    (None, (('i', (1, 'I-1')),))
+    >>> Program({"i": 4}, [replace(window, bounds={"i": ("i", "I")})], ("O",))
+    Traceback (most recent call last):
+      ...
+    ValueError: not a loop nest: 'i', the lower bound of i in O, names i, the bounded axis itself
     >>> symm = Statement(output=Access("C", "ij"), operands=(Access("A", "ik"), Access("B", "kj"), Access("B", "ik"), Access("A", "kj"), Access("C", "ij")),
     ...                  reduction="k", function=lambda a, b, c, d, previous: previous + a * b + c * d)
     >>> len(symm.operands), symm.lists_output, symm.accumulates
@@ -258,12 +323,15 @@ class Statement:
     operands: tuple[Access, ...]
     reduction: str
     function: Callable[..., int] | None = None  # The function of a general statement; None is the n-ary multiply–accumulate.
+    order: str | None = None  # The loop order, a permutation of the output's and reduction axes; None keeps the default order.
+    bounds: tuple[tuple[str, tuple[int | str, int | str]], ...] = ()  # A rule per axis, (lower, upper) half-open; none runs each axis over its extent.
 
     def __init__(
         self, left: Access | None = None, right: Access | None = None, output: Access | None = None, reduction: str | None = None, *,
         operands: Iterable[Access] | None = None, function: Callable[..., int] | None = None,
+        order: str | None = None, bounds: Mapping[str, tuple[int | str, int | str]] | Iterable[tuple[str, tuple[int | str, int | str]]] | None = None,
     ):
-        """Accept the positional two-operand form or the general keyword form, never the two mixed."""
+        """Accept the positional two-operand form or the general keyword form, never the two mixed, each with a loop order and a rule per axis."""
         if operands is None:
             if left is None or right is None or output is None or reduction is None:
                 raise TypeError("declare Statement(left, right, output, reduction) or "
@@ -293,7 +361,10 @@ class Statement:
         if reduction and function is not None and output not in operands:
             raise ValueError(f"{output.name} reduces over {reduction} with a function but no operand reads {output.name}: "
                              "every step but the last would be overwritten; list the output's access among the operands")
-        for name, value in (("output", output), ("operands", operands), ("reduction", reduction), ("function", function)):
+        if order is not None and not isinstance(order, str):
+            raise ValueError(f"the loop order of a statement is a string of its axes or None, not {order!r}")
+        for name, value in (("output", output), ("operands", operands), ("reduction", reduction), ("function", function),
+                            ("order", order), ("bounds", _rule(bounds))):
             object.__setattr__(self, name, value)
 
     @property
@@ -349,10 +420,16 @@ class Program:
     is the same at every address, a tensor no access of which offsets.
     ``shapes`` states the shape of an array some access offsets, one
     positive extent per dimension; every access of the array must lie
-    inside it at every point of the domain, which the bounds of the
-    rectangular domain decide without a visit, and an access that leaves it
+    inside it at every point of the domain, which the bounds of the domain
+    decide without a visit, and an access that leaves it
     is refused by name. An array no access offsets has the extents of its
     axes, and a stated shape for one must agree with them.
+
+    A statement's domain is rectangular over the extents unless its
+    ``bounds`` rule an axis, and its points come in its loop order
+    (``loop_order``), the declared ``order`` where one is given. A ruled
+    axis runs between bounds in the loops around it, so a triangular
+    reduction, an uneven split or a window is declared and not enumerated.
 
     >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("c", ""), "k")
     >>> program = Program({"k": 3}, [dot], outputs=("c",))
@@ -373,6 +450,28 @@ class Program:
     >>> shifted = Program({"i": 2}, [pair], ("C",), shapes={"A": (3,)})
     >>> shifted.tensors["A"].shape, shifted.words(Point("C", (1,)))
     ((3,), (Word(array='A', indices=(1,)), Word(array='A', indices=(2,)), Word(array='C', indices=(1,))))
+    >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+    >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+    >>> len(list(p.points("C"))), next(p.points("C"))  # k <= i: twelve points, not eighteen; the generator is lazy.
+    (12, Point(statement='C', indices=(0, 0, 0)))
+    >>> p.words(Point("C", (0, 1, 1)))  # k = 1 lies outside the ruled domain of C[i,j] at i = 0.
+    Traceback (most recent call last):
+      ...
+    ValueError: out-of-domain update: Point(statement='C', indices=(0, 1, 1))
+    >>> nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+    >>> p = Program({"i": 3, "j": 3, "k": 2}, [nest], ("u",))
+    >>> p.axes["u"], p.loop_order("u"), [q.indices for q in p.points("u")]  # The declared order is the one order points, rules and indices share.
+    ('kij', 'kij', [(0, 1, 1), (0, 1, 2), (0, 2, 1), (0, 2, 2), (1, 2, 2)])
+    >>> window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="",
+    ...                    function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
+    >>> p = Program({"i": 4}, [window], ("O",), shapes={"I": (4,), "O": (2,)})  # The window keeps I[i-1] and I[i+1] inside I.
+    >>> list(p.points("O"))
+    [Point(statement='O', indices=(1,)), Point(statement='O', indices=(2,))]
+    >>> from dataclasses import replace
+    >>> Program({"i": 4}, [replace(window, bounds=None)], ("O",), shapes={"I": (4,), "O": (2,)})
+    Traceback (most recent call last):
+      ...
+    ValueError: access I[i-1] leaves I: its i coordinate reaches -1 at i = 0, outside the shape (4,)
     """
 
     def __init__(
@@ -414,20 +513,27 @@ class Program:
         tensors = {}
         domains = {}
         reduction_lengths = {}
+        rules = {}
         uniform: dict[str, int] = {}  # Per tensor no access offsets, the operand slots reading each of its addresses, alike for all.
         for s in statements:
             name = s.output.name
             axes = s.output.axes + s.reduction
             if len(axes) != len(set(axes)) or not set(axes) <= self.extents.keys():
                 raise ValueError(f"invalid free or reduction axes for {name}")
-            domains[name] = "".join(axis for axis in self.extents if axis in axes)
+            if s.order is not None and sorted(s.order) != sorted(axes):
+                raise ValueError(f"the loop order of {name} is a permutation of its axes {axes!r}, not {s.order!r}")
+            # The declared order is the one order the points, the rules and a point's indices share; without one the free axes
+            # keep the extents' order and the reduction its own.
+            domains[name] = s.order or "".join(axis for axis in self.extents if axis in axes)
             reduction_lengths[name] = prod(self.extents[axis] for axis in s.reduction)
+            rules[name] = parse_rule(name, axes, s.order or _default_order(domains[name], s.reduction), self.extents, s.bounds)
             for a in s.operands:
                 # A reader before its producer is a forward read, unless the producer updates an input in
                 # place: the reader then reads the array's first version. The listed output reads the
                 # statement's own previous version, which needs no producer before it.
                 if a.name in writers and a.name not in tensors and a != s.output and not self.updates_in_place(a.name):
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
+            rule = rules[name]
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
                         or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
@@ -444,16 +550,22 @@ class Program:
                 if tensors.setdefault(a.name, Tensor(a.name, shape)).shape != shape:
                     raise ValueError(f"access {_spelled(a)} needs shape {shape}, "
                                      f"but {a.name} has shape {tensors[a.name].shape}")
-                # Every access lies inside its array at every point of the rectangular domain: each coordinate runs
-                # over its axis's extent shifted by the offset, so the bounds settle it without a visit.
+                # Every access lies inside its array at every point of the domain: each coordinate runs over the interval of its
+                # axis over the domain's bounding box, shifted by the offset, so the bounds settle it without a visit. The box is
+                # the extents for a rectangular domain and an over-estimate for a ruled one, which the message then names.
+                if rule.empty:
+                    continue  # No point exists, so no access happens.
                 for axis, offset, n in zip(a.axes, a.offsets, shape):
                     extent = self.extents[axis]
-                    if offset < 0:
-                        leaving = f"its {axis} coordinate reaches {offset} at {axis} = 0"
-                    elif extent + offset > n:
-                        leaving = f"its {axis} coordinate reaches {extent - 1 + offset} at {axis} = {extent - 1}"
+                    least, greatest = rule.intervals[rule.axes.index(axis)]
+                    if least + offset < 0:
+                        leaving = f"its {axis} coordinate reaches {least + offset} at {axis} = {least}"
+                    elif greatest + offset >= n:
+                        leaving = f"its {axis} coordinate reaches {greatest + offset} at {axis} = {greatest}"
                     else:
                         continue
+                    if (least, greatest) != (0, extent - 1):
+                        leaving += f", where {axis} runs over {least}..{greatest} in the domain of {name}"
                     raise ValueError(f"access {_spelled(a)} leaves {a.name}: {leaving}, outside the shape {shape}" + (
                         "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
             for a in s.operands:
@@ -461,6 +573,7 @@ class Program:
                     uniform[a.name] = uniform.get(a.name, 0) + prod(self.extents[axis] for axis in axes if axis not in a.axes)
         self.axes = MappingProxyType(domains)
         self.reduction_lengths = MappingProxyType(reduction_lengths)
+        self._rules = MappingProxyType(rules)
         self.tensors = MappingProxyType(tensors)
         self.inputs = tuple(name for name in tensors if name not in writers or self.updates_in_place(name))
         self.uses_per_word = MappingProxyType(uniform)
@@ -635,23 +748,31 @@ class Program:
         return Point(name, tuple(coordinates[a] for a in axes))
 
     def loop_order(self, name: str) -> str:
-        """Return a loop order over the domain axes that keeps each reduction in its declared order.
+        """Return the loop order of a statement: its declared one, or the default where each reduction keeps its declared order.
 
-        Free axes keep their domain positions; only the reduction axes are rearranged.
+        The default leaves the free axes in their domain positions and
+        rearranges only the reduction axes. A declared order is also the
+        order of ``axes[name]``, so a point's indices share it.
 
         >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
         >>> Program({"i": 2, "j": 3}, [s], ("s",)).loop_order("s")
         'ji'
+        >>> t = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji", order="ij")
+        >>> Program({"i": 2, "j": 3}, [t], ("s",)).loop_order("s")
+        'ij'
         """
         statement = self.statements[name]
-        reduction = iter(statement.reduction)
-        return "".join(next(reduction) if a in statement.reduction else a for a in self.axes[name])
+        return statement.order or _default_order(self.axes[name], statement.reduction)
 
     def points(self, name: str, *, traversal: str | None = None) -> Iterator[Point]:
-        """Visit a statement's updates in a loop order, addressing each in domain axis order.
+        """Visit a statement's updates lazily, in a loop order, addressing each in domain axis order.
 
-        The default is ``loop_order(name)``. An explicit ``traversal`` may break the
-        declared reduction order; replay rejects the resulting trace.
+        The default is ``loop_order(name)``. Over a ruled domain each axis
+        runs over the range its bounds give at the coordinates around it, so
+        no point outside the domain is made. An explicit ``traversal``
+        enumerates the bounding box of the extents in that order and keeps
+        the points inside the domain; it may break the declared reduction
+        order, and replay rejects the resulting trace.
 
         >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
         >>> p = Program({"i": 2, "j": 3}, [s], ("s",))
@@ -665,14 +786,23 @@ class Program:
         if sorted(order) != sorted(axes):
             raise ValueError(f"expected a permutation of {axes}")
         positions = [order.index(a) for a in axes]
-        for indices in product(*(range(self.extents[a]) for a in order)):
-            yield Point(name, tuple(indices[pos] for pos in positions))
+        rule = self._rules[name]
+        if not rule.declared:
+            for indices in product(*(range(self.extents[a]) for a in order)):
+                yield Point(name, tuple(indices[pos] for pos in positions))
+        elif traversal is None:
+            yield from _nested(name, rule, positions)
+        else:
+            for indices in product(*(range(self.extents[a]) for a in order)):
+                if rule.contains(tuple(indices[order.index(a)] for a in rule.axes)):
+                    yield Point(name, tuple(indices[pos] for pos in positions))
 
     def words(self, point: Point) -> tuple[Word, ...]:
         """Return the operands' addresses in declared order, then the output's address, at a legal point.
 
         A listed output appears twice: once among the operands it reads and
-        once as the address it writes.
+        once as the address it writes. A point outside the extents or outside
+        a rule of its statement's domain is refused.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> Program({"i": 2, "j": 3, "k": 5}, [h], ("h",)).words(Point("h", (1, 2, 4)))
@@ -681,6 +811,9 @@ class Program:
         axes = self.axes.get(point.statement)
         if (axes is None or len(point.indices) != len(axes)
                 or any(type(i) is not int or not 0 <= i < self.extents[a] for a, i in zip(axes, point.indices))):
+            raise ValueError(f"out-of-domain update: {point}")
+        rule = self._rules[point.statement]
+        if rule.declared and not rule.contains(tuple(point.indices[axes.index(a)] for a in rule.axes)):
             raise ValueError(f"out-of-domain update: {point}")
         return tuple(Word(a.name, a.coordinates(point.indices, axes))
                      for a in self.statements[point.statement].accesses)

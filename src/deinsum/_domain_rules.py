@@ -1,0 +1,184 @@
+"""Parse a statement's domain rules and settle what they decide without a visit.
+
+A rule gives an axis of a statement a lower and an upper bound, half-open as
+Python's ranges are and cut to the extent, so that the axis runs over
+``lower <= x < upper`` inside ``0 <= x < extent``; an axis without a rule runs
+over the whole extent. A bound is an integer or a string of terms joined by
+``+`` or ``-``, with an optional leading ``-``: a lowercase letter naming an
+axis of the statement outer to the bounded one in the loop order, an uppercase
+letter naming an extent the program binds, whether or not that axis is the
+statement's, or a nonnegative integer. Anything else is refused, naming the
+rule. An ``Affine`` is a parsed bound, an integer constant and one integer
+coefficient per axis of the domain by position in loop order; a ``Bound`` is
+one inclusive inequality, spelled as declared for messages; a ``Rule`` is a
+statement's domain, and decides membership and each axis's bounding interval.
+Only ``model`` imports this module.
+
+>>> from deinsum._domain_rules import parse_rule
+>>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
+>>> rule.intervals, rule.contains((0, 0, 0)), rule.contains((0, 0, 1)), rule.contains((2, 1, 2))
+(((0, 2), (0, 1), (0, 2)), True, False, True)
+>>> parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("i", ("k", "I")),))
+Traceback (most recent call last):
+    ...
+ValueError: not a loop nest: 'k', the lower bound of i in C, names k, an axis inner to i in the loop order ijk
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Affine:
+    """Evaluate an integer affine function of a domain's axes, by position in loop order."""
+
+    constant: int
+    terms: tuple[int, ...]  # One coefficient per axis, in loop order; zero where the axis is absent.
+
+    def at(self, coordinates: Sequence[int]) -> int:
+        """Evaluate the function at coordinates in loop order, a prefix of the axes being enough for a bound, which names outer axes alone."""
+        return self.constant + sum(coefficient * value for coefficient, value in zip(self.terms, coordinates))
+
+    def over(self, intervals: Sequence[tuple[int, int]]) -> tuple[int, int]:
+        """Enclose the function's values over a box given per axis, an over-estimate by interval arithmetic."""
+        low = high = self.constant
+        for coefficient, (least, greatest) in zip(self.terms, intervals, strict=True):
+            low += coefficient * (least if coefficient > 0 else greatest)
+            high += coefficient * (greatest if coefficient > 0 else least)
+        return low, high
+
+
+@dataclass(frozen=True)
+class Bound:
+    """Hold one inclusive bound on an axis: its affine function and the inequality it spells, as declared."""
+
+    value: Affine
+    text: str
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Hold a statement's ruled domain: per axis in loop order its extent, its inclusive bounds and its bounding interval.
+
+    ``lower`` and ``upper`` hold, per axis, the clip and the declared bounds as
+    inclusive inequalities, each spelled as declared in ``text``.
+    ``intervals`` gives, per axis, the least and greatest coordinate any point
+    of the bounding box can take, by interval arithmetic in loop order: an
+    over-estimate, exact for a rectangular domain, with ``least > greatest``
+    where no point exists. ``declared`` tells whether any rule was declared;
+    without one the domain is the rectangular box of the extents.
+    """
+
+    name: str
+    axes: str
+    extents: tuple[int, ...]
+    lower: tuple[tuple[Bound, ...], ...]
+    upper: tuple[tuple[Bound, ...], ...]
+    intervals: tuple[tuple[int, int], ...]
+    declared: bool
+
+    def contains(self, coordinates: Sequence[int]) -> bool:
+        """Tell whether coordinates in loop order satisfy every bound of every axis."""
+        return all(bound.value.at(coordinates) <= value <= limit.value.at(coordinates)
+                   for axis, value in enumerate(coordinates) for bound in self.lower[axis] for limit in self.upper[axis])
+
+    @property
+    def empty(self) -> bool:
+        """Tell whether the bounding intervals already show that no point exists."""
+        return any(least > greatest for least, greatest in self.intervals)
+
+
+def parse_rule(
+    name: str, axes: str, loop: str, extents: Mapping[str, int], bounds: Sequence[tuple[str, tuple[int | str, int | str]]],
+) -> Rule:
+    """Parse a statement's bounds against its axes, its loop order and the program's extents into inclusive affine bounds beside the clip.
+
+    ``axes`` lists the statement's axes and ``loop`` its loop order, a
+    permutation of them; ``bounds`` holds one ``(axis, (lower, upper))`` pair
+    per ruled axis. A bound is refused, naming the rule: a coefficient,
+    whitespace or any other character; an empty string; the bounded axis
+    itself or an inner one, which is not a loop nest; a lowercase letter that
+    is no axis of the statement, an extent being spelled in uppercase; an
+    uppercase letter whose extent the program does not bind; and a key that is
+    no axis of the statement. The upper bounds are kept inclusive, one below
+    the declared half-open end, and spelled as declared.
+    """
+    position = {axis: p for p, axis in enumerate(loop)}
+    zero = (0,) * len(loop)
+    lower = [[Bound(Affine(0, zero), f"{axis} >= 0")] for axis in loop]
+    upper = [[Bound(Affine(extents[axis] - 1, zero), f"{axis} < {extents[axis]}")] for axis in loop]
+    for axis, pair in bounds:
+        if axis not in position:
+            raise ValueError(f"bounds names {axis!r}, which is no axis of {name}: its axes are {axes}")
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(f"a rule gives {axis} a lower and an upper bound, half-open, as {axis}: (lower, upper), not {axis}: {pair!r}")
+        for side, bound, into, shift, sign in (("lower", pair[0], lower, 0, ">="), ("upper", pair[1], upper, -1, "<")):
+            value = _affine(bound, side, axis, name, loop, position, extents)
+            into[position[axis]].append(Bound(Affine(value.constant + shift, value.terms), f"{axis} {sign} {bound}"))
+    lower = tuple(tuple(bounds_) for bounds_ in lower)
+    upper = tuple(tuple(bounds_) for bounds_ in upper)
+    intervals = []
+    for p, axis in enumerate(loop):
+        least, greatest = 0, extents[axis] - 1
+        # A bound names outer axes alone, so the axes inside the prefix keep their whole extent in the box it is read over.
+        box = intervals + [(0, extents[inner] - 1) for inner in loop[p:]]
+        for bound in lower[p]:
+            least = max(least, bound.value.over(box)[0])
+        for bound in upper[p]:
+            greatest = min(greatest, bound.value.over(box)[1])
+        intervals.append((least, greatest))
+    return Rule(name, loop, tuple(extents[axis] for axis in loop), lower, upper, tuple(intervals), bool(bounds))
+
+
+def _affine(bound, side: str, axis: str, name: str, loop: str, position: Mapping[str, int], extents: Mapping[str, int]) -> Affine:
+    """Parse one declared bound into an affine function, refusing what the rule forbids and naming the rule."""
+    where = f"the {side} bound of {axis} in {name}"
+    if type(bound) is int:
+        return Affine(bound, (0,) * len(loop))
+    if not isinstance(bound, str):
+        raise ValueError(f"a bound is an integer or a string of terms joined by + or -, not {bound!r}: {where}")
+    if not bound:
+        raise ValueError(f"a bound is a sum of terms joined by + or -, not the empty string: {where}")
+    if any(character.isspace() for character in bound):
+        raise ValueError(f"a bound admits no whitespace: {bound!r}, {where}")
+    coefficients = [0] * len(loop)
+    constant = 0
+    index = 0
+    sign = 1
+    if bound[0] == "-":
+        sign, index = -1, 1
+    while True:
+        if index == len(bound):
+            raise ValueError(f"a term follows each + or - in a bound: {bound!r}, {where}")
+        character = bound[index]
+        if character.isdigit():
+            end = index
+            while end < len(bound) and bound[end].isdigit():
+                end += 1
+            if end < len(bound) and (bound[end].isalpha() or bound[end] == "*"):
+                raise ValueError(f"a bound carries no coefficient: {bound!r}, {where}, puts the number {bound[index:end]} on {bound[end:].lstrip('*')}")
+            constant += sign * int(bound[index:end])
+            index = end
+        elif character.islower():
+            if character not in position:
+                raise ValueError(f"{bound!r}, {where}, names {character!r}, which is no axis of {name}: an extent is spelled in uppercase")
+            if position[character] >= position[axis]:
+                inner = "the bounded axis itself" if character == axis else f"an axis inner to {axis} in the loop order {loop}"
+                raise ValueError(f"not a loop nest: {bound!r}, {where}, names {character}, {inner}")
+            coefficients[position[character]] += sign
+            index += 1
+        elif character.isupper():
+            if character.lower() not in extents:
+                raise ValueError(f"{bound!r}, {where}, names the extent {character}, which the program does not bind")
+            constant += sign * extents[character.lower()]
+            index += 1
+        else:
+            raise ValueError(f"a bound joins its terms with + or - and admits no other character: {bound!r}, {where}")
+        if index == len(bound):
+            break
+        if bound[index] not in "+-":
+            raise ValueError(f"a bound joins its terms with + or - and admits no other character: {bound!r}, {where}")
+        sign = 1 if bound[index] == "+" else -1
+        index += 1
+    return Affine(constant, tuple(coefficients))
+

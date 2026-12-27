@@ -1,7 +1,9 @@
 """Check which addresses, value versions and reduction order a declaration specifies."""
 
 from dataclasses import replace
-from itertools import product
+from itertools import islice, product
+import re
+from time import perf_counter
 from random import Random
 import unittest
 
@@ -630,3 +632,180 @@ class OffsetTests(unittest.TestCase):
         self.assertFalse(three.same_as(four))
         self.assertFalse(four.same_as(three))
         self.assertTrue(three.same_as(Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})))
+
+
+def stencil_sum(left, centre, right, forcing):
+    """Average three neighbours in time and add the forcing, the function of the paper's Example 1."""
+    return (left + centre + right) // 3 + forcing
+
+
+def example_one(n, t):
+    """Declare the paper's Example 1 over its own domain: A[i,t+1] = (A[i-1,t] + A[i,t] + A[i+1,t])/3 + B[i], t >= 1 and t <= i < N - t."""
+    step = Statement(output=Access("A", "it", offsets=(0, 1)),
+                     operands=(Access("A", "it", offsets=(-1, 0)), Access("A", "it"), Access("A", "it", offsets=(1, 0)), Access("B", "i")),
+                     reduction="", function=stencil_sum, order="ti", bounds={"t": ("1", "T"), "i": ("t", "I-t")})
+    return Program({"i": n, "t": t}, [step], ("A",), in_place=("A",), shapes={"A": (n, t + 1)})
+
+
+class DomainRuleTests(unittest.TestCase):
+    def test_the_points_of_each_shape_follow_its_rule_as_plain_loops_written_from_the_nest_do(self):
+        # A rule bounds an axis between affine functions of the loops around it and the extents; the points are those of
+        # the nest itself, in loop order, and each plain loop here is that nest. A ruled domain may be empty at some
+        # outer coordinates, where the inner range is empty: the short inner domain has none at i < 3, Example 1's window
+        # closes at t >= N/2 and the triangular sum's diagonal is its last inner value.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
+        uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
+        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
+                           reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
+        nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        m, n, w = 4, 3, 2
+        for name, p, loops in [
+            ("C", Program({"i": m, "j": n, "k": m}, [trmm], ("C",)),
+             [Point("C", (i, j, k)) for i in range(m) for j in range(n) for k in range(i + 1)]),
+            ("s", Program({"i": n, "j": n}, [triangular], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i + 1)]),
+            ("s", Program({"i": n, "j": n, "w": w}, [uneven], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(min(i + w, n))]),
+            ("s", Program({"i": n, "j": n}, [short], ("s",), in_place=("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i - 2)]),
+            ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), [Point("O", (i,)) for i in range(1, n - 1)]),
+            ("u", Program({"i": n, "j": n, "k": n}, [nest], ("u",)),
+             [Point("u", (k, i, j)) for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n)]),
+            ("A", example_one(6, 3), [Point("A", (t, i)) for t in range(1, 3) for i in range(t, 6 - t)]),  # 2T <= N: the window never closes.
+            ("A", example_one(6, 5), [Point("A", (t, i)) for t in range(1, 5) for i in range(t, 6 - t)]),  # 2T > N: it closes at t = 3.
+        ]:
+            with self.subTest(statement=name, bounds=p.statements[name].bounds):
+                self.assertEqual(list(p.points(name)), loops)
+                for point in p.points(name):
+                    self.assertEqual(len(p.words(point)), len(p.statements[name].accesses))
+
+    def test_points_are_lazy_so_the_first_point_of_a_large_ruled_domain_arrives_without_enumerating_it(self):
+        # A generator yields each point as it is asked for: the first points of a triangular product at a thousand come
+        # at once, where enumerating the domain would take half a billion steps. The first point is the first in loop
+        # order that satisfies the rules, so a domain empty at its first outer coordinates starts later.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 1000, "j": 1000, "k": 1000}, [trmm], ("C",))
+        started = perf_counter()
+        self.assertEqual(next(p.points("C")), Point("C", (0, 0, 0)))
+        self.assertEqual([q.indices for q in islice(p.points("C"), 4)], [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 3, 0)])
+        self.assertLess(perf_counter() - started, 1.0)
+        strict = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        q = Program({"i": 1000, "j": 1000, "k": 1000}, [strict], ("u",))
+        self.assertEqual([point.indices for point in islice(q.points("u"), 3)], [(0, 1, 1), (0, 1, 2), (0, 1, 3)])
+        self.assertEqual(next(Program({"i": 1000, "j": 1000}, [Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ij", bounds={"j": ("i+1", "J")})], ("s",)).points("s")),
+                         Point("s", (0, 1)))
+
+    def test_an_explicit_traversal_lists_the_bounding_box_lazily_and_keeps_the_points_inside_the_domain(self):
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        self.assertEqual(list(p.points("C", traversal="kij")), [Point("C", (i, j, k)) for k in range(3) for i in range(3) for j in range(2) if k <= i])
+        with self.assertRaisesRegex(ValueError, "expected a permutation of ijk"):
+            list(p.points("C", traversal="ik"))
+
+    def test_words_refuses_a_point_outside_the_rule_or_the_extents_by_the_out_of_domain_message(self):
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        self.assertEqual(p.words(Point("C", (2, 1, 2))), (Word("A", (2, 2)), Word("B", (2, 1)), Word("C", (2, 1))))
+        for point in (Point("C", (1, 0, 2)), Point("C", (3, 0, 0)), Point("C", (0, 0, -1))):  # Outside the rule, then the extents.
+            with self.subTest(point=point), self.assertRaisesRegex(ValueError, f"out-of-domain update: {re.escape(str(point))}"):
+                p.words(point)
+
+    def test_each_way_a_rule_can_be_malformed_is_refused_naming_the_rule(self):
+        # One declaration per rule: the message names what was written and the rule it breaks.
+        product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+        extents = {"i": 2, "j": 2, "k": 2}
+        for bounds, message in [
+            ({"k": (0, "2*i")}, r"a bound carries no coefficient: '2\*i', the upper bound of k in C, puts the number 2 on i"),
+            ({"k": (0, "2i")}, r"a bound carries no coefficient: '2i', the upper bound of k in C, puts the number 2 on i"),
+            ({"k": (0, "2*i+1")}, r"a bound carries no coefficient: '2\*i\+1', the upper bound of k in C, puts the number 2 on i\+1"),
+            ({"k": (0, "i + 1")}, r"a bound admits no whitespace: 'i \+ 1', the upper bound of k in C"),
+            ({"k": (0, "i*1")}, r"a bound joins its terms with \+ or - and admits no other character: 'i\*1', the upper bound of k in C"),
+            ({"k": (0, "i+")}, r"a term follows each \+ or - in a bound: 'i\+', the upper bound of k in C"),
+            ({"k": (0, "")}, r"a bound is a sum of terms joined by \+ or -, not the empty string: the upper bound of k in C"),
+            ({"k": ("k", "K")}, r"not a loop nest: 'k', the lower bound of k in C, names k, the bounded axis itself"),
+            ({"i": ("j", "I")}, r"not a loop nest: 'j', the lower bound of i in C, names j, an axis inner to i in the loop order ijk"),
+            ({"j": (0, "i+k-1")}, r"not a loop nest: 'i\+k-1', the upper bound of j in C, names k, an axis inner to j in the loop order ijk"),
+            ({"j": (0, "i+w")}, r"'i\+w', the upper bound of j in C, names 'w', which is no axis of C: an extent is spelled in uppercase"),
+            ({"j": (0, "i+Q")}, r"'i\+Q', the upper bound of j in C, names the extent Q, which the program does not bind"),
+            ({"x": (0, 1)}, r"bounds names 'x', which is no axis of C: its axes are ijk"),
+            ({"k": (0,)}, r"a rule gives k a lower and an upper bound, half-open, as k: \(lower, upper\), not k: \(0,\)"),
+            ({"k": (None, 1)}, r"a bound is an integer or a string of terms joined by \+ or -, not None: the lower bound of k in C"),
+            ({"k": (0.0, 1)}, r"a bound is an integer or a string of terms joined by \+ or -, not 0.0: the lower bound of k in C"),
+            ({"k": (True, 1)}, r"a bound is an integer or a string of terms joined by \+ or -, not True: the lower bound of k in C"),
+        ]:
+            with self.subTest(bounds=bounds), self.assertRaisesRegex(ValueError, message):
+                Program(dict(extents, w=2), [replace(product, bounds=bounds)], ("C",))
+        for order, message in [
+            ("iik", r"the loop order of C is a permutation of its axes 'ijk', not 'iik'"),
+            ("ij", r"the loop order of C is a permutation of its axes 'ijk', not 'ij'"),
+            ("xyz", r"the loop order of C is a permutation of its axes 'ijk', not 'xyz'"),
+        ]:
+            with self.subTest(order=order), self.assertRaisesRegex(ValueError, message):
+                Program(extents, [replace(product, order=order)], ("C",))
+        with self.assertRaisesRegex(ValueError, "the loop order of a statement is a string of its axes or None, not 5"):
+            replace(product, order=5)
+        with self.assertRaisesRegex(ValueError, "bounds maps each axis of the statement to a pair"):
+            replace(product, bounds=5)
+        # The terms a rule admits: an axis around the bounded one, an extent of any axis of the program, an integer spelled
+        # as a number or as digits, and signed sums of them; the statement keeps each bound as declared.
+        wide = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": ("-i+W-2", "i+W+1")})
+        self.assertEqual(Program(dict(extents, w=3), [wide], ("C",)).statement("C").bounds, (("k", ("-i+W-2", "i+W+1")),))
+        self.assertEqual(replace(product, bounds={"k": ("0", 1)}).bounds, (("k", ("0", 1)),))
+
+    def test_a_window_rule_keeps_offset_accesses_inside_their_array_and_a_leaving_access_names_the_interval(self):
+        # Over 0 < i < N-1 the three reads I[i-1], I[i] and I[i+1] lie inside I; over the whole extent I[i-1] leaves I
+        # at i = 0, as before. Over a domain whose bounding box is not the whole extent, the message names the interval
+        # the axis runs over. The box is an over-estimate on a ruled domain: i = N - 1 has an empty inner range below,
+        # yet it is named, since only the count of round three tells which coordinates a point takes.
+        taps = (Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,)))
+        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=taps, reduction="", function=lambda a, x, b, y, c, z: a * x + b * y + c * z,
+                           bounds={"i": (1, "I-1")})
+        p = Program({"i": 5}, [window], ("O",), shapes={"I": (5,), "O": (3,)})
+        self.assertEqual([p.words(q) for q in p.points("O")][0],
+                         (Word("km", ()), Word("I", (0,)), Word("k0", ()), Word("I", (1,)), Word("kp", ()), Word("I", (2,)), Word("O", (0,))))
+        with self.assertRaisesRegex(ValueError, r"access I\[i-1\] leaves I: its i coordinate reaches -1 at i = 0, outside the shape \(5,\)"):
+            Program({"i": 5}, [replace(window, bounds=None)], ("O",), shapes={"I": (5,), "O": (3,)})
+        shifted = Statement(output=Access("C", "i"), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a, bounds={"i": (2, "I")})
+        with self.assertRaisesRegex(ValueError, r"access A\[i\+1\] leaves A: its i coordinate reaches 5 at i = 4, where i runs over 2\.\.4 in the domain of C, "
+                                                r"outside the shape \(5,\)"):
+            Program({"i": 5}, [shifted], ("C",), shapes={"A": (5,)})
+        inside = Program({"i": 5}, [replace(shifted, bounds={"i": (2, "I-1")})], ("C",), shapes={"A": (5,)})  # Over 2 <= i < 4 it stays below A[5].
+        self.assertEqual([q.indices for q in inside.points("C")], [(2,), (3,)])
+        # Here i = N - 1 has no j, but the box names it all the same, being the whole extent: an over-estimate that round
+        # three makes exact.
+        with self.assertRaisesRegex(ValueError, r"access A\[i\+1\] leaves A: its i coordinate reaches 5 at i = 4, outside the shape \(5,\)"):
+            Program({"i": 5, "j": 5}, [Statement(Access("A", "i", offsets=(1,)), Access("a", "j"), Access("C", "i"), "j", bounds={"j": ("i+1", "J")})],
+                    ("C",), shapes={"A": (5,)})
+
+    def test_a_declared_order_is_the_one_order_of_the_points_the_rules_and_a_points_indices(self):
+        # With an order the domain axes, the loop order and Point.indices coincide; a rule is read against it, so a bound
+        # may name an axis the default order would have put inside. Without one, nothing moves.
+        nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        p = Program({"i": 3, "j": 3, "k": 2}, [nest], ("u",))
+        self.assertEqual((p.axes["u"], p.loop_order("u")), ("kij", "kij"))
+        self.assertEqual(p.point("u", i=2, j=1, k=0), Point("u", (0, 2, 1)))
+        self.assertEqual(p.incidence("u"), ((1, 1, 1), (1, 1, 1), (0, 0, 0)))
+        self.assertEqual(p.free_axes("u"), "")
+        with self.assertRaisesRegex(ValueError, r"not a loop nest: 'k\+1', the lower bound of i in u, names k, an axis inner to i in the loop order ijk"):
+            Program({"i": 3, "j": 3, "k": 2}, [replace(nest, order=None)], ("u",))
+        gemm_like = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", order="jik")
+        q = Program({"i": 2, "j": 3, "k": 2}, [gemm_like], ("C",))
+        self.assertEqual((q.axes["C"], q.loop_order("C"), q.free_axes("C")), ("jik", "jik", "ji"))
+        self.assertEqual([point.indices for point in islice(q.points("C"), 3)], [(0, 0, 0), (0, 0, 1), (0, 1, 0)])  # j, then i, then k.
+        self.assertEqual(q.point("C", i=1, j=2, k=0), Point("C", (2, 1, 0)))
+
+    def test_the_order_and_the_rule_are_carried_by_equality_the_repr_replace_and_same_as(self):
+        # They are fields of the statement: two declarations differ in a rule as in an operand, and dataclasses.replace
+        # writes them through the same keywords the constructor takes.
+        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+        self.assertNotEqual(trmm, product)
+        self.assertEqual(trmm, replace(product, bounds={"k": (0, "i+1")}))
+        self.assertEqual(trmm, replace(trmm, bounds={"k": (0, "i+1")}))
+        self.assertIn("order=None, bounds=(('k', (0, 'i+1')),)", repr(trmm))
+        p = Program({"i": 2, "j": 2, "k": 2}, [trmm], ("C",))
+        self.assertFalse(p.same_as(Program({"i": 2, "j": 2, "k": 2}, [product], ("C",))))
+        self.assertTrue(p.same_as(Program({"i": 2, "j": 2, "k": 2}, [replace(product, bounds={"k": (0, "i+1")})], ("C",))))
+        ordered = replace(product, order="kij")
+        q = Program({"i": 2, "j": 2, "k": 2}, [ordered], ("C",))
+        self.assertFalse(q.same_as(Program({"i": 2, "j": 2, "k": 2}, [product], ("C",))))
+        self.assertTrue(q.same_as(Program({"i": 2, "j": 2, "k": 2}, [ordered], ("C",))))
