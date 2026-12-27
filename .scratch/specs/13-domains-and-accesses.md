@@ -159,7 +159,7 @@ achievement 5 of the plan. The gaps are the restatement's (§5.6, §5.7).
 | 2mm | [`two_mm`](../../src/deinsum/kernels/controls.py) declares two GEMMs in a chain, `ij,jk->ik` then `ik,kl->il` | nothing; chains | `4N³/√S` | a sum of per-GEMM bounds; the joint-cap derivation is A8's |
 | 3mm | [`three_mm`](../../src/deinsum/kernels/controls.py) declares three, `ij,jk->ik`, `ik,kl->il`, `il,lm->im` | nothing; chains | `6N³/√S` | as 2mm |
 | syrk | [`syrk`](../../src/deinsum/kernels/controls.py) declares `C[i,j] += A[i,k]·A[j,k]`, the full square with `A` read through two accesses; PolyBench's kernel is triangular, `j ≤ i`, of work `MN²/2`, and is declared with 04's ruled domain | nothing; the triangular form needs a ruled domain | `MN²/√S` | the square certifies the same leading term through the union charge on `A`; the paper states no statement for the row |
-| symm | the row is PolyBench's kernel of that name, `C := αA·B + βC` with `A` symmetric, whose reduction runs `k < i` and which accumulates into two rows of `C` per iteration; as one SOAP statement it is the product `C[i,j] = Σₖ A[i,k]·B[k,j]` with `A` symmetric, of work `M²N` | nothing beyond GEMM's; symmetry and packed storage are stage 14 | `2M²N/√S` | the paper states no SOAP statement for the row. `C += A·B + B·A`, our square control of several operands, is another statement, of work `2N³` and of the order of two GEMMs' traffic: the solver stage derives its own term, and it is not compared with this row |
+| symm | the dense symmetric product, `C[i,j] = Σₖ A[i,k]·B[k,j]` with `A` square and symmetric: the same `M²N` multiply–accumulates as PolyBench's kernel, which reads only the lower triangle through two products over triangles | nothing beyond GEMM's; reading only the triangle is stage 14's symmetry | `2M²N/√S` | the kernel's two triangular statements scale `C` by `β` and write it twice; that form waits for several statements writing one array. `C += A·B + B·A`, the control of several operands declared in 03 and renamed `symmetrized_product`, is another statement, of work `2N³` and of the order of two GEMMs' traffic: the solver stage derives its own term, and it is compared with no row |
 | trmm | `C[i,j] += A[i,k]·B[k,j]`, `k ≤ i` | a ruled domain on a reduction | `M²N/√S` | none |
 | lu | `A[i,j] -= A[i,k]·A[k,j]`, `i, j > k`, in place | a ruled domain, an update in place, same-statement reads | `2N³/(3√S)` | the paper's §5.1 split and §5.2 version (A5) |
 | cholesky | `A[i,j] -= A[i,k]·A[k,j]`, `k < j ≤ i`, in place | as LU | `N³/(3√S)` | as LU |
@@ -172,6 +172,17 @@ kernels and gives terms, not statements, and on 2026-12-27 the symm row was foun
 another statement than the control declared for it. Where a kernel is not one SOAP statement,
 as symm's two accumulations per iteration or LU's and Cholesky's divisions are not, the split
 into statements is a decision recorded with the declaration.
+
+Each row is declared by its **leading-order statement**, as the paper gives leading-order
+terms, and says which of the kernel's statements it omits and why: the scaling of the output by
+`β`, where PolyBench has it (GEMM, 2MM, SYRK, SYMM), and the divisions of LU and Cholesky, all
+of compulsory-traffic order. Every number published for a control is the leading-order
+program's: without the scaling the output is not read, and the compulsory floor is lower by its
+size. The omitted statements return when several statements writing one array in statement order
+is available, after the grouping engine, and each row then gains them. The compulsory floor counts
+the addresses a program reads, an access's image over its domain, which the statement model
+provides and the solver uses; a program reading a triangle of a dense array is not charged the
+whole array. Both agreed with the user on 2026-12-27.
 
 The nest of each reducing statement is its free axes outer and its reduction inner, the nest
 PolyBench writes, by the order its extents are bound; `mttkrp` keeps its published nest, with the
@@ -214,8 +225,9 @@ reduction in the middle. The paper fixes no order beyond the nest itself.
 A capacity term or tile for a general statement (A4), the three projections as transformations
 (A5), a joint order for statements that interleave, statement groups and the multi-statement
 theory (A6, A7), any permission to reorder a reduction (deferred with the contract),
-an array written by two statements, which waits for a joint order as LU with its division
-does, non-injective or general affine accesses, a kernel read as a tensor as in Example 6's
+an array written by two statements, which returns in statement order after the grouping
+engine with the kernels' scaling statements and divisions, and interleaved waits for a joint
+order, as LU with its division between two steps of its update does, non-injective or general affine accesses, a kernel read as a tensor as in Example 6's
 direct convolution, and an `islpy` adapter (stage 13's later criteria),
 symmetry and packed layouts (14), repeated programs (15), sparse and data-dependent accesses, and
 distributed execution.
