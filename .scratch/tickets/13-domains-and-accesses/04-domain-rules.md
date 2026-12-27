@@ -267,3 +267,41 @@ both counts, `uses_per_word`, the superscript digit, and the hygiene findings ab
 docstrings disclosing what still enumerates. Ticket 07 takes the new raise. Ticket 06 re-scopes
 its README and glossary work against what this round delivered and takes the glossary's stale
 *Offset* entry and the operation table's new queries.
+
+## Round two, implemented on 2026-12-28
+
+`112b146..44f7dde`, five commits: `b72087a` the image by elimination (`_domain_image.py`),
+`61c23c1` the unions and differences and the fresh-output check by image size, `c2d1b6d` the pin's
+clip in the record, `719d73e` the helpers gathered beside the rule, `44f7dde` the tests pruned and
+their references shared. 514 tests in 193 seconds; the module commands byte-identical to the base;
+no single test above a second and a half. `trmm(1000,1000)` constructs in 17 milliseconds and
+states its floor in half a millisecond, from 19 seconds and 454; its three images in a quarter of a
+millisecond at most. Replay of `trmm(40,40)` in statement order fell from 10.7 to 2.9 seconds
+against 2.1 for a GEMM of the same work.
+
+**The design as it landed, where it differs from the decisions above.** A system of copies is
+spelled without equalities: its first axes are the array's own coordinates, one per tensor
+dimension, cut to the shape; each copy of a statement's domain follows with only the axes its
+access leaves free, and its bounds are written in the array's coordinates less the offsets. The
+first spelling, one axis per copy and equalities between every pair, was built and exploded: a
+four-copy intersection ran past 320 seconds because the summation's case splits multiplied over
+the equalities. As a net, `count` takes a budget of cases, 5,000 per array, and a union is capped
+at 255 terms; past either the array falls back to the address loop, which stays exact. The net was
+checked by forcing budgets from none to sixty cases: up to 63 arrays fell back and every floor
+stayed exact. `image_size` returns `ImageSize(addresses, formula)` and `enumerated_images` lists
+the accesses the floor took by enumeration. The pin's clip is in the record twice: a field
+`SoapReference.work_counts`, ours and the pin's where they differ and `None` where they agree, and
+a sentence in the group's and the certificate's explanation, as in "Work of s: 13 with each bound
+cut at the extent, 14 under the pinned count_V, which never clips."
+
+**The brief's errors, corrected by the implementer.** A cached producer cannot speed a replay,
+each step being produced once; the cost was the binary search, six or seven counts per step, and
+`chain_box` now reads a step off by division where the inner chain axes' bounds name no chain
+axis. A triangular SYRK-shaped declaration needs its output in place, a fresh one leaving the
+upper triangle unwritten. `Rule.empty` has a caller, an empty copy that projects onto nothing.
+
+**Left as recorded.** `reach` and `reaches` (the least and greatest coordinate of an axis) live in
+`_domain_count.py`, since they need the summation and the rule module cannot import it back.
+Ruled-or-rectangular is one spelling, `statement.bounds`, across the package's modules; the
+private modules read their own `Rule.declared`. A ruled replay still costs about one and a half a
+GEMM per update, in `sources` and the emitter's per-point touches.
