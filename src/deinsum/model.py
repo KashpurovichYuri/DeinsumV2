@@ -2,13 +2,16 @@
 
 Axis names are single letters. Each result is fresh, initialized to zero and
 updated once per point, unless ``Program``'s ``in_place`` names its array:
-the statement then updates that program input in place, and each address's
-first step reads the array's current value. Its free axes and ordered
+the statement then updates that program input in place, and where the
+statement accumulates each address's first step reads the array's current
+value; one that assigns overwrites it without a read. Its free axes and ordered
 reduction axes together define a rectangular domain. A statement reads any
 number of operand components through a function, or is the n-ary
 multiply–accumulate of its operands. Statements read external inputs or
 *completed elements* of earlier results. Only designated outputs require a
-final store.
+final store. The compulsory floor counts addresses: those an input's read
+names before any update overwrites them, and those of the final outputs an
+update writes.
 
 >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
 >>> y = Statement(Access("h", "ij"), Access("w", "j"), Access("y", "i"), "j")
@@ -20,7 +23,7 @@ final store.
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations, product
 from math import prod
@@ -159,6 +162,41 @@ def _address(word: Word) -> str:
     return f"{word.array}[{','.join(map(str, word.indices))}]"
 
 
+def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed: Sequence[tuple[range, ...]] = ()) -> int:
+    """Count exactly the addresses of an array's shape that lie in some box of ``kept`` and in none of ``removed``.
+
+    A box names, per dimension, the interval of indices an access selects over
+    a rectangular domain (``Program._image``). Each dimension is cut at every
+    endpoint of the boxes' intervals, so that within one resulting cell every
+    box holds either the whole cell or none of it; the count is the sum of the
+    sizes of the cells inside some kept box and no removed one, which settles
+    unions, intersections and differences alike. Whole arrays give one cell;
+    a handful of boxes in five dimensions gives some ten thousand, each a few
+    integer operations. No update is visited.
+    """
+    if not kept:
+        return 0
+    boxes = (*kept, *removed)
+    cuts = []
+    for d, n in enumerate(shape):
+        ends = {0, n}
+        for box in boxes:
+            ends.update((box[d].start, box[d].stop))
+        cuts.append(sorted(ends))
+    lengths = [[ends[c + 1] - ends[c] for c in range(len(ends) - 1)] for ends in cuts]
+    # Per dimension and cell, the boxes holding that cell: a box spans a cell when its interval's endpoints, both cuts, enclose it.
+    holding = [[sum(1 << b for b, box in enumerate(boxes) if box[d].start <= ends[c] and ends[c + 1] <= box[d].stop)
+                for c in range(len(ends) - 1)] for d, ends in enumerate(cuts)]
+    total = 0
+    for cell in product(*(range(len(ends) - 1) for ends in cuts)):
+        inside = (1 << len(boxes)) - 1
+        for d, c in enumerate(cell):
+            inside &= holding[d][c]
+        if inside & ((1 << len(kept)) - 1) and not inside >> len(kept):
+            total += prod(lengths[d][c] for d, c in enumerate(cell))
+    return total
+
+
 @dataclass(frozen=True)
 class Statement:
     """Declare one output access, written at every point from one or more operand components.
@@ -184,10 +222,12 @@ class Statement:
 
     Each address of ``output`` starts at the free zero or, when
     ``Program``'s ``in_place`` names the array, at the array's input value,
-    which the address's first step then reads: the statement updates the
-    array in place, and an earlier statement reading it is a reader of that
-    first version, which the statement's updates wait for. The I/O analysis
-    never inspects ``function``; replay applies it in exact arithmetic.
+    which the address's first step then reads where the statement
+    accumulates and which an assignment overwrites unread: the statement
+    updates the array in place either way, and an earlier statement reading
+    it is a reader of that first version, which the statement's updates wait
+    for. The I/O analysis never inspects ``function``; replay applies it in
+    exact arithmetic.
 
     >>> product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
     >>> [access.name for access in product.accesses], product.reduction
@@ -299,8 +339,11 @@ class Program:
     array no statement writes is a program input; ``in_place`` names the
     arrays a statement writes that the program also starts with, which that
     statement then updates in place, each address's first step reading the
-    array's input value, and ``updates_in_place`` answers whether a
-    statement does. ``uses_of`` and ``readers_of`` count, for one address,
+    array's input value where the statement accumulates, and
+    ``updates_in_place`` answers whether a statement does. ``compulsory``
+    counts addresses, not whole arrays: the input addresses a read names
+    before any update overwrites them and the addresses of the final outputs
+    an update writes. ``uses_of`` and ``readers_of`` count, for one address,
     the prescribed operand slots that read it, in all and per reading
     statement; ``uses_per_word`` keeps that count per tensor only where it
     is the same at every address, a tensor no access of which offsets.
@@ -437,8 +480,60 @@ class Program:
 
     @property
     def compulsory(self) -> int:
-        """Return required external reads plus final writes in scalar words."""
-        return sum(self.tensors[name].size for name in self.inputs + self.outputs)
+        """Return the compulsory traffic in scalar words: input addresses a read names at version 0 plus output addresses an update writes.
+
+        No legal trace transfers less. Version 0 of an address exists only in
+        slow memory, so each input address that some read names before any
+        update overwrites it costs a load: an array no statement writes is
+        charged at every address a read names, and one updated in place where
+        a statement declared before the update reads it, or the update's own
+        first step does where the statement accumulates; an assignment
+        overwrites unread. Each address of a final output that its statement
+        writes costs a store, so one updated in place leaves its unwritten
+        addresses in slow memory. Intermediates are charged nothing. Every
+        count is exact over the rectangular domains and visits no update;
+        where arrays are read and written whole it is the sum of the inputs'
+        and outputs' sizes.
+
+        >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        >>> p = Program({"i": 4}, [shifted], ("O",), in_place=("O",), shapes={"O": (5,)})
+        >>> p.compulsory  # I[0..3] read, 4, and O[1..4] stored, 4: O is overwritten unread and O[0] never leaves slow memory.
+        8
+        """
+        read, stored = self._compulsory_addresses()
+        return sum(read.values()) + sum(stored.values())
+
+    def _compulsory_addresses(self) -> tuple[Mapping[str, int], Mapping[str, int]]:
+        """Count per input array the addresses read at version 0 and per final output the addresses an update writes."""
+        read = {name: self._read_addresses(name) for name in self.inputs}
+        stored = {name: prod(len(indices) for indices in self.written(name)) for name in self.outputs}
+        return MappingProxyType(read), MappingProxyType(stored)
+
+    def _read_addresses(self, name: str) -> int:
+        """Count the addresses of an input array that some read names at version 0, exactly and without a visit.
+
+        An array no statement writes is read at version 0 wherever a read
+        names it. One a statement updates in place holds version 0, the input
+        value, at each address until the update's first step there: a
+        statement declared before the update reads it, and the update's own
+        first step reads it where the statement accumulates; a later
+        statement, or the updating statement through another access, reads
+        version 0 only at an address no update writes. So the addresses read
+        first are the earlier reads' images with the written image where the
+        statement accumulates, and the later reads' images outside the
+        written image and the earlier ones, each union counted once.
+        """
+        shape = self.tensors[name].shape
+        images = tuple((statement.output.name, self._image(access)) for statement in self.statements.values()
+                       for access in statement.operands if access.name == name)
+        if name not in self.statements:
+            return _box_size(shape, [image for _, image in images])
+        writer = self.statements[name]
+        written = self._image(writer.output)
+        before = [image for reader, image in images if self.precedes(reader, name)]
+        later = [image for reader, image in images if not self.precedes(reader, name)]
+        first = [*before, written] if writer.accumulates else before
+        return _box_size(shape, first) + _box_size(shape, later, [*before, written])
 
     @property
     def total_words(self) -> int:
@@ -635,7 +730,12 @@ class Program:
         return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
 
     def _image(self, access: Access) -> tuple[range, ...]:
-        """Give, per dimension, the indices of an access's array that it selects over the rectangular domain of its statement."""
+        """Give, per dimension, the indices of an access's array that it selects over the rectangular domain of its statement.
+
+        This is the one function that states an access's image as a box;
+        ``written`` and the compulsory floor (``_read_addresses``) derive from
+        it by box arithmetic, so a ruled domain replaces it here alone.
+        """
         return tuple(range(max(0, offset), min(n, self.extents[axis] + offset))
                      for axis, offset, n in zip(access.axes, access.offsets, self.tensors[access.name].shape, strict=True))
 
@@ -679,7 +779,7 @@ class Program:
             raise ValueError(f"out-of-range word: {word}")
 
     def updates_in_place(self, name: str) -> bool:
-        """Tell whether the statement writing an array updates it in place, each address's first step reading the array's input value.
+        """Tell whether the statement writing an array updates it in place, each address's first step reading the array's input value where the statement accumulates.
 
         ``in_place`` names such arrays. The array is then a program input
         whatever statement writes it, and never an intermediate.

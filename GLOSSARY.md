@@ -54,7 +54,7 @@ The program specifies which values must be computed. A schedule specifies when t
 
 **Traffic** ($Q$): The total number of scalar words loaded from or stored to slow memory by a **schedule**. A second use of a resident word costs no transfer.
 
-**Compulsory traffic** ($Q_0$): The floor imposed by required input reads and final output writes. For dense $C=AB$ with empty fast memory and a fresh zero output, $Q_0=md+dn+mn$; there is no initial read of $C$.
+**Compulsory traffic** ($Q_0$): The floor imposed by required input reads and final output writes, counted in addresses: each **logical address** of an input that some read names at **value version** 0 costs one read (a statement that assigns overwrites without reading), and each address of a final output that some update writes costs one store, so an array **updated in place** leaves its unwritten addresses in slow memory. An input read in part is charged for the addresses read alone and an **intermediate** for nothing; where every array is read and written whole the floor is the sizes of the inputs and outputs. For dense $C=AB$ with empty fast memory and a fresh zero output, $Q_0=md+dn+mn$; there is no initial read of $C$.
 
 **Live value**: A **value version** that has been produced or supplied and is still needed for a use or a final store. A live value can be spilled; at **compulsory traffic**, a once-read input must remain resident from its first through its last use.
 

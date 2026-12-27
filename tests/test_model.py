@@ -6,8 +6,9 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, Point, Program, Statement, Word, consume_each_h, emit_moves_for_grouped_updates,
-    fixed_tap_filter, fusion, gemm, mttkrp, replay, st1, symmetrized_product, trace_in_statement_order,
+    Access, Point, Program, Statement, Word, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
+    fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, st1, symm, symmetrized_product, syrk, three_mm,
+    trace_in_statement_order, two_mm,
 )
 from tests.declarations import rank_one_in_place, read_then_update_in_place
 
@@ -239,6 +240,82 @@ class InPlaceUpdateTests(unittest.TestCase):
         reader, update = p.statements.values()
         with self.assertRaisesRegex(ValueError, "y needs a preceding producer of A"):
             Program(p.extents, [reader, update], ("y", "A"))
+
+
+class CompulsoryTrafficTests(unittest.TestCase):
+    def test_the_floor_counts_the_addresses_a_read_names_at_version_zero_and_an_update_writes(self):
+        # O[i+1] = I[i] over i < 4 on the input O of five words, then P[j] = O[j] + 1 over j < 5: O's statement assigns,
+        # so O[1..4] are overwritten without a read, and O[0], which no update writes, is read at version 0 by P.
+        # Reads: I[0..3] 4 and O[0] 1, 5. Stores: O[1..4] 4 and P[0..4] 5, 9. The floor is 14, the traffic of the
+        # statement order in one group, where charging every word of every input and output gave 19, above that trace.
+        shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        later = Statement(output=Access("P", "j"), operands=(Access("O", "j"),), reduction="", function=lambda a: a + 1)
+        p = Program({"i": 4, "j": 5}, [shifted, later], ("P", "O"), in_place=("O",), shapes={"O": (5,)})
+        run = replay(p, {"I": [3, 5, 7, 11], "O": [100, 0, 0, 0, 0]}, p.total_words, trace_in_statement_order(p))
+        self.assertEqual((run.reads, run.writes, run.traffic), (5, 9, 14))
+        self.assertEqual(p.compulsory, 14)
+
+    def test_an_assigning_statement_in_place_reads_none_of_the_array_it_overwrites(self):
+        # O[i] = 2·I[i] in place over i < 4, O the only output: the statement assigns, so no input value of O is read
+        # and the floor reads I 4 and stores O 4, 8, where an update reading its accumulator would make 12.
+        p = Program({"i": 4}, [Statement(output=Access("O", "i"), operands=(Access("I", "i"),), reduction="", function=lambda a: 2 * a)],
+                    ("O",), in_place=("O",))
+        self.assertEqual((p.inputs, p.compulsory), (("I", "O"), 8))
+        run = replay(p, {"I": [1, 2, 3, 5], "O": [7, 7, 7, 7]}, 4, trace_in_statement_order(p))
+        self.assertEqual((run.outputs, run.reads, run.writes, run.traffic), ({"O": [2, 4, 6, 10]}, 4, 4, 8))
+
+    def test_an_accumulating_statement_in_place_reads_and_stores_each_address_it_writes(self):
+        # O[i+1] += I[i] in place over i < 4 with O of five words: the listed output makes the statement accumulate, so
+        # the first step at each written address reads the input value. Reads: I[0..3] 4 and O[1..4] 4, 8. Stores:
+        # O[1..4] 4. The floor is 12, the replayed traffic, where charging every word gave 14; the rank-1 update, which
+        # writes every address, keeps its 12.
+        accumulated = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"), Access("O", "i", offsets=(1,))),
+                                reduction="", function=lambda a, previous: previous + a)
+        p = Program({"i": 4}, [accumulated], ("O",), in_place=("O",), shapes={"O": (5,)})
+        self.assertEqual((p.compulsory, rank_one_in_place().compulsory), (12, 12))
+        run = replay(p, {"I": [1, 2, 3, 5], "O": [7, 1, 1, 1, 1]}, 5, trace_in_statement_order(p))
+        self.assertEqual((run.outputs, run.reads, run.writes, run.traffic), ({"O": [7, 2, 3, 4, 6]}, 8, 4, 12))
+
+    def test_an_input_read_in_part_is_charged_only_at_the_addresses_read(self):
+        # O[i] = I[i+1] over i < 3 with I of five words: no statement writes I and its one read names I[1..3]; I[0] and
+        # I[4] are never read. The floor reads 3 addresses of I and stores O 3, 6, where the whole array made 8.
+        p = Program({"i": 3}, [Statement(output=Access("O", "i"), operands=(Access("I", "i", offsets=(1,)),), reduction="", function=lambda a: a)],
+                    ("O",), shapes={"I": (5,)})
+        self.assertEqual(p.compulsory, 6)
+        run = replay(p, {"I": [1, 2, 3, 5, 9]}, 3, trace_in_statement_order(p))
+        self.assertEqual((run.outputs, run.reads, run.writes, run.traffic), ({"O": [2, 3, 5]}, 3, 3, 6))
+
+    def test_an_in_place_output_stores_only_the_addresses_an_update_writes(self):
+        # O[i,j+1] = I[i,j] in place over i < 3 and j < 3 with O of 3 by 4: column 0 of O is written by no update and
+        # never leaves slow memory. The floor reads I 9 and stores 9 of O's 12 addresses, 18, where every word made 33.
+        p = Program({"i": 3, "j": 3}, [Statement(output=Access("O", "ij", offsets=(0, 1)), operands=(Access("I", "ij"),), reduction="", function=lambda a: a)],
+                    ("O",), in_place=("O",), shapes={"O": (3, 4)})
+        self.assertEqual((p.written("O"), p.compulsory), ((range(0, 3), range(1, 4)), 18))
+        data = [[3 * i + j for j in range(3)] for i in range(3)]
+        run = replay(p, {"I": data, "O": [[0] * 4 for _ in range(3)]}, 4, trace_in_statement_order(p))
+        self.assertEqual((run.outputs, run.reads, run.writes, run.traffic), ({"O": [[0, *row] for row in data]}, 9, 9, 18))
+
+    def test_two_reads_of_one_array_whose_images_overlap_count_the_overlap_once(self):
+        # O[i,j] = I[i,j] + I[i+1,j+1] over i, j < 3 with I of 4 by 4: the two images are the 3 by 3 squares at the
+        # array's top left and bottom right, overlapping in the 2 by 2 square I[1..2, 1..2]; their union is 9 + 9 − 4,
+        # 14 addresses, not 18. The floor reads 14 and stores O 9, 23, the replayed traffic, where the whole array made 25.
+        p = Program({"i": 3, "j": 3}, [Statement(output=Access("O", "ij"), operands=(Access("I", "ij"), Access("I", "ij", offsets=(1, 1))),
+                                                                  reduction="", function=lambda a, b: a + b)], ("O",), shapes={"I": (4, 4)})
+        self.assertEqual(p.compulsory, 23)
+        data = [[10 * a + b for b in range(4)] for a in range(4)]
+        run = replay(p, {"I": data}, p.total_words, trace_in_statement_order(p))
+        self.assertEqual((run.outputs, run.reads, run.writes, run.traffic),
+                         ({"O": [[data[a][b] + data[a + 1][b + 1] for b in range(3)] for a in range(3)]}, 14, 9, 23))
+
+    def test_whole_arrays_keep_the_floor_at_the_sizes_of_the_inputs_and_outputs(self):
+        # Where every address of every input is read and of every output written, the floor is the sum of their sizes,
+        # as it was before addresses were counted: the published declarations read and write whole arrays, with or
+        # without offsets, and so does an update in place that writes every address.
+        for p in (gemm(2, 3, 5), fusion(2, 3, 5), mttkrp(2, 3, 4, 5), two_mm(2, 3, 5, 7), three_mm(2, 3, 4, 5, 7),
+                  deinsum_chain(5, 3, 2, 7, 11), ri_tk(2, 3, 5, 7), syrk(5, 3), symm(3, 2), symmetrized_product(2), st1(2, 3),
+                  fixed_tap_filter(4), rank_one_in_place(), read_then_update_in_place()):
+            with self.subTest(statements=tuple(p.statements)):
+                self.assertEqual(p.compulsory, sum(p.tensors[name].size for name in p.inputs + p.outputs))
 
 
 def symmetrized_product_sum(a, b, c, d, previous):
@@ -543,12 +620,13 @@ class OffsetTests(unittest.TestCase):
 
     def test_same_as_compares_the_shapes_of_the_arrays(self):
         # One statement may state two shapes for an array some access offsets, both fitting the accesses: they are
-        # different declarations, with different floors, and same_as says so. A stated shape for an array no access
-        # offsets must agree with its axes' extents, so it changes nothing.
+        # different declarations and same_as says so. Their floors agree, 5: the reads reach I[0..2] and the floor counts
+        # the addresses read, so I[3] of the longer array is charged nothing and cannot tell the two apart. A stated
+        # shape for an array no access offsets must agree with its axes' extents, so it changes nothing.
         tap = Statement(output=Access("O", "i"), operands=(Access("I", "i"), Access("I", "i", offsets=(1,))), reduction="", function=lambda x, y: x + y)
         three = Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})
         four = Program({"i": 2}, [tap], ("O",), shapes={"I": (4,)})
-        self.assertEqual((three.compulsory, four.compulsory), (5, 6))
+        self.assertEqual((three.compulsory, four.compulsory), (5, 5))
         self.assertFalse(three.same_as(four))
         self.assertFalse(four.same_as(three))
         self.assertTrue(three.same_as(Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})))

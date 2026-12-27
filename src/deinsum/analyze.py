@@ -92,6 +92,10 @@ class Certificate:
     """Certify a reported lower bound: the compulsory floor, each group's counts and the term claimed.
 
     ``capacity`` records S even when no phase count applies.
+    ``input_words`` and ``output_words`` are the compulsory floor's two
+    parts: the input addresses a read names before any update overwrites
+    them, and the addresses of the final outputs an update writes, an array
+    updated in place leaving its other addresses unread or in slow memory.
     ``rule`` spells the recomputation rule the counts are read under, the
     strict rule for the compute-once family's certificate, and ``claimed``
     names the term reported: the compulsory floor, or the phase count of one
@@ -685,11 +689,15 @@ def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str
 
 def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...], permitted: frozenset[str]) -> Certificate:
     """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
-    compulsory = program.compulsory
-    read = sum(program.tensors[name].size for name in program.inputs)
-    stored = sum(program.tensors[name].size for name in program.outputs)
-    floor_text = (f"Every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
-                  f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory.")
+    read_by, stored_by = program._compulsory_addresses()
+    compulsory = sum(read_by.values()) + sum(stored_by.values())
+    if _whole(program, read_by, program.inputs) and _whole(program, stored_by, program.outputs):
+        floor_text = (f"Every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
+                      f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory.")
+    else:
+        floor_text = (f"Every legal trace reads at least {sum(read_by.values())} words of {_joined(program.inputs)}, the addresses a read "
+                      f"names before any update overwrites them, and stores at least {sum(stored_by.values())} words of "
+                      f"{_joined(program.outputs)}, the addresses an update writes: {compulsory} transfers are compulsory.")
     groups = tuple(entry.certificate for entry in analyzed)
     considered = f"Groups considered: {_names(group.statements for group in groups)}."
     claims = (group.claim(permitted) for group in groups)
@@ -715,7 +723,8 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     premise = f"This rule permits {_joined(repeats)} to repeat." if repeats else "Every point must execute once."
     explanation = (f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}). "
                    f"{premise} {floor_text} {comparison} {COMBINED} {considered} {FALLBACK}")
-    return Certificate(program.inputs, program.outputs, read, stored, compulsory, capacity, rule, value, claimed, groups, explanation)
+    return Certificate(program.inputs, program.outputs, sum(read_by.values()), sum(stored_by.values()), compulsory, capacity, rule,
+                       value, claimed, groups, explanation)
 
 
 def _product(axes: str) -> tuple[str, ...]:
@@ -956,10 +965,19 @@ def _show(word: Word | Point) -> str:
     return f"{name}[{','.join(map(str, indices))}]"
 
 
-def _sizes(program: Program, names: Iterable[str]) -> str:
-    """List tensors with their word counts, such as ``A 6 words, score 1 word``."""
-    return ", ".join(f"{name} {program.tensors[name].size} word{'s' if program.tensors[name].size != 1 else ''}"
-                     for name in names)
+def _sizes(program: Program, names: Iterable[str], counted: Mapping[str, int] | None = None) -> str:
+    """List tensors with their word counts, such as ``A 6 words, score 1 word``, the counted addresses against the array's size where they differ."""
+    said = []
+    for name in names:
+        size = program.tensors[name].size
+        words = size if counted is None else counted[name]
+        said.append(f"{name} {words} word{'s' if words != 1 else ''}" if words == size else f"{name} {words} of {size} words")
+    return ", ".join(said)
+
+
+def _whole(program: Program, counted: Mapping[str, int], names: Iterable[str]) -> bool:
+    """Tell whether every address of each named array is counted, so that each is read or stored whole."""
+    return all(counted[name] == program.tensors[name].size for name in names)
 
 
 def _weights(weights: Iterable[Fraction]) -> str:
@@ -1050,9 +1068,15 @@ def _explain(
 ) -> str:
     """Explain one group's counts, the certified covers and the reference, with declared names."""
     group = certificate.statements
-    floor = program.compulsory
-    sizes = (f"Compulsory floor {floor}: read each input once ({_sizes(program, program.inputs)}) and store each final "
-             f"output once ({_sizes(program, program.outputs)}).")
+    read_by, stored_by = program._compulsory_addresses()
+    floor = sum(read_by.values()) + sum(stored_by.values())
+    if _whole(program, read_by, program.inputs) and _whole(program, stored_by, program.outputs):
+        sizes = (f"Compulsory floor {floor}: read each input once ({_sizes(program, program.inputs)}) and store each final "
+                 f"output once ({_sizes(program, program.outputs)}).")
+    else:
+        sizes = (f"Compulsory floor {floor}: read the addresses of each input that a read names before any update overwrites "
+                 f"them once ({_sizes(program, program.inputs, read_by)}) and store each written address of each final output "
+                 f"once ({_sizes(program, program.outputs, stored_by)}).")
     made = "; ".join(f"{tensor} is made by statement {tensor} and read by {', '.join(graph.consumers(tensor)) or 'no statement'}"
                      for tensor in program.intermediates)
     made = (" Intermediates: " + made + ".") if made else ""

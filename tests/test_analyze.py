@@ -1132,3 +1132,31 @@ class InPlaceUpdateTests(unittest.TestCase):
                       "stored at least once.", report.groups[1].explanation)
         self.assertIn("Projected words: A, w, u and v are inputs, loaded; A is updated in place here and is a final output, "
                       "stored at least once; y is a final output, stored at least once.", report.groups[2].explanation)
+
+    def test_a_declaration_leaving_addresses_unread_or_unwritten_claims_a_floor_no_replayed_trace_undercuts(self):
+        # O[i+1] = I[i] over i < 4 on the input O of five words, then P[j] = O[j] + 1 over j < 5: the floor is 14, the
+        # 5 addresses read at version 0 (I[0..3] and O[0]) plus the 9 addresses of final outputs an update writes (O[1..4]
+        # and P[0..4]), where charging every word of every input and output gave 19. Released between statements, the
+        # fallback reads I 4 and O 5 and stores O[1..4] 4 and P 5, 18, in two words; at total_words one group passes
+        # O[1..4] to P in fast memory and the traffic is 14. At the fallback's peak and at total_words the report claims
+        # the floor, counts 5 input words and 9 output words, never more than the replayed traffic, and its explanations
+        # count O's addresses each way.
+        shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
+        later = Statement(output=Access("P", "j"), operands=(Access("O", "j"),), reduction="", function=lambda a: a + 1)
+        p = Program({"i": 4, "j": 5}, [shifted, later], ("P", "O"), in_place=("O",), shapes={"O": (5,)})
+        released = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
+        self.assertEqual((released.reads, released.writes, released.peak), (9, 9, 2))
+        retained = replay(p, None, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(retained.traffic, 14)
+        for capacity, replayed in ((released.peak, released), (p.total_words, retained)):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(p, capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.input_words, report.certificate.output_words),
+                                 (14, "compulsory floor", 5, 9))
+                self.assertLessEqual(report.lower_bound, replayed.traffic)
+                self.assertIn("Every legal trace reads at least 5 words of I and O, the addresses a read names before any update "
+                              "overwrites them, and stores at least 9 words of P and O, the addresses an update writes: "
+                              "14 transfers are compulsory.", report.certificate.explanation)
+                self.assertIn("Compulsory floor 14: read the addresses of each input that a read names before any update "
+                              "overwrites them once (I 4 words, O 1 of 5 words) and store each written address of each final "
+                              "output once (P 5 words, O 4 of 5 words).", report.groups[2].explanation)
