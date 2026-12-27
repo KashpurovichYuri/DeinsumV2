@@ -104,3 +104,20 @@ counts above the floor re-derived under the strict rule; the full suite passed a
 the three module commands printed output identical to the commit before the ticket. The one note
 it left was this section's own range, re-cited above after two commit subjects were reworded
 without a change of tree.
+
+**Correction, 2026-12-27.** `ri_tk` read a distinct `B′` through the second operand of its second statement. The
+benchmark contract (`benchmarks/ri/manifest.json`, `K2`, inputs `["H", "H"]`) and the RI paper read the same `B` through
+both operands, `K[m,n] = Σₚᵢ B[i,m,p]·B[i,n,p]`, which the declaration's shape agreement allows only when the two AO
+extents are equal: the kernel now takes one extent `m` for both AO axes, `ri_tk(i, m, s, p)`, and the `B′` of the first
+checkbox and of Verification above reads `B`. The hand counts were derived again for the new nest and the double read at
+`ri_tk(2, 3, 5, 7)`; the counts above were at `(2, 3, 5, 7, 11)` with `B′` a separate input, and none of them carried
+over. Retained in one group: reads 115 (`C` 10 and `X` 105, each once; `B` is never stored), writes 9 (`K`), peak 76,
+first reached at `B`'s `(2, 0, 6, 0)`, where `B[·,<2,·]` 28 with `B[0,2,·]` 7, every `C` 10 and `X[2,·,0..5]` with
+`X[2,0,6]` 31 are resident; it stays 76 to `(2, 0, 6, 4)`, each step loading one `X` and releasing one `C`, and
+`(2, 1, 0, 0)` ties with 36 `B`, `C[1,·]` 5 and `X[2,·,·]` 35. Released between statements: reads 157 (`B` 42 loaded
+back), writes 51 (`B` 42 and `K` 9), peak 46, first reached at the load of `X[1,4,6]` before `B`'s `(1, 0, 6, 4)`, with
+`X[1,·,·]` 35, every `C` 10 and `B[0,1,6]`; `K`'s group peaks at 43, at the load of `B[1,2,6]` before `(0, 2, 6, 1)`,
+every `B` with `K[0,2]`. Under the strict rule at three words the claimed count is `B`'s, 270: its 210 updates fill 104
+phases of two, 312 less 42 for creating `B`; `K`'s 126 fill 25 phases of five under its two half weights on `B`, which
+sum to one, 75 less 42, under the floor. Before: reads 269, writes 33, peak 184 retained; reads 311, writes 75, peak 169
+released; 648 claimed of `K`.

@@ -46,7 +46,7 @@ Use `gemm`, `fusion`, `mttkrp`, `two_mm`, `three_mm`, `deinsum_chain`, `ri_tk`, 
 | `two_mm` | `X = A·B` as `ij,jk->ik`, then `C = X·D` as `ik,kl->il` | `i, j, k, l` |
 | `three_mm` | `X = A·B`, `Y = X·D` and `C = Y·E` as `ij,jk->ik`, `ik,kl->il`, `il,lm->im` | `i, j, k, l, m` |
 | `deinsum_chain` | Deinsum's §II chain: `X[j,k,a] = J[j,a]·K[k,a]` as `ja,ka->jka`, `Y = Σⱼₖ T·X` as `ijk,jka->ia`, `Z = Y·L` as `ia,al->il` | `i, j, k, a, l` |
-| `ri_tk` | the first RI variation: `B[i,m,p] = Σₛ C[i,s]·X[m,s,p]` as `is,msp->imp`, then `K[m,n] = Σₚᵢ B[i,m,p]·B′[i,n,p]` as `imp,inp->mn`, with `B′` a distinct input | `i, m, s, p, n` |
+| `ri_tk` | the first RI variation: `B[i,m,p] = Σₛ C[i,s]·X[m,s,p]` as `is,msp->imp`, then `K[m,n] = Σₚᵢ B[i,m,p]·B[i,n,p]` as `imp,inp->mn`, the same `B` through both operands as the benchmark contract reads it, which agrees on `B`'s shape only when the two AO axes have one extent, so `m` is the extent of both `m` and `n` | `i, m, s, p` |
 | `syrk` | `C[i,j] = Σₖ A[i,k]·A[j,k]` as `ik,jk->ij`, with `A` of shape `n` by `m` | `m, n` |
 | `symm` | `C[i,j] += A[i,k]·B[k,j] + B[i,k]·A[k,j]`, five operands with `C[i,j]` among them and a function; the four accesses force one extent on `i`, `j` and `k` | `n` |
 | `st1` | Figure 2's `St1`: `C[i,j] = (A[i] + A[i+1])·(B[j] + B[j+1])`, an assignment with offsets and no reduction; `A` has `n + 1` words and `B` has `m + 1` | `n, m` |

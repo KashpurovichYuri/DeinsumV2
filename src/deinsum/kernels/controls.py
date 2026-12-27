@@ -88,25 +88,28 @@ def deinsum_chain(i: int, j: int, k: int, a: int, l: int) -> Program:
     ), outputs=("Z",))
 
 
-def ri_tk(i: int, m: int, s: int, p: int, n: int) -> Program:
+def ri_tk(i: int, m: int, s: int, p: int) -> Program:
     """Declare RI-TK on the path the reproduction recorded, spelled here `is,msp->imp` then `imp,inp->mn`.
 
-    B[i,m,p] = Σₛ C[i,s]·X[m,s,p], then K[m,n] = Σₚᵢ B[i,m,p]·B′[i,n,p], reduced
+    B[i,m,p] = Σₛ C[i,s]·X[m,s,p], then K[m,n] = Σₚᵢ B[i,m,p]·B[i,n,p], reduced
     over p then i, the auxiliary index outermost as the benchmark contract's K2
-    reduces it. B′ is a distinct input, not B read again. K is the only output.
-    The record spells the same contractions `msp,is->mpi -> mpi,inp->mn`.
+    reduces it. Both operands of the second statement read B, as the contract
+    (K2, inputs `["H", "H"]`) and the RI paper do; the two accesses agree on
+    B's shape only when the two AO axes have one extent, so `m` is the extent
+    of both `m` and `n`. K is the only output. The record spells the same
+    contractions `msp,is->mpi -> mpi,inp->mn`.
 
-    >>> p = ri_tk(2, 3, 5, 7, 11)
+    >>> p = ri_tk(2, 3, 5, 7)
     >>> tuple(p.statements), p.inputs, p.outputs
-    (('B', 'K'), ('C', 'X', 'B′'), ('K',))
+    (('B', 'K'), ('C', 'X'), ('K',))
     >>> [(s.left.axes, s.right.axes, s.output.axes, s.reduction) for s in p.statements.values()]
     [('is', 'msp', 'imp', 's'), ('imp', 'inp', 'mn', 'pi')]
     >>> (p.loop_order("B"), p.loop_order("K")), p.compulsory, p.total_words
-    (('mips', 'mnpi'), 302, 344)
+    (('mips', 'mnpi'), 124, 166)
     """
-    return Program(dict(m=m, n=n, i=i, p=p, s=s), (
+    return Program(dict(m=m, n=m, i=i, p=p, s=s), (
         Statement(Access("C", "is"), Access("X", "msp"), Access("B", "imp"), "s"),
-        Statement(Access("B", "imp"), Access("B′", "inp"), Access("K", "mn"), "pi"),
+        Statement(Access("B", "imp"), Access("B", "inp"), Access("K", "mn"), "pi"),
     ), outputs=("K",))
 
 

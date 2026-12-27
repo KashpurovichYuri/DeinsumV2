@@ -172,48 +172,70 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 142, 55, 107, 637))
 
 
-def ri_tk_reference(i, m, s, p, n):
-    """Compute RI-TK's three inputs and both results by plain nested loops."""
-    C, X, b_prime = entries((i, s), 1), entries((m, s, p), 2), entries((i, n, p), 3)
+def ri_tk_reference(i, m, s, p):
+    """Compute RI-TK's two inputs and both results by plain nested loops, the second statement reading B through both operands."""
+    C, X = entries((i, s), 1), entries((m, s, p), 2)
     B = [[[sum(C[a][d] * X[b][d][c] for d in range(s)) for c in range(p)] for b in range(m)] for a in range(i)]
-    K = [[sum(B[a][b][c] * b_prime[a][d][c] for a, c in product(range(i), range(p))) for d in range(n)]
+    K = [[sum(B[a][b][c] * B[a][d][c] for a, c in product(range(i), range(p))) for d in range(m)]
          for b in range(m)]
-    return {"C": C, "X": X, "B′": b_prime}, {"K": K}
+    return {"C": C, "X": X}, {"K": K}
 
 
 class RiTKTests(unittest.TestCase):
-    def test_ri_tk_declares_b_as_the_intermediate_k_as_the_output_and_b_prime_a_distinct_input(self):
-        p = ri_tk(2, 3, 5, 7, 11)
-        self.assertEqual((p.inputs, p.intermediates, p.outputs), (("C", "X", "B′"), ("B",), ("K",)))
-        self.assertEqual([p.tensors[name].shape for name in ("B", "K", "B′")], [(2, 3, 7), (3, 11), (2, 11, 7)])
-        self.assertEqual([p.work_of(name) for name in "BK"], [2 * 3 * 7 * 5, 3 * 11 * 2 * 7])
+    def test_ri_tk_declares_b_as_the_intermediate_k_as_the_output_and_reads_b_through_both_operands(self):
+        # The benchmark contract's K2 reads the same tensor through both operands, so the declaration's shape
+        # agreement forces one extent on the two AO axes: m is the extent of both m and n, and B is 2 by 3 by 7.
+        p = ri_tk(2, 3, 5, 7)
+        self.assertEqual((p.inputs, p.intermediates, p.outputs), (("C", "X"), ("B",), ("K",)))
+        self.assertEqual([p.tensors[name].shape for name in "BK"], [(2, 3, 7), (3, 3)])
+        self.assertEqual([p.work_of(name) for name in "BK"], [2 * 3 * 7 * 5, 3 * 3 * 2 * 7])
         # K reduces over p, the auxiliary index, before i, as the benchmark contract's K2 does.
         self.assertEqual([p.statements[name].reduction for name in "BK"], ["s", "pi"])
         self.assertEqual((p.loop_order("B"), p.loop_order("K")), ("mips", "mnpi"))
-        # The floor is inputs plus outputs: C 10, X 105 and B′ 154 read once, K 33 stored once.
-        self.assertEqual(p.compulsory, 10 + 105 + 154 + 33)
+        # The floor is inputs plus outputs: C 10 and X 105 read once, K 9 stored once; B is made and read inside.
+        self.assertEqual(p.compulsory, 10 + 105 + 9)
+        # Each B[a,b,c] is read by K at (b, n, c, a) for every n and at (m, b, c, a) for every m: six operand slots
+        # over five points, the diagonal point (b, b, c, a) reading it twice. B's own statement reads none of B.
+        self.assertEqual((p.uses_of(Word("B", (1, 2, 6))), dict(p.readers_of(Word("B", (1, 2, 6))))), (6, {"K": 6}))
+        self.assertEqual((p.words(p.point("K", m=1, n=1, p=6, i=0)), p.words(p.point("K", m=1, n=2, p=6, i=0))),
+                         ((Word("B", (0, 1, 6)), Word("B", (0, 1, 6)), Word("K", (1, 1))), (Word("B", (0, 1, 6)), Word("B", (0, 2, 6)), Word("K", (1, 2)))))
 
     def test_statement_order_replays_ri_tk_and_moves_what_the_emitter_holds(self):
-        p = ri_tk(2, 3, 5, 7, 11)
-        inputs, outputs = ri_tk_reference(2, 3, 5, 7, 11)
-        # Default call, one group: B is never stored, so the traffic at total_words is the compulsory floor: C 10,
-        # X 105 and B′ 154 read once, K 33 stored once. updates is the prescribed work, B's 2·3·7·5 and K's 3·11·2·7.
-        # B's own statement holds at most 76 words (at (m=2, i=0, p=6, s=0): C 10, X[2,*,*] 31, B 35). The peak is
-        # first reached at K's (0, 10, 0, 0), in (m, n, p, i) order the last n of the first m at its first p and i:
-        # every B 42, B′[i,n<10,p] 140 with B′[0,10,0] 1, and K[0,10] 1. K's (0, 10, p, i) holds as many: each p
-        # loads B′[0,10,p] and B′[1,10,p] and releases B[0,0,p] at i = 0 and B[1,0,p] at i = 1.
+        # Default call, one group: B is never stored, so the traffic at total_words is the compulsory floor: C 10
+        # and X 105 read once, K 9 stored once. updates is the prescribed work, B's 2·3·7·5 and K's 3·3·2·7.
+        # B's statement in (m, i, p, s) order: each B[i,m,p] is created at s = 0 and, read later by K in the group,
+        # stays, 14m + 7i + p + 1 of them at (m, i, p, s); each C[i,s] is loaded at (0, i, 0, s) and released at
+        # (2, i, 6, s), all ten for m = 1; each X[m,s,p] is loaded at (m, 0, p, s) and released at (m, 1, p, s),
+        # so at i = 0 the X words are those of a smaller p, all five, and of this p up to s, 5p + s + 1, and at
+        # i = 1 those of a larger p and of this p from s on, 35 − 5p − s. The most is at (2, 0, 6, 0): B[·,·<2,·] 28
+        # with B[0,2,·] 7, every C 10 and X[2,·,0..5] with X[2,0,6] 31, 76; it stays 76 to (2, 0, 6, 4), each step
+        # loading one X and releasing one C, and (2, 1, 0, 0) ties with 36 B, C[1,·] 5 and X[2,·,·] 35. K's
+        # statement reads B, all resident, and holds one K word from (m, n, 0, 0) to its store at (m, n, 6, 1): 43
+        # throughout.
+        p = ri_tk(2, 3, 5, 7)
+        inputs, outputs = ri_tk_reference(2, 3, 5, 7)
         retained = replay(p, inputs, p.total_words, trace_in_statement_order(p))
-        self.assertEqual(retained, Replay(outputs, reads=269, writes=33, peak=184, updates=672))
+        self.assertEqual(retained, Replay(outputs, reads=115, writes=9, peak=76, updates=336))
         self.assertEqual(retained.traffic, p.compulsory)
-        # Released between statements: B is stored at its last s and loaded back at its first n, so the traffic is
-        # the floor plus twice B's 42 words. B's group holds at most 46, at its load of X[1,4,6] before (m=1, i=0,
-        # p=6, s=4): X[1,*,*] 35, every C 10 and one B. The peak is first reached at the load of B[1,1,6], before
-        # K's (1, 0, 6, 1), the second m at its first n and last p: B[*,1,*] 14, every B′ 154 (each is read until
-        # m = 2), and K[1,0] 1; each K (1, n, p, i) with n ≥ 1 holds as many.
+        self.assertEqual((retained.resident_at_peak, retained.peak_at),
+                          (tuple(Word("B", (a, b, c)) for a in range(2) for b in range(3) for c in range(7) if b < 2 or a == 0)
+                           + tuple(Word("C", (a, s)) for a in range(2) for s in range(5))
+                           + tuple(Word("X", (2, s, c)) for s in range(5) for c in range(7) if c < 6 or s == 0),
+                           Point("B", (2, 0, 6, 0))))
+        # Released between statements: B's group stores each B word at its last s and releases it, holding the one
+        # being made, so its count is the C and X counts above plus one: 46, first reached at the load of X[1,4,6]
+        # before (1, 0, 6, 4), with X[1,·,·] 35, every C 10 and B[0,1,6]; (1, 1, 0, 0) ties. K's group loads each
+        # B[a,b,p] at its first touch (0, b, p, a) and holds it to its last (2, b, p, a): 14n + 2p + i + 1 B words
+        # at (m, n, p, i) for m < 2, every 42 from (0, 2, 6, 1) until the drops at m = 2. Its peak is 43, first
+        # reached at the load of B[1,2,6] before K's (0, 2, 6, 1), with K[0,2]. Reads: C 10 and X 105 in B's
+        # group, then B 42 in K's, 157. Writes: B 42 and K 9. The traffic is the floor plus twice B's 42 words.
         released = replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True))
-        self.assertEqual(released, Replay(outputs, reads=311, writes=75, peak=169, updates=672))
+        self.assertEqual(released, Replay(outputs, reads=157, writes=51, peak=46, updates=336))
         self.assertEqual(released.traffic, p.compulsory + 2 * p.tensors["B"].size)
-        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 269, 33, 184, 672))
+        self.assertEqual((released.resident_at_peak, released.peak_at),
+                          ((Word("B", (0, 1, 6)),) + tuple(Word("C", (a, s)) for a in range(2) for s in range(5))
+                           + tuple(Word("X", (1, s, c)) for s in range(5) for c in range(7)), Move("load", Word("X", (1, 4, 6)))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 115, 9, 76, 336))
 
 
 def syrk_reference(m, n):
@@ -256,7 +278,7 @@ class ControlTests(unittest.TestCase):
         # `msp,is->mpi` for `is,msp->imp`. A contraction is the operands' and the result's index sets, so the
         # declaration and its record state the same path.
         for control, declared in (("2mm", two_mm(2, 3, 5, 7)), ("chain", deinsum_chain(5, 3, 2, 7, 11)),
-                                  ("ritk", ri_tk(2, 3, 5, 7, 11))):
+                                  ("ritk", ri_tk(2, 3, 5, 7))):
             with self.subTest(control=control):
                 self.assertEqual([contraction(einsum) for einsum in recorded_path(control)],
                                  [contraction(einsum) for einsum in path(declared)])
@@ -283,7 +305,7 @@ class ControlTests(unittest.TestCase):
             ("two_mm", two_mm(2, 3, 5, 7), [("X",), ("C",), ("X", "C")]),
             ("three_mm", three_mm(2, 3, 4, 5, 7), [("X",), ("Y",), ("C",), ("X", "Y"), ("Y", "C"), ("X", "Y", "C")]),
             ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), [("X",), ("Y",), ("Z",), ("X", "Y"), ("Y", "Z"), ("X", "Y", "Z")]),
-            ("ri_tk", ri_tk(2, 3, 5, 7, 11), [("B",), ("K",), ("B", "K")]),
+            ("ri_tk", ri_tk(2, 3, 5, 7), [("B",), ("K",), ("B", "K")]),
             ("syrk", syrk(5, 3), [("C",)]),
         ]:
             fallback = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
@@ -305,7 +327,7 @@ class ControlTests(unittest.TestCase):
         # intermediate, so its count covers every trace under every rule: at X=8 a phase holds at most 8 of C's
         # 45 updates (A's two half weights sum to one, so the cap is 16/3 · sqrt(8/3), floored), 5 full phases
         # of 5 marks, 25 against the floor 24.
-        chains = [two_mm(2, 3, 5, 7), three_mm(2, 3, 4, 5, 7), deinsum_chain(5, 3, 2, 7, 11), ri_tk(2, 3, 5, 7, 11)]
+        chains = [two_mm(2, 3, 5, 7), three_mm(2, 3, 4, 5, 7), deinsum_chain(5, 3, 2, 7, 11), ri_tk(2, 3, 5, 7)]
         for p in chains:
             with self.subTest(control=tuple(p.statements), capacity=3):
                 report = analyze_io(p, 3)
@@ -317,17 +339,18 @@ class ControlTests(unittest.TestCase):
         # Under the strict rule every count covers every trace. At three words a phase of a statement under the
         # three half weights holds at most two updates at X=6, since (6/3)^(3/2) floors to 2, and each full
         # phase has X - S = 3 marks: C's 70 updates fill 34 phases, 102 marks less the 10 artificial charges
-        # for creating X or Y, 92 for two_mm and three_mm; K's 462 fill 230, 690 less 42 for B, 648 for ri_tk.
-        # No generated order of the chain fits three words: a box of Y or Z runs X's statement whole or in
-        # lines, and its shortest line holds four (J 1, K 2 and one X), so the chain is taken at four. At X=6
-        # two updates of Z's 385 fill 192 full phases of 2 marks, 384 less 35 for creating Y, 349, which no
-        # other budget exceeds. The fallback fits none of these capacities, so the candidate is the replayed
-        # trace the bound is compared with.
+        # for creating X or Y, 92 for two_mm and three_mm; RI-TK's B's 210 fill 104, 312 less 42 for creating B,
+        # 270, where K's 126 under its two half weights on B, which sum to one, fill 25 phases of five, 75 less
+        # 42, under the floor. No generated order of the chain fits three words: a box of Y or Z runs X's
+        # statement whole or in lines, and its shortest line holds four (J 1, K 2 and one X), so the chain is
+        # taken at four. At X=6 two updates of Z's 385 fill 192 full phases of 2 marks, 384 less 35 for
+        # creating Y, 349, which no other budget exceeds. The fallback fits none of these capacities, so the
+        # candidate is the replayed trace the bound is compared with.
         for name, p, capacity, statement, bound in [
             ("two_mm", two_mm(2, 3, 5, 7), 3, "C", 92),
             ("three_mm", three_mm(2, 3, 4, 5, 7), 3, "C", 92),
             ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), 4, "Z", 349),
-            ("ri_tk", ri_tk(2, 3, 5, 7, 11), 3, "K", 648),
+            ("ri_tk", ri_tk(2, 3, 5, 7), 3, "B", 270),
             ("syrk", syrk(5, 3), 3, "C", 25),
         ]:
             with self.subTest(control=name, capacity=capacity):
