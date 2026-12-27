@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from deinsum import (
-    Access, Candidate, Infeasible, Move, Point, Program, Replay, Statement, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
+    Access, Candidate, Infeasible, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain, fixed_tap_filter, replay, ri_tk,
     st1, symbolic_graph, symm, syrk, three_mm, trace_in_statement_order, two_mm,
 )
 

@@ -485,7 +485,7 @@ class GeneralStatementTest(unittest.TestCase):
         for inputs in ({"A": [3, 5]}, None):
             with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, r"nonresident operand: Point\(statement='s', indices=\(1,\)"):
                 replay(p, inputs, 2, released)
-        with self.assertRaisesRegex(ValueError, "out-of-order or repeated update: Point\(statement='s', indices=\(1,\)"):
+        with self.assertRaisesRegex(ValueError, r"out-of-order or repeated update: Point\(statement='s', indices=\(1,\)"):
             replay(p, {"A": [3, 5]}, 2, (move("load", "A", 1), Point("s", (1,))))
 
     def test_a_listed_output_updated_in_place_reads_the_input_value_at_its_first_step(self):
@@ -497,7 +497,7 @@ class GeneralStatementTest(unittest.TestCase):
         trace = (move("load", "A", 0), move("load", "s"), Point("s", (0,)), move("load", "A", 1), Point("s", (1,)), move("store", "s"))
         self.assertEqual(replay(p, {"A": [3, 5], "s": 100}, 3, trace), Replay({"s": 116}, reads=3, writes=1, peak=3, updates=2))
         without = tuple(op for op in trace if op != move("load", "s"))
-        with self.assertRaisesRegex(ValueError, "nonresident operand: Point\(statement='s', indices=\(0,\)"):
+        with self.assertRaisesRegex(ValueError, r"nonresident operand: Point\(statement='s', indices=\(0,\)"):
             replay(p, {"A": [3, 5], "s": 100}, 3, without)
 
     def test_an_intermediate_read_through_several_operands_is_held_or_stored_for_that_read(self):
