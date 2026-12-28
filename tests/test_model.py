@@ -778,6 +778,7 @@ class DomainRuleTests(unittest.TestCase):
         p = Program({"i": 5, "j": 5}, [strict], ("C",), shapes={"A": (5,)}, in_place=("C",))
         self.assertEqual((p.written("C"), len(list(p.points("C"))), [p.chain_length(Word("C", (i,))) for i in range(5)]),
                          ((range(0, 4),), 10, [4, 3, 2, 1, 0]))
+
     def test_a_declared_order_is_the_one_order_of_the_points_the_rules_and_a_points_indices(self):
         # With an order the domain axes, the loop order and Point.indices coincide; a rule is read against it, so a bound
         # may name an axis the default order would have put inside. Without one, nothing moves.

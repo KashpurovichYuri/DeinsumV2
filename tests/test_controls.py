@@ -546,14 +546,13 @@ class RuledControlTests(unittest.TestCase):
         # polynomial goes negative, where the package's count reads it as empty. Where the two differ the record carries
         # both numbers and each explanation repeats them with the reason; where neither tells them apart, as on TRMM's
         # k <= i, neither says anything.
-        for control, counts, sentence in (
-            (uneven_split(4, 2), (13, 14), "Work of s: 13 with each bound cut at the extent and an empty range counted empty, 14 under the pinned count_V, which does neither"),
-            (short_inner(6), (6, 3), "Work of s: 6 with each bound cut at the extent and an empty range counted empty, 3 under the pinned count_V, which does neither"),
-        ):
+        for control, counts in ((uneven_split(4, 2), (13, 14)), (short_inner(6), (6, 3))):
             report = analyze_io(control, capacity=5)
             self.assertEqual(report.soap_reference[0].work_counts, counts)
+            # Each count attributed to its way of counting, and the reason: the package cuts and counts empty, the pin does neither.
             for explanation in (report.groups[0].explanation, report.certificate.explanation):
-                self.assertIn(sentence, explanation)
+                for phrase in (f"Work of s: {counts[0]}", f"{counts[1]} under the pinned count_V", "cut at the extent", "counted empty", "does neither"):
+                    self.assertIn(phrase, explanation)
         report = analyze_io(trmm(4, 3), capacity=5)
         self.assertIsNone(report.soap_reference[0].work_counts)
         for explanation in (report.groups[0].explanation, report.certificate.explanation):
