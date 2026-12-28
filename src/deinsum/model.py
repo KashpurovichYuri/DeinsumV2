@@ -765,11 +765,11 @@ class Program:
             raise ValueError(f"{_spelled(access)} is no access of {name}: it declares "
                              f"{', '.join(_spelled(a) for a in self.statements[name].accesses)}")
         if (name, access) not in self._images:
-            if name in self.inputs:
-                self._read_addresses(name)  # Where the floor visits the array, this image counts by visiting too.
+            if access.name in self.inputs:
+                self._read_addresses(access.name)  # Where the floor visits the array, this image counts by visiting too.
             size = (self._ruled_image(name, access) if self.statements[name].bounds
                     else ImageSize(addresses=prod(len(indices) for indices in self._image(access)), formula=True))
-            self._images[name, access] = ImageSize(addresses=size.addresses, formula=size.formula and (name, access) not in self._visited.get(name, ()))
+            self._images[name, access] = ImageSize(addresses=size.addresses, formula=size.formula and (name, access) not in self._visited.get(access.name, ()))
         return self._images[name, access]
 
     def _ruled_image(self, name: str, access: Access) -> ImageSize:

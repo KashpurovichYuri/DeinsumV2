@@ -1324,6 +1324,25 @@ class RuledImageTests(unittest.TestCase):
         self.assertEqual((len(accesses), p.enumerated_images), (9, tuple(("a", access) for access in accesses)))
         self.assertEqual([p.image_size("a", access) for access in accesses], [ImageSize(addresses=6, formula=False)] * 9)
 
+    def test_a_visited_input_is_said_on_each_of_its_images_whatever_array_its_statement_writes(self):
+        # The same nine shifted reads of an input a, a[i,j+k] for k < 9, by a statement whose output is another array,
+        # s[j] += Σₖ a[i,j+k] over i < I-1, s fresh and again updated in place. a's nine groups still exceed the budget of
+        # terms, so its floor visits its addresses, and the visit is said on a's images: enumerated_images lists a's accesses
+        # and each reads formula=False, where looking up the statement's output said nothing and every image read
+        # formula=True. s's image stays a count, and the floor is the rule address by address: a's 22 addresses, s's 3
+        # stored and, in place, 3 more read at their first step.
+        shifted = tuple(Access("a", "ij", offsets=(0, k)) for k in range(9))
+        statement = Statement(output=Access("s", "j"), operands=(*shifted, Access("s", "j")), reduction="i",
+                              function=lambda *values: sum(values), bounds={"i": (0, "I-1")})
+        extents = {"i": 3, "j": 3}
+        for updated, floor in (((), 25), (("s",), 28)):
+            p = Program(extents, [statement], ("s",), in_place=updated, shapes={"a": (3, 11)})
+            with self.subTest(in_place=updated):
+                self.assertEqual(p.enumerated_images, tuple(("s", access) for access in shifted))
+                self.assertEqual([p.image_size("s", access) for access in shifted], [ImageSize(addresses=6, formula=False)] * 9)
+                self.assertEqual(p.image_size("s", statement.output), ImageSize(addresses=3, formula=True))
+                self.assertEqual((p.compulsory, floor_by_rule({"s": statement}, extents, ("s",), updated, {"a": (3, 11)})), (floor, floor))
+
     def test_a_triangular_syrk_reads_its_matrix_once_through_two_accesses(self):
         # C[i,j] += A[i,k]·A[j,k] over j <= i, C updated in place: each access of A covers the whole square, i being free to
         # take max(j, k), so their union is A once, N², found by inclusion and exclusion over the two images and their
