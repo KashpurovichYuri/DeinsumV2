@@ -11,15 +11,15 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** implemented, reviewed on both axes, the findings fixed and reviewed again; it waits for one confirmation read (below)
+**Status:** closed on 2026-12-28 at `cf1ddc2`, after a review on both axes of each round, a review of the fixes and one confirmation read. Round one `c99e2eb..112b146`, round two `112b146..356f9b2`, the fixes `3847924..67f36c2`, the tidy round `1023862` and `b3218e7`, the last corrections `cf1ddc2`; 529 tests in 184 seconds (below)
 
-- [ ] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
-- [ ] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
-- [ ] Controls of the boundary: the triangular sum `s[i] = Σ_{j≤i} a[i,j]·b[j]`, work `N(N+1)/2`; the uneven split `j < i + w` with `w` an extent, work `Σᵢ min(i+w, N)`; an empty inner domain, `j < i − 2`, whose first addresses have a chain of no updates, keep version 0 and are still stored as outputs; and a window, the three-tap filter `O[i] = k₋₁·I[i−1] + k₀·I[i] + k₁·I[i+1]` for `0 < i < N − 1`, where the rule is what keeps every access inside `I` and the same accesses without it are refused.
-- [ ] The size of an access's image over the domain, exactly: for a rectangular access the extent per dimension, and for a ruled domain the count of distinct addresses read, as `N(N+1)/2` for the triangle `k < i` of a dense array, by a formula in the extents wherever the affine structure gives one and by enumeration where none is found, which is then said. The compulsory floor sums images, so a program reading a triangle of a dense array is not charged the whole array; compared with enumeration on the controls.
-- [ ] Nothing above visits an update to answer: `work_of`, `reduction_step` and `producer` return at extents of a thousand as fast as at four, and `points` yields lazily; a test shows it.
-- [ ] `analyze_io` on each control returns the compulsory floor and a reason naming the ruled domain for the capacity term.
-- [ ] Every existing test passes unchanged; the three module commands print the same numbers.
+- [x] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
+- [x] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
+- [x] Controls of the boundary: the triangular sum `s[i] = Σ_{j≤i} a[i,j]·b[j]`, work `N(N+1)/2`; the uneven split `j < i + w` with `w` an extent, work `Σᵢ min(i+w, N)`; an empty inner domain, `j < i − 2`, whose first addresses have a chain of no updates, keep version 0 and remain outputs at their input value, never stored (the first text said "stored", which the code contradicts; corrected on the confirmation read); and a window, the three-tap filter `O[i] = k₋₁·I[i−1] + k₀·I[i] + k₁·I[i+1]` for `0 < i < N − 1`, where the rule is what keeps every access inside `I` and the same accesses without it are refused.
+- [x] The size of an access's image over the domain, exactly: for a rectangular access the extent per dimension, and for a ruled domain the count of distinct addresses read, as `N(N+1)/2` for the triangle `k < i` of a dense array, by a formula in the extents wherever the affine structure gives one and by enumeration where none is found, which is then said. The compulsory floor sums images, so a program reading a triangle of a dense array is not charged the whole array; compared with enumeration on the controls.
+- [x] Nothing above visits an update to answer: `work_of`, `reduction_step` and `producer` return at extents of a thousand as fast as at four, and `points` yields lazily; a test shows it.
+- [x] `analyze_io` on each control returns the compulsory floor and a reason naming the ruled domain for the capacity term.
+- [x] Every existing test passes unchanged; the three module commands print the same numbers.
 
 ## Reading of the pin before implementation, 2026-12-27
 
@@ -457,8 +457,38 @@ array through another access raises on statement order and on the report, 116 of
 logarithmically in the extent, 2.3 milliseconds at a thousand against a hundredth on the digit
 path, now a sentence in `producer`'s docstring, the at-a-thousand tests covering the digit path.
 
-**The tidy round**, `1023862..b3218e7`: `1023862` the visit said on the access's array, with a test
+**The tidy round**, the two commits `1023862` and `b3218e7`: `1023862` the visit said on the access's array, with a test
 on an input read through nine shifts that fails on the package before it; `b3218e7` the dead local,
 the shadowing names, the shapes declared once, the names the reviews listed. 529 tests in 181
 seconds; the module commands byte-identical. One commit body that cited counts is reworded by the
 rebase that left these hashes.
+
+## Confirmation read and closure, 2026-12-28
+
+A fresh read-only reader against the final tree, every command under a timeout. **All seven
+checkboxes confirmed by probe**: 25 refusals each naming its rule and the repeated terms accepted;
+TRMM at four sizes against plain loops; the boundary controls; the image of every access of every
+control equal to enumeration, TRMM's triangle by formula, a refused projection by enumeration and
+listed, `trmm(1000,1)` charged for what it reads; fifty answers of the chain's queries at four and
+at a thousand; the report on each control; the suite and the module commands against the base.
+**The record true**: the five controls' numbers, `trmm(1000,1000)` in 17 milliseconds and half a
+millisecond, `work_counts`, the nine-shift visit said, the search path's logarithmic cost, the
+refusal's walk, and a census of the reader's own, 1,700 accepted random programs and 45,623
+operations, with no raise outside the two recorded classes that are tickets 05's and 07's, and
+every count equal to plain loops. **The spec's rows true** of the code, with one refusal the row
+lists and this tree does not raise, a same-statement read whose producer follows it, which is
+ticket 05's row; and one testing clause ahead of the tests, random declarations asked to answer
+from the report, which rests on the reviewers' and the reader's probes until ticket 07's census
+program.
+
+**What it left, and its disposition.** The README said the short inner's unwritten addresses were
+"still stored as output"; they are outputs at their input value and never stored, as the code, the
+spec's decision and the kernel's docstring say: corrected in `cf1ddc2`, with the same word in this
+ticket's third checkbox, in ticket 05's line on an output with offsets, and in the spec's testing
+decision. The comment on the terms cap understated a measured ratio; it now gives it as measured on
+one shape, seventy-odd times by the reader and sixty-odd by the implementer, the terms doubling
+with each group. One test asserted a whole sentence; it asserts its phrases. Five record commits
+had subjects over fifty characters, mine, and one code body cited counts: reworded by the rebase
+that follows this record. Noticed and not this ticket's: at a capacity no trace fits, the report's
+lower bound is its strongest phase count, above the floor, as the base answers too, for ticket 07
+to judge; and a sibling test still asserts the whole work sentence, for ticket 07's list.
