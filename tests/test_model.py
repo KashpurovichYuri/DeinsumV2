@@ -1389,3 +1389,21 @@ class RuledImageTests(unittest.TestCase):
         self.assertEqual([p.image_size("out", access) for access in statement.accesses], [ImageSize(9, True), ImageSize(4, False), ImageSize(3, True)])
         self.assertEqual(p.enumerated_images, (("out", Access("b", "s")),))
         self.assertEqual(Program({"p": 2, "o": 2, "s": 2}, [statement], ("out",), in_place=("out",)).enumerated_images, ())
+
+    def test_an_enumerated_image_runs_over_its_accesss_array_not_the_statements_output(self):
+        # The refused projection of b[s] with b of ten words behind a four-word output: the enumeration keeps each address
+        # of b's own array that a point selects, all ten here since s runs to its extent, where the output's shape cut the
+        # count to four. A scalar output, of no shape to index, raised instead of answering; its rank-one operand is sized
+        # too. Each image equals the addresses the statement's points select through the access.
+        for output, reduction, images in (
+            (Access("out", "p"), "os", [ImageSize(10, True), ImageSize(10, False), ImageSize(4, True), ImageSize(4, True)]),
+            (Access("out", ""), "pos", [ImageSize(10, True), ImageSize(10, False), ImageSize(1, True), ImageSize(1, True)]),
+        ):
+            statement = Statement(output=output, operands=(Access("a", "po"), Access("b", "s"), output), reduction=reduction,
+                                  function=lambda *values: sum(values), bounds={"s": ("p+o-2", "S"), "o": ("p", "O")})
+            p = Program({"p": 4, "o": 4, "s": 10}, [statement], ("out",), in_place=("out",))
+            with self.subTest(output=output.axes):
+                self.assertEqual([p.image_size("out", access) for access in statement.accesses], images)
+                self.assertEqual(p.enumerated_images, (("out", Access("b", "s")),))
+                self.assertEqual([size.addresses for size in images],
+                                 [len({p.words(q)[position] for q in p.points("out")}) for position in range(len(statement.accesses))])

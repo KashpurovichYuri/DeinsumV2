@@ -739,7 +739,7 @@ class Program:
             projected = projection(rule, sorted(rule.loop_order.index(axis) for axis in access.axes), name=name)
             return ImageSize(0 if projected is None else count(projected), True)
         except ValueError:
-            return ImageSize(sum(self._selects(rule, access, address) for address in product(*self._address_ranges(name, access, self.tensors[name].shape))), False)
+            return ImageSize(sum(self._selects(rule, access, address) for address in product(*self._address_ranges(name, access, self.tensors[access.name].shape))), False)
 
     @property
     def enumerated_images(self) -> tuple[tuple[str, Access], ...]:
