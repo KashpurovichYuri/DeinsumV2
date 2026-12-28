@@ -1,13 +1,14 @@
 """Check residence, ordered value flow, final stores and value versions through replay."""
 
 from dataclasses import replace
+from random import Random
 import unittest
 
 from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
     trace_in_statement_order,
 )
-from tests.declarations import entries, rank_one_in_place, read_then_update_in_place, triangular_product
+from tests.declarations import entries, random_bound, rank_one_in_place, read_then_update_in_place, triangular_product
 
 
 def move(action, array, *indices):
@@ -656,3 +657,52 @@ class RuledReplayTests(unittest.TestCase):
         order = list(p.points("C"))
         with self.assertRaisesRegex(ValueError, "unfinished program: Word\\(array='C', indices=\\(1, 0\\)\\)"):
             replay(p, None, p.total_words, emit_moves_for_grouped_updates(p, [order[:3] + order[4:]]))
+
+    def test_statement_order_replays_a_chain_that_an_output_axis_cuts_with_values_against_plain_loops(self):
+        # The reduction outermost and the output axis inside it, bounded by it: s[i] = Σ_{k>=i} a[k,i]·b[k], and a band,
+        # y[i] = Σ_{|k-i|<W} a[k,i]·b[k]. Statement order runs each address's steps in loop order and the outputs are the
+        # plain loops' over the same nests; one group reads each input address once and stores each output once, the
+        # floor: a's 10 and b's 4 against s's 4, then a's 16 and b's 6 against y's 6.
+        triangle = Statement(Access("a", "ki"), Access("b", "k"), Access("s", "i"), "k", order="ki", bounds={"i": (0, "k+1")})
+        band = Statement(Access("a", "ki"), Access("b", "k"), Access("y", "i"), "k", order="ki", bounds={"i": ("k-W", "k+W+1")})
+        a4, b4 = entries((4, 4), 1), entries((4,), 2)
+        a6, b6 = entries((6, 6), 1), entries((6,), 2)
+        for p, inputs, outputs, counted in (
+            (Program({"k": 4, "i": 4}, [triangle], ("s",)), {"a": a4, "b": b4}, {"s": [sum(a4[k][i] * b4[k] for k in range(i, 4)) for i in range(4)]}, (14, 4, 5)),
+            (Program({"k": 6, "i": 6, "w": 1}, [band], ("y",)), {"a": a6, "b": b6}, {"y": [sum(a6[k][i] * b6[k] for k in range(6) if abs(k - i) < 2) for i in range(6)]}, (22, 6, 4)),
+        ):
+            with self.subTest(bounds=p.statements[p.outputs[0]].bounds):
+                run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+                self.assertEqual((run.outputs, run.updates, (run.reads, run.writes, run.peak)), (outputs, p.work, counted))
+                self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, *counted, p.work))
+
+    def test_statement_order_replays_every_accepted_random_declaration_without_raising(self):
+        # A census over random tiny declarations: one ruled statement over two to four axes, its output axes and
+        # reduction axes split at random, its loop order a random permutation, which may put an output axis inside a
+        # chain axis, its bounds random, its output fresh or updated in place, and half the time a rectangular reader
+        # of the output after it. Statement order is the canonical order of every accepted declaration, so each one's
+        # replays without values and raises nothing: every update once, the traffic at least the floor. A declaration
+        # is refused at construction, by a rule that cannot be ordered or a fresh output an address of which no update
+        # writes, and nothing is claimed of it.
+        random = Random(31)
+        accepted = 0
+        while accepted < 200:
+            axes = "ijkl"[:random.randint(2, 4)]
+            free = "".join(axis for axis in axes if random.random() < 0.6) or axes[0]
+            reduction = "".join(axis for axis in axes if axis not in free)
+            order = list(axes)
+            random.shuffle(order)
+            order = "".join(order)
+            bounds = {axis: tuple(random_bound(random, order[:position], order) for _ in range(2)) for position, axis in enumerate(order) if random.random() < 0.7}
+            statements = [Statement(Access("a", free), Access("b", free), Access("s", free), reduction, order=order, bounds=bounds)]
+            if random.random() < 0.5:
+                statements.append(Statement(Access("s", free), Access("c", ""), Access("t", free), ""))
+            in_place = ("s",) if random.random() < 0.5 else ()
+            try:
+                p = Program({axis: random.randint(1, 3) for axis in axes}, statements, tuple(s.output.name for s in statements), in_place=in_place)
+            except ValueError:
+                continue
+            accepted += 1
+            with self.subTest(order=order, bounds=bounds, in_place=bool(in_place), readers=len(statements) - 1):
+                run = replay(p, None, p.total_words, trace_in_statement_order(p))
+                self.assertEqual((run.updates, run.traffic >= p.compulsory), (p.work, True))

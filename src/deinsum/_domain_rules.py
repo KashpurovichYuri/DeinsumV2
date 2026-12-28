@@ -14,10 +14,10 @@ one inclusive inequality, spelled as declared for messages; a ``Rule`` is a
 statement's domain, and decides membership and each axis's bounding interval.
 ``model`` imports this module for a statement's domain and for the helpers
 that build bounds on it, as the points of a domain in loop order, an axis
-held at a coordinate, a chain axis read as a box; the modules that count a
-domain and project it onto selected axes build their systems of the same
-``Affine``, ``Bound`` and ``Rule``. The helpers that need a count, the least
-and the greatest coordinate an axis takes, sit in the counting module.
+held at coordinates, as a chain, a step or a fibre holds them; the modules
+that count a domain and project it onto selected axes build their systems of
+the same ``Affine``, ``Bound`` and ``Rule``. The helpers that need a count, the
+least and the greatest coordinate an axis takes, sit in the counting module.
 
 >>> from deinsum._domain_rules import parse_rule
 >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
@@ -31,7 +31,6 @@ ValueError: not a loop nest: 'k', the lower bound of i in C, names k, an axis in
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from math import prod
 
 DIGITS = "0123456789"  # The characters a bound reads as an integer; a digit of another script, as a superscript, is no term.
 
@@ -277,24 +276,21 @@ def fix(lower: list[tuple[int, Bound]], upper: list[tuple[int, Bound]], rule: Ru
     upper.append((position, constant(rule, axis, value)))
 
 
-def chain_box(rule: Rule, values: Mapping[str, int], chain: str, index: int) -> tuple[int, int, int] | None:
-    """Give, for the chain axis at ``index`` of ``chain`` read at ``values``, its least and greatest coordinate and the number of points the chain axes inside it take at each of its values, where their bounds name no chain axis from this one in; ``None`` where one does.
+def holding(rule: Rule, lower: Sequence[tuple[int, Bound]], upper: Sequence[tuple[int, Bound]]) -> Rule:
+    """Give the rule with each further lower and upper bound added to its axis, as a chain, a step or a fibre holds axes at coordinates.
 
-    The chain's points before a coordinate of the axis are then that
-    coordinate's distance from the least times the third number, and a
-    step is undone by a division, where otherwise each is a count.
+    >>> rule = parse_rule("C", "ijk", "ijk", {"i": 3, "j": 2, "k": 3}, (("k", (0, "i+1")),))
+    >>> held = holding(rule, [(0, constant(rule, "i", 1))], [(0, constant(rule, "i", 1)), (2, constant(rule, "k", 0))])
+    >>> held.intervals, [bound.text for bound in held.upper[2]]
+    (((1, 1), (0, 1), (0, 0)), ['k < 3', 'k < i+1', 'k = 0'])
     """
-    axis = chain[index]
-    inside = chain[index + 1:]
-    position = rule.loop_order.index(axis)
-    inner = [rule.loop_order.index(c) for c in inside]
-    if any(bound.value.terms[p] for c in inner for bound in (*rule.lower[c], *rule.upper[c]) for p in (position, *inner)):
-        return None
-    coordinates = [values.get(a, 0) for a in rule.loop_order]  # A chain axis inside the one at ``index`` has no coordinate yet.
-    least, _ = clipped(rule, position, coordinates)
-    _, greatest = clipped(rule, position, coordinates)
-    points = prod(max(0, clipped(rule, c, coordinates)[1] - clipped(rule, c, coordinates)[0] + 1) for c in inner)
-    return least, greatest, points
+    lows = [list(bounds) for bounds in rule.lower]
+    highs = [list(bounds) for bounds in rule.upper]
+    for position, bound in lower:
+        lows[position].append(bound)
+    for position, bound in upper:
+        highs[position].append(bound)
+    return Rule(rule.name, rule.loop_order, rule.extents, tuple(tuple(b) for b in lows), tuple(tuple(b) for b in highs), intervals(lows, highs, rule.extents), rule.declared)
 
 
 def intervals(

@@ -33,8 +33,8 @@ from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 from ._domain_count import Budget, count, reaches
-from ._domain_image import concatenate, projection
-from ._domain_rules import chain_box, clipped, constant, fix, fixing, nested_points, parse_rule, unclipped
+from ._domain_image import concatenate, projection, range_of
+from ._domain_rules import clipped, constant, fix, fixing, holding, nested_points, parse_rule, unclipped
 
 
 @dataclass(frozen=True)
@@ -595,6 +595,7 @@ class Program:
         self._common_chain_length = {name: prod(self.extents[axis] for axis in chain) for name, chain in self._chain_order.items() if not self.statements[name].bounds}
         self._reaches = MappingProxyType({name: MappingProxyType(axes) for name, axes in self._reaches.items()})
         self._chain_lengths: dict[Word, int] = {}  # The length of each address's chain over a ruled domain, as it is asked for.
+        self._products: dict[Word, tuple[range, ...] | None] = {}  # Per ruled address the ranges of its chain's axes where the chain is their product, as it is asked for.
         self._steps: dict[Point, int] = {}  # The position of each update in its chain, as it is asked for.
         self._words: dict[Point, tuple[Word, ...]] = {}  # The addresses of each update of a ruled statement, as they are asked for.
         self._produced: dict[tuple[Word, int], Point] = {}  # The update of each ruled chain at each step, as it is asked for.
@@ -1139,9 +1140,13 @@ class Program:
         The address is read back through the output access, its offsets
         taken off, so an address no point of the statement writes has none.
         Over a rectangular domain the step is undone by divisions in the
-        chain's order; over a ruled one each reduction axis is read off the
-        chain's box, or found by a binary search on the count of the chain's
-        points before it where the chain's bounds depend on its own axes.
+        chain's order; over a ruled one the chain is the statement's domain
+        with the output's coordinates held, and where that is a product of
+        one range per reduction axis, as TRMM's and LU's chains are, the
+        step is undone by divisions on those ranges, found once per address
+        by elimination; any other chain, a triangle in two reduction axes,
+        is searched on the count of its points before each coordinate. Each
+        answer visits no update.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> p = Program({"i": 2, "j": 3, "k": 5}, [h], ("h",))
@@ -1201,8 +1206,31 @@ class Program:
             step, coords[a] = divmod(step, self.extents[a])
         return Point(word.array, tuple(coords[a] for a in self.axes[word.array]))
 
+    def _product_ranges(self, word: Word) -> tuple[range, ...] | None:
+        """Give per chain axis, in loop order, the coordinates it takes over an address's chain where that chain is the product of these ranges, and ``None`` where it is not.
+
+        The chain is the statement's domain with the output's coordinates
+        held, and each range is the projection of that domain onto one chain
+        axis, by elimination; the chain is the product of the ranges exactly
+        when its count is their product's size, which decides it. A step of
+        such a chain is read as digits, the innermost axis least significant,
+        and a producer undoes that; a chain of any other shape, a triangle in
+        two reduction axes, is searched on the count. Each address is asked once.
+        """
+        if word not in self._products:
+            rule = self._rules[word.array]
+            coords = self._output_coordinates(self.statements[word.array].output, word)
+            held = holding(rule, *fixing(rule, coords))
+            try:
+                ranges = tuple(range_of(held, rule.loop_order.index(axis)) for axis in self._chain_order[word.array])
+            except ValueError:  # The elimination is refused: the chain is searched instead.
+                ranges = None
+            product = None if ranges is None or None in ranges else tuple(ranges)
+            self._products[word] = None if product is None or prod(map(len, product)) != self.chain_length(word) else product
+        return self._products[word]
+
     def _produce(self, word: Word, step: int, coords: dict[str, int], chain: str) -> Point:
-        """Find the update of a ruled chain at a step: each reduction axis in turn is the least coordinate at which the count of the chain's points before it passes the step, read off a box (``chain_box``) where the chain is one and found by a binary search on the count otherwise."""
+        """Find the update of a ruled chain at a step: each reduction axis in turn is a digit of the step where the chain is a product of its axes' ranges (``_product_ranges``), and otherwise the least coordinate at which the count of the chain's points before it passes the step, by a binary search on that count."""
         rule = self._rules[word.array]
         size = self.chain_length(word)
         if not size:
@@ -1211,17 +1239,18 @@ class Program:
             step = size - 1
         if not 0 <= step < size:
             raise ValueError("reduction step outside domain")
+        product = self._product_ranges(word)
         lower, upper = fixing(rule, coords)
         remaining = step
         for index, a in enumerate(chain):
-            position = rule.loop_order.index(a)
-            # The bounds of the axis name the axes outside it, which all have their coordinate by now.
-            box = chain_box(rule, coords, chain, index)
-            if box is not None:
-                least, _, inside = box
-                coords[a] = least + remaining // inside
+            if product is not None:
+                inside = prod(len(r) for r in product[index + 1:])  # The chain's points at each value of the axis.
+                coords[a] = product[index].start + remaining // inside
                 remaining %= inside
             else:
+                position = rule.loop_order.index(a)
+                # The bounds of the axis name the axes outside it, which all have their coordinate by now; the chain's points
+                # before a coordinate of the axis are the count of the domain with it held above, which grows with the coordinate.
                 least, greatest = clipped(rule, position, [coords.get(axis, 0) for axis in rule.loop_order])
                 while least < greatest:
                     middle = (least + greatest) // 2
@@ -1279,10 +1308,13 @@ class Program:
         """Return the zero-based position of an update in its address's chain of versions, in loop order.
 
         Over a rectangular domain the position is read off the reduction
-        coordinates as digits. Over a ruled one it is the sum, over each
-        reduction axis, of the chain's points whose coordinate on that axis
-        is below the update's, the axes outside it in the chain fixed to the
-        update's: each a count in closed form.
+        coordinates as digits. Over a ruled one the chain is the domain with
+        the output's coordinates held: where it is a product of one range
+        per reduction axis the position is read off those ranges as digits,
+        the innermost axis least significant, and otherwise it is the sum,
+        over each reduction axis, of the chain's points whose coordinate on
+        that axis is below the update's, each a count in closed form. Each
+        answer visits no update.
 
         >>> s = Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ji")
         >>> Program({"i": 2, "j": 3}, [s], ("s",)).reduction_step(Point("s", (0, 2)))
@@ -1303,17 +1335,16 @@ class Program:
         if point in self._steps:
             return self._steps[point]
         step = 0
-        self.words(point)  # The position is that of an update of the domain.
+        words = self.words(point)  # The position is that of an update of the domain.
         coordinates = dict(zip(rule.loop_order, self._loop_coordinates(point), strict=True))
         coords = {axis: coordinates[axis] for axis in self.statements[name].output.axes}
+        product = self._product_ranges(words[-1])
         lower, upper = fixing(rule, coords)
         for index, a in enumerate(chain):
-            position = rule.loop_order.index(a)
-            box = chain_box(rule, coordinates, chain, index)
-            if box is not None:
-                step += (coordinates[a] - box[0]) * box[2]
+            if product is not None:
+                step += (coordinates[a] - product[index].start) * prod(len(r) for r in product[index + 1:])
             elif coordinates[a]:
-                step += count(rule, lower, [*upper, (position, constant(rule, a, coordinates[a] - 1))])
+                step += count(rule, lower, [*upper, (rule.loop_order.index(a), constant(rule, a, coordinates[a] - 1))])
             fix(lower, upper, rule, a, coordinates[a])
         self._steps[point] = step
         return step

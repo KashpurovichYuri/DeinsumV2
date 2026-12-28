@@ -9,11 +9,11 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, ImageSize, Point, Program, Statement, Word, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
+    Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
     fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
-from tests.declarations import rank_one_in_place, read_then_update_in_place
+from tests.declarations import nest_points, random_bound, rank_one_in_place, read_then_update_in_place
 
 
 class DeclarationTests(unittest.TestCase):
@@ -828,31 +828,10 @@ def bare(axes, extents, bounds=None):
     return Program(extents, [Statement(Access("a", ""), Access("b", ""), Access("s", ""), axes, order=axes, bounds=bounds)], ("s",), in_place=("s",))
 
 
-def term_value(bound, coordinates, extents):
-    """Evaluate a declared bound by plain arithmetic: a sum of signed axes, of extents spelled in uppercase and of integers."""
-    if type(bound) is int:
-        return bound
-    return sum((-1 if term[0] == "-" else 1) * (extents[term[-1].lower()] if term[-1].isupper() else coordinates[term[-1]] if term[-1].islower() else int(term.lstrip("+-")))
-               for term in re.findall(r"[+-]?[^+-]+", bound))
-
-
-def nest_points(axes, extents, bounds):
-    """List the points of a nest by plain loops, each axis from its lower to its upper bound as declared, cut to its extent."""
-    points = []
-
-    def loop(level, coordinates):
-        """Run the axis at ``level`` over its clipped range and the axes inside it."""
-        if level == len(axes):
-            points.append(tuple(coordinates[axis] for axis in axes))
-            return
-        axis = axes[level]
-        lower, upper = bounds.get(axis, (0, extents[axis]))
-        for value in range(max(0, term_value(lower, coordinates, extents)), min(term_value(upper, coordinates, extents), extents[axis])):
-            coordinates[axis] = value
-            loop(level + 1, coordinates)
-
-    loop(0, {})
-    return points
+def trailing_square(n):
+    """Declare the trailing square's product in place, U[i,j] = Σₖ A[i,k]·A[k,j] over i, j > k, in LU's nest kij: the output axes are bounded by the chain axis."""
+    update = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+    return Program({"i": n, "j": n, "k": n}, [update], ("U",), in_place=("U",))
 
 
 def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
@@ -892,17 +871,6 @@ def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
 def selected_address(point, axes, access):
     """Give the address an access selects at a point over ``axes``: each selected coordinate with its offset added."""
     return tuple(point[axes.index(axis)] + offset for axis, offset in zip(access.axes, access.offsets))
-
-
-def random_bound(random, outer, axes):
-    """Spell a random bound: signed outer axes, an extent of any axis and a constant that often falls outside the extent's range."""
-    parts = [sign + axis for axis in outer if random.random() < 0.4 and (sign := random.choice("+-"))]
-    if random.random() < 0.3:
-        parts.append(random.choice("+-") + random.choice(axes).upper())
-    constant = random.randint(-3, 5)
-    if constant or not parts:
-        parts.append("+" + str(constant) if constant >= 0 else str(constant))
-    return "".join(parts).lstrip("+")
 
 
 class RuledWorkTests(unittest.TestCase):
@@ -1071,6 +1039,127 @@ class RuledChainTests(unittest.TestCase):
         rows = Statement(Access("a", "ik"), Access("b", "kj"), Access("C", "ij"), "k", bounds={"i": (0, "I-1")})
         with self.assertRaisesRegex(ValueError, r"no update of C writes C\[2,0\]"):
             Program({"i": 3, "j": 3, "k": 3}, [rows], ("C",))
+
+    def test_an_output_axis_inside_a_chain_axis_and_bounded_by_it_cuts_that_chain_at_the_address(self):
+        # The reduction outermost and the output axis inside it, bounded by it: s[i] = Σ_{k>=i} a[k,i]·b[k] is TRMM's
+        # triangle with its nest turned inside out, and a band, y[i] = Σ_{|k-i|<W} a[k,i]·b[k]. Fixing i at the address
+        # cuts k's range, so k's own range would start every chain of the triangle at k = 0 and end it at K-1, four
+        # steps where s[1] has three. Each chain is the points of the nest, by plain loops, at the address; every step
+        # and producer are read from the domain. The report answers on both shapes: a candidate and a fallback, each
+        # replays every update once and at least the floor.
+        triangle = Statement(Access("a", "ki"), Access("b", "k"), Access("s", "i"), "k", order="ki", bounds={"i": (0, "k+1")})
+        band = Statement(Access("a", "ki"), Access("b", "k"), Access("y", "i"), "k", order="ki", bounds={"i": ("k-W", "k+W+1")})
+        for p, lengths in ((Program({"k": 4, "i": 4}, [triangle], ("s",)), [4, 3, 2, 1]), (Program({"k": 6, "i": 6, "w": 1}, [band], ("y",)), [2, 3, 3, 3, 3, 2])):
+            output = p.outputs[0]
+            with self.subTest(bounds=p.statements[output].bounds):
+                points = nest_points("ki", dict(p.extents), dict(p.statements[output].bounds))
+                self.assertEqual(list(p.points(output)), [Point(output, q) for q in points])
+                chains = {}
+                for k, i in points:
+                    chains.setdefault(i, []).append(Point(output, (k, i)))
+                self.assertEqual([len(chains[i]) for i in range(p.extents["i"])], lengths)
+                for i in range(p.extents["i"]):
+                    chain = chains[i]
+                    self.assertEqual([p.chain_length(Word(output, (i,))), p.producer(Word(output, (i,)))], [len(chain), chain[-1]], i)
+                    self.assertEqual([p.reduction_step(q) for q in chain], list(range(len(chain))), i)
+                    self.assertEqual([p.producer(Word(output, (i,)), step) for step in range(len(chain))], chain, i)
+                report = analyze_io(p, p.total_words)
+                self.assertIsInstance(report.candidate(), Candidate)
+                self.assertIsInstance(report.fallback, (Candidate, Miss))
+                for trace in (report.candidate_trace(), trace_in_statement_order(p)):
+                    run = replay(p, None, p.total_words, trace, report.recomputation)
+                    self.assertEqual((run.updates, run.traffic >= p.compulsory), (p.work, True))
+
+    def test_an_address_whose_output_coordinates_break_an_output_axiss_own_bounds_has_no_update(self):
+        # C[i,j] = Σₖ A[i,k]·B[k,j] over j <= i, C updated in place: the rule bounds j, an output axis, by i, another one,
+        # so every written address has the whole reduction for its chain and reads each step as a digit of k, while C[i,j]
+        # with j > i, which no point of the domain selects, keeps its input value: a chain of no update and no producer.
+        triangle = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"j": (0, "i+1")})
+        p = Program({"i": 3, "j": 3, "k": 2}, [triangle], ("C",), in_place=("C",))
+        self.assertEqual([[p.chain_length(Word("C", (i, j))) for j in range(3)] for i in range(3)], [[2, 0, 0], [2, 2, 0], [2, 2, 2]])
+        with self.assertRaisesRegex(ValueError, r"no update of C writes C\[0,1\]"):
+            p.producer(Word("C", (0, 1)), 0)
+        for i in range(3):
+            self.assertEqual([(p.reduction_step(Point("C", (i, i, k))), p.producer(Word("C", (i, i)), k)) for k in range(2)],
+                             [(k, Point("C", (i, i, k))) for k in range(2)])
+        self.assertEqual(p.sources(Point("C", (0, 0, 1))), (Word("A", (0, 1)), Word("B", (1, 0)), Point("C", (0, 0, 0))))
+        self.assertEqual(p.sources(Point("C", (0, 0, 0)))[-1], Word("C", (0, 0)))  # The first step reads the input value.
+
+    def test_on_random_nests_whose_output_axes_lie_inside_chain_axes_every_chain_step_and_producer_equal_plain_loops(self):
+        # A declared order may put an output axis inside a chain axis, and a bound of that output axis may name the chain
+        # axis, so an address's fixed coordinates cut the chain: TRMM's and LU's shapes, randomized over two to four axes,
+        # one or two output axes, one or two reduction axes and random bounds, half the two-axis chains triangular, an
+        # inner chain axis bounded by the outer one. The independent reference lists the nest by plain loops and groups
+        # its points by output address, in loop order: each address's chain, every step in it and its producer. A rule
+        # the summation cannot order is refused, and nothing is claimed of it.
+        random = Random(29)
+        chains = triangular = cut = 0
+        while chains < 300:
+            free, reduction = "ij"[:random.randint(1, 2)], "kl"[:random.randint(1, 2)]
+            order = list(free + reduction)
+            random.shuffle(order)
+            if not any(order.index(f) > order.index(c) for f in free for c in reduction):
+                continue  # Some output axis lies inside a chain axis.
+            order = "".join(order)
+            extents = {axis: random.randint(1, 4) for axis in order}
+            bounds = {axis: tuple(random_bound(random, order[:position], order) for _ in range(2)) for position, axis in enumerate(order) if random.random() < 0.8}
+            in_chain = [axis for axis in order if axis in reduction]
+            if len(in_chain) > 1 and random.random() < 0.6:
+                bounds[in_chain[1]] = random.choice(((0, f"{in_chain[0]}+1"), (in_chain[0], "I"), ("0", f"{in_chain[0]}-1")))
+            statement = Statement(Access("a", ""), Access("b", ""), Access("s", free), reduction, order=order, bounds=bounds)
+            try:
+                p = Program(extents, [statement], ("s",), in_place=("s",))
+            except ValueError as error:
+                self.assertRegex(str(error), r"cannot (order the bounds|count s)", (order, extents, bounds))
+                continue
+            with self.subTest(order=order, extents=extents, bounds=bounds):
+                grouped = {}
+                for q in nest_points(order, extents, bounds):
+                    grouped.setdefault(tuple(q[order.index(f)] for f in free), []).append(Point("s", q))
+                for address in product(*(range(extents[f]) for f in free)):
+                    chain = grouped.get(address, [])
+                    word = Word("s", address)
+                    self.assertEqual(p.chain_length(word), len(chain), address)
+                    self.assertEqual([p.reduction_step(q) for q in chain], list(range(len(chain))), address)
+                    self.assertEqual([p.producer(word, step) for step in range(len(chain))], chain, address)
+                chains += len(grouped)
+                triangular += any(other in str(bound) for c in in_chain for bound in bounds.get(c, ()) for other in in_chain if other != c)
+                cut += any(axis in str(bound) for f in free for bound in bounds.get(f, ()) for axis in reduction)
+        self.assertGreater(triangular, 100)
+        self.assertGreater(cut, 100)
+
+    def time_fifty_answers(self, answer, shapes):
+        """Time fifty answers of ``answer(program, *arguments)`` at four and at a thousand on each ``(label, program of one extent, arguments of the k-th call, allowance in seconds)``; the thousand's time must stay under the four's and the allowance."""
+        for label, program, arguments, allowance in shapes:
+            taken = []
+            for size in (4, 1000):
+                p = program(size)
+                started = perf_counter()
+                for k in range(50):
+                    answer(p, *arguments(p, k))
+                taken.append(perf_counter() - started)
+            with self.subTest(shape=label):
+                self.assertLess(taken[1], taken[0] + allowance, taken)
+
+    def test_reduction_step_answers_at_a_thousand_as_fast_as_at_four(self):
+        # A step is counted and never visited. Over a ruled domain the chain is a product of one range per reduction axis,
+        # found once per address by elimination, and the step is a difference of the ranges' starts whatever the extent:
+        # TRMM's chain and the trailing square's, whose output axes are bounded by the chain axis, both read so. Fifty
+        # steps were measured at 0.3 ms and 1.3 ms on TRMM at four and at a thousand, and at 0.8 ms and 1.8 ms on the
+        # trailing square; each allowance is fifty times the thousand-extent time, on top of the four-extent time.
+        self.time_fifty_answers(Program.reduction_step, (
+            ("trmm", lambda n: trmm(n, n), lambda p, k: (Point("C", (p.extents["i"] - 1, p.extents["j"] - 1, k % p.extents["i"])),), 0.1),
+            ("trailing square", trailing_square, lambda p, k: (Point("U", (k * 19 % (p.extents["i"] - 1), p.extents["i"] - 1, p.extents["j"] - 1)),), 0.1),
+        ))
+
+    def test_producer_answers_at_a_thousand_as_fast_as_at_four(self):
+        # A producer is the inverse of a step and visits no update either: a division on the chain's ranges. Fifty
+        # producers were measured at 0.4 ms and 0.7 ms on TRMM at four and at a thousand, and at 0.8 ms and 2.1 ms on
+        # the trailing square; each allowance is fifty times the thousand-extent time, on top of the four-extent time.
+        self.time_fifty_answers(Program.producer, (
+            ("trmm", lambda n: trmm(n, n), lambda p, k: (Word("C", (p.extents["i"] - 1, p.extents["j"] - 1)), k % p.extents["i"]), 0.1),
+            ("trailing square", trailing_square, lambda p, k: (Word("U", (p.extents["i"] - 1, p.extents["j"] - 1)), k * 19 % (p.extents["i"] - 1)), 0.1),
+        ))
 
 
 class RuledImageTests(unittest.TestCase):

@@ -116,6 +116,21 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     return Rule(rule.name if name is None else name, axes, extents, tuple(lower), tuple(upper), intervals(lower, upper, extents), True)
 
 
+def range_of(rule: Rule, position: int) -> range | None:
+    """Give the coordinates the axis at ``position`` takes over a ruled domain, by projecting the domain onto that axis; ``None`` where no point exists.
+
+    >>> from deinsum._domain_rules import parse_rule
+    >>> short = parse_rule("s", "ij", "ij", {"i": 6, "j": 6}, (("j", (0, "i-2")),))
+    >>> range_of(short, 1), range_of(short, 0), range_of(parse_rule("s", "i", "i", {"i": 2}, (("i", (5, "I")),)), 0)
+    (range(0, 3), range(3, 6), None)
+    """
+    projected = projection(rule, (position,))
+    if projected is None:
+        return None
+    (least, greatest), = projected.intervals
+    return range(least, greatest + 1)
+
+
 def concatenate(
     rules: Sequence[Rule], selections: Sequence[Sequence[int]], offsets: Sequence[Sequence[int]], shape: Sequence[int], name: str,
 ) -> tuple[Rule, list[Affine]]:
