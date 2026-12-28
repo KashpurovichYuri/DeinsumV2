@@ -8,7 +8,7 @@ from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
     trace_in_statement_order,
 )
-from tests.declarations import entries, random_bound, rank_one_in_place, read_then_update_in_place, triangular_product
+from tests.declarations import SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, random_bound, rank_one_in_place, read_then_update_in_place, triangular_product
 
 
 def move(action, array, *indices):
@@ -622,21 +622,17 @@ class RuledReplayTests(unittest.TestCase):
         # read, s 5 stored, peak 7 at (2, 4) with every b, a[2,4] and s[2]. The short inner domain (6), in place: a
         # 1+2+3 = 6, b 3 and the input s[3..5] 3 read, s 3 stored, s[0..2] keeping their input value, peak 4 at (4, 1)
         # with b[0..1], a[4,1] and s[4].
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
-        uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
-        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         A, B = entries((3, 3), 1), entries((3, 2), 2)
         a5, b5 = entries((5, 5), 1), entries((5,), 2)
         a6, b6, s6 = entries((6, 6), 1), entries((6,), 2), [7, -3, 4, 1, 0, 5]
         for p, inputs, outputs, counted in [
-            (Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",)), {"A": A, "B": B},
+            (Program({"i": 3, "j": 2, "k": 3}, [TRMM], ("C",)), {"A": A, "B": B},
              {"C": triangular_product(A, B)}, (12, 6, 7)),
-            (Program({"i": 5, "j": 5}, [triangular], ("s",)), {"a": a5, "b": b5},
+            (Program({"i": 5, "j": 5}, [TRIANGULAR_SUM], ("s",)), {"a": a5, "b": b5},
              {"s": [sum(a5[i][j] * b5[j] for j in range(i + 1)) for i in range(5)]}, (20, 5, 6)),
-            (Program({"i": 5, "j": 5, "w": 3}, [uneven], ("s",)), {"a": a5, "b": b5},
+            (Program({"i": 5, "j": 5, "w": 3}, [UNEVEN_SPLIT], ("s",)), {"a": a5, "b": b5},
              {"s": [sum(a5[i][j] * b5[j] for j in range(min(i + 3, 5))) for i in range(5)]}, (27, 5, 7)),
-            (Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",)), {"a": a6, "b": b6, "s": s6},
+            (Program({"i": 6, "j": 6}, [SHORT_INNER], ("s",), in_place=("s",)), {"a": a6, "b": b6, "s": s6},
              {"s": [s6[i] + sum(a6[i][j] * b6[j] for j in range(max(i - 2, 0))) for i in range(6)]}, (12, 3, 4)),
         ]:
             with self.subTest(statements=tuple(p.statements), bounds=p.statements[p.outputs[0]].bounds):
@@ -650,8 +646,7 @@ class RuledReplayTests(unittest.TestCase):
     def test_replay_refuses_a_trace_that_runs_an_update_of_a_ruled_chain_before_its_predecessor_or_skips_one(self):
         # C[1,0]'s chain is k = 0, 1. A trace that runs (1, 0, 1) first is refused at that update; one that leaves (1, 0, 1)
         # out is refused as unfinished, where the chains of length one, at i = 0, need no second step.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 2, "j": 2, "k": 2}, [trmm], ("C",))
+        p = Program({"i": 2, "j": 2, "k": 2}, [TRMM], ("C",))
         with self.assertRaisesRegex(ValueError, "out-of-order or repeated update: Point\\(statement='C', indices=\\(1, 0, 1\\)\\)"):
             replay(p, None, p.total_words, [Move("load", Word("A", (1, 1))), Move("load", Word("B", (1, 0))), Point("C", (1, 0, 1))])
         order = list(p.points("C"))

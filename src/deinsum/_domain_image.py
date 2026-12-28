@@ -35,7 +35,7 @@ as a bound (``as_bound``) and its ``NoFormula``.
 
 from collections.abc import Sequence
 from ._domain_count import NoFormula, as_bound
-from ._domain_rules import Affine, Bound, Rule, intervals
+from ._domain_rules import Affine, Bound, Rule, clip, intervals, undecided
 
 
 def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine] = (), name: str | None = None) -> Rule | None:
@@ -71,14 +71,14 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
         x = Affine(0, _unit(position, n))
         held += [x - bound.value for bound in rule.lower[position]]
         held += [bound.value - x for bound in rule.upper[position]]
-    held = _settled(held, rule.intervals)
+    held = _undecided_conditions(held, rule.intervals)
     for position in range(n - 1, -1, -1):
         if held is None:
             return None
         if position in ranks:
             continue
-        lows = [Affine(0, (0,) * n), *(bound.value for bound in rule.lower[position])]
-        highs = [Affine(rule.extents[position] - 1, (0,) * n), *(bound.value for bound in rule.upper[position])]
+        lows = [bound.value for bound in rule.lower[position]]  # Every rule carries the clip on each axis beside its declared bounds.
+        highs = [bound.value for bound in rule.upper[position]]
         kept = []
         for g in held:
             if not g.terms[position]:
@@ -86,17 +86,17 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
                 continue
             read = as_bound(g, position, rule.loop_order)
             if read is None:
-                raise NoFormula(_refusal(rule, g))
+                raise NoFormula(_unprojectable(rule, g))
             (lows if read[0] else highs).append(read[1].value)
         carried = [high - low for low in dict.fromkeys(lows) for high in dict.fromkeys(highs)]
-        held = _settled([*kept, *carried], rule.intervals)
+        held = _undecided_conditions([*kept, *carried], rule.intervals)
     if held is None:
         return None
     axes = tuple(rule.loop_order[position] for position in order)
     extents = tuple(rule.extents[position] for position in order)
     zero = (0,) * len(order)
-    lower = [[Bound(Affine(0, zero), f"{axis} >= 0")] for axis in axes]
-    upper = [[Bound(Affine(extent - 1, zero), f"{axis} < {extent}")] for axis, extent in zip(axes, extents)]
+    lower = [[clip(axis, extent, len(order))[0]] for axis, extent in zip(axes, extents)]
+    upper = [[clip(axis, extent, len(order))[1]] for axis, extent in zip(axes, extents)]
     # The selected axes keep the bounding box the conditions were settled over, so that no condition dropped there is lost.
     for rank, position in enumerate(order):
         axis, extent, (least, greatest) = axes[rank], extents[rank], rule.intervals[position]
@@ -110,7 +110,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
             continue  # A constant that holds.
         read = as_bound(g, latest, rule.loop_order)
         if read is None:
-            raise NoFormula(_refusal(rule, g))
+            raise NoFormula(_unprojectable(rule, g))
         value = Affine(read[1].value.constant, tuple(read[1].value.terms[position] for position in order))
         (lower if read[0] else upper)[ranks[latest]].append(Bound(value, read[1].text))
     lower = [tuple(bounds) for bounds in lower]
@@ -188,8 +188,8 @@ def concatenate(
 
     names = [f"{name}{dimension}" for dimension in range(rank)]
     extents = list(shape)
-    lower = [[Bound(Affine(0, _unit(dimension, total)), f"{names[dimension]} >= 0")] for dimension in range(rank)]
-    upper = [[Bound(Affine(extent - 1, _unit(dimension, total)), f"{names[dimension]} < {extent}")] for dimension, extent in enumerate(shape)]
+    lower = [[clip(names[dimension], shape[dimension], total)[0]] for dimension in range(rank)]
+    upper = [[clip(names[dimension], shape[dimension], total)[1]] for dimension in range(rank)]
     conditions: list[Affine] = []
     for copy, rule in enumerate(rules):
         suffix = f"_{copy + 1}" if len(rules) > 1 else ""
@@ -212,7 +212,7 @@ def _unit(position: int, n: int) -> tuple[int, ...]:
     return tuple(int(p == position) for p in range(n))
 
 
-def _settled(conditions: Sequence[Affine], box: Sequence[tuple[int, int]]) -> list[Affine] | None:
+def _undecided_conditions(conditions: Sequence[Affine], box: Sequence[tuple[int, int]]) -> list[Affine] | None:
     """Drop the conditions that hold everywhere over the box and answer ``None`` where one fails everywhere over it; keep each of the rest once."""
     kept = []
     for g in dict.fromkeys(conditions):
@@ -225,7 +225,6 @@ def _settled(conditions: Sequence[Affine], box: Sequence[tuple[int, int]]) -> li
     return kept
 
 
-def _refusal(rule: Rule, condition: Affine) -> str:
-    """Name a condition whose sign the bounding box leaves open and that is no bound on one axis."""
-    return (f"cannot project {rule.name} onto its selected axes: {condition.spell(rule.loop_order)} >= 0 holds at some points of the "
-            "bounding box and fails at others, and is no bound on one axis")
+def _unprojectable(rule: Rule, condition: Affine) -> str:
+    """Name a condition whose sign the bounding box leaves open and that is no bound on one axis, for a refusal to project."""
+    return f"cannot project {rule.name} onto its selected axes: {undecided(condition, rule.loop_order)}, and is no bound on one axis"

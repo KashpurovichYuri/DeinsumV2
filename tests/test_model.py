@@ -13,7 +13,10 @@ from deinsum import (
     fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
-from tests.declarations import nest_points, random_bound, rank_one_in_place, read_then_update_in_place
+from tests.declarations import (
+    SHORT_INNER, TRAILING_SQUARE, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, nest_points, random_bound, rank_one_in_place,
+    read_then_update_in_place, trailing_square,
+)
 
 
 class DeclarationTests(unittest.TestCase):
@@ -663,22 +666,17 @@ class DomainRuleTests(unittest.TestCase):
         # the nest itself, in loop order, and each plain loop here is that nest. A ruled domain may be empty at some
         # outer coordinates, where the inner range is empty: the short inner domain has none at i < 3, Example 1's window
         # closes at t >= N/2 and the triangular sum's diagonal is its last inner value.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
-        uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
-        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
                            reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
-        nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         m, n, w = 4, 3, 2
         for name, p, loops in [
-            ("C", Program({"i": m, "j": n, "k": m}, [trmm], ("C",)),
+            ("C", Program({"i": m, "j": n, "k": m}, [TRMM], ("C",)),
              [Point("C", (i, j, k)) for i in range(m) for j in range(n) for k in range(i + 1)]),
-            ("s", Program({"i": n, "j": n}, [triangular], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i + 1)]),
-            ("s", Program({"i": n, "j": n, "w": w}, [uneven], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(min(i + w, n))]),
-            ("s", Program({"i": n, "j": n}, [short], ("s",), in_place=("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i - 2)]),
+            ("s", Program({"i": n, "j": n}, [TRIANGULAR_SUM], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i + 1)]),
+            ("s", Program({"i": n, "j": n, "w": w}, [UNEVEN_SPLIT], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(min(i + w, n))]),
+            ("s", Program({"i": n, "j": n}, [SHORT_INNER], ("s",), in_place=("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i - 2)]),
             ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), [Point("O", (i,)) for i in range(1, n - 1)]),
-            ("u", Program({"i": n, "j": n, "k": n}, [nest], ("u",)),
+            ("u", Program({"i": n, "j": n, "k": n}, [TRAILING_SQUARE], ("u",)),
              [Point("u", (k, i, j)) for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n)]),
             ("A", example_one(6, 3), [Point("A", (t, i)) for t in range(1, 3) for i in range(t, 6 - t)]),  # 2T <= N: the window never closes.
             ("A", example_one(6, 5), [Point("A", (t, i)) for t in range(1, 5) for i in range(t, 6 - t)]),  # 2T > N: it closes at t = 3.
@@ -691,29 +689,26 @@ class DomainRuleTests(unittest.TestCase):
     def test_points_are_lazy_so_the_first_point_of_a_large_ruled_domain_arrives_without_enumerating_it(self):
         # A generator yields each point as it is asked for: the first points of a triangular product of a thousand rows
         # come at once, where enumerating the domain would take half a billion steps. The first point is the first in
-        # loop order that satisfies the rules, so a domain empty at its first outer coordinates starts later.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 1000, "j": 3, "k": 1000}, [trmm], ("C",))
+        # loop order that satisfies the rules, so a domain empty at its first outer coordinates starts later. Measured at
+        # a tenth of a millisecond; the bound of a second leaves four orders, enumerating taking minutes.
+        p = Program({"i": 1000, "j": 3, "k": 1000}, [TRMM], ("C",))
         started = perf_counter()
         self.assertEqual(next(p.points("C")), Point("C", (0, 0, 0)))
         self.assertEqual([q.indices for q in islice(p.points("C"), 4)], [(0, 0, 0), (0, 1, 0), (0, 2, 0), (1, 0, 0)])
         self.assertLess(perf_counter() - started, 1.0)
-        strict = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
-        q = Program({"i": 1000, "j": 1000, "k": 1000}, [strict], ("u",))
+        q = Program({"i": 1000, "j": 1000, "k": 1000}, [TRAILING_SQUARE], ("u",))
         self.assertEqual([point.indices for point in islice(q.points("u"), 3)], [(0, 1, 1), (0, 1, 2), (0, 1, 3)])
         self.assertEqual(next(Program({"i": 1000, "j": 1000}, [Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ij", bounds={"j": ("i+1", "J")})], ("s",)).points("s")),
                          Point("s", (0, 1)))
 
     def test_an_explicit_traversal_lists_the_bounding_box_lazily_and_keeps_the_points_inside_the_domain(self):
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        p = Program({"i": 3, "j": 2, "k": 3}, [TRMM], ("C",))
         self.assertEqual(list(p.points("C", traversal="kij")), [Point("C", (i, j, k)) for k in range(3) for i in range(3) for j in range(2) if k <= i])
         with self.assertRaisesRegex(ValueError, "expected a permutation of ijk"):
             list(p.points("C", traversal="ik"))
 
     def test_words_refuses_a_point_outside_the_rule_or_the_extents_by_the_out_of_domain_message(self):
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
+        p = Program({"i": 3, "j": 2, "k": 3}, [TRMM], ("C",))
         self.assertEqual(p.words(Point("C", (2, 1, 2))), (Word("A", (2, 2)), Word("B", (2, 1)), Word("C", (2, 1))))
         for point in (Point("C", (1, 0, 2)), Point("C", (3, 0, 0)), Point("C", (0, 0, -1))):  # Outside the rule, then the extents.
             with self.subTest(point=point), self.assertRaisesRegex(ValueError, f"out-of-domain update: {re.escape(str(point))}"):
@@ -791,14 +786,13 @@ class DomainRuleTests(unittest.TestCase):
     def test_a_declared_order_is_the_one_order_of_the_points_the_rules_and_a_points_indices(self):
         # With an order the domain axes, the loop order and Point.indices coincide; a rule is read against it, so a bound
         # may name an axis the default order would have put inside. Without one, nothing moves.
-        nest = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
-        p = Program({"i": 3, "j": 3, "k": 2}, [nest], ("u",))
+        p = Program({"i": 3, "j": 3, "k": 2}, [TRAILING_SQUARE], ("u",))
         self.assertEqual((p.axes["u"], p.loop_order("u")), ("kij", "kij"))
         self.assertEqual(p.point("u", i=2, j=1, k=0), Point("u", (0, 2, 1)))
         self.assertEqual(p.incidence("u"), ((1, 1, 1), (1, 1, 1), (0, 0, 0)))
         self.assertEqual(p.free_axes("u"), "")
         with self.assertRaisesRegex(ValueError, r"not a loop nest: 'k\+1', the lower bound of i in u, names k, an axis inner to i in the loop order ijk"):
-            Program({"i": 3, "j": 3, "k": 2}, [replace(nest, order=None)], ("u",))
+            Program({"i": 3, "j": 3, "k": 2}, [replace(TRAILING_SQUARE, order=None)], ("u",))
         gemm_like = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", order="jik")
         q = Program({"i": 2, "j": 3, "k": 2}, [gemm_like], ("C",))
         self.assertEqual((q.axes["C"], q.loop_order("C"), q.free_axes("C")), ("jik", "jik", "ji"))
@@ -808,13 +802,12 @@ class DomainRuleTests(unittest.TestCase):
     def test_the_order_and_the_rule_are_carried_by_equality_the_repr_replace_and_same_as(self):
         # They are fields of the statement: two declarations differ in a rule as in an operand, and dataclasses.replace
         # writes them through the same keywords the constructor takes.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
         product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
-        self.assertNotEqual(trmm, product)
-        self.assertEqual(trmm, replace(product, bounds={"k": (0, "i+1")}))
-        self.assertEqual(trmm, replace(trmm, bounds={"k": (0, "i+1")}))
-        self.assertIn("order=None, bounds=(('k', (0, 'i+1')),)", repr(trmm))
-        p = Program({"i": 2, "j": 2, "k": 2}, [trmm], ("C",))
+        self.assertNotEqual(TRMM, product)
+        self.assertEqual(TRMM, replace(product, bounds={"k": (0, "i+1")}))
+        self.assertEqual(TRMM, replace(TRMM, bounds={"k": (0, "i+1")}))
+        self.assertIn("order=None, bounds=(('k', (0, 'i+1')),)", repr(TRMM))
+        p = Program({"i": 2, "j": 2, "k": 2}, [TRMM], ("C",))
         self.assertFalse(p.same_as(Program({"i": 2, "j": 2, "k": 2}, [product], ("C",))))
         self.assertTrue(p.same_as(Program({"i": 2, "j": 2, "k": 2}, [replace(product, bounds={"k": (0, "i+1")})], ("C",))))
         ordered = replace(product, order="kij")
@@ -828,13 +821,7 @@ def bare(axes, extents, bounds=None):
     return Program(extents, [Statement(Access("a", ""), Access("b", ""), Access("s", ""), axes, order=axes, bounds=bounds)], ("s",), in_place=("s",))
 
 
-def trailing_square(n):
-    """Declare the trailing square's product in place, U[i,j] = Σₖ A[i,k]·A[k,j] over i, j > k, in LU's nest kij: the output axes are bounded by the chain axis."""
-    update = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
-    return Program({"i": n, "j": n, "k": n}, [update], ("U",), in_place=("U",))
-
-
-def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
+def floor_by_rule(statements, extents, outputs, in_place, shapes=None):
     """Apply the floor's rule address by address to a program whose statements run over ``extents`` in their binding order.
 
     Each statement's points are its nest's by plain loops, and ``shapes``
@@ -845,6 +832,7 @@ def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
     address no update writes; an address of an output is charged when an
     update writes it, or always where the output is fresh.
     """
+    shapes = {} if shapes is None else shapes
     loop = "".join(extents)
     order = {name: position for position, name in enumerate(statements)}
     points = {name: nest_points(loop, extents, dict(statement.bounds)) for name, statement in statements.items()}
@@ -854,15 +842,15 @@ def floor_by_rule(statements, extents, outputs, in_place, shapes={}):
     written = {name: {selected_address(q, loop, statement.output) for q in points[name]} for name, statement in statements.items()}
     total = 0
     for array in arrays:
-        first = next(a for s in statements.values() for a in s.accesses if a.name == array)
-        shape = tuple(shapes.get(array, tuple(extents[axis] for axis in first.axes)))
+        first_access = next(a for s in statements.values() for a in s.accesses if a.name == array)
+        shape = tuple(shapes.get(array, tuple(extents[axis] for axis in first_access.axes)))
         if array not in statements or array in in_place:
             writer = statements.get(array)
             for index in product(*(range(n) for n in shape)):
                 before = any(index in read[reader, array] for reader in statements if order[reader] < order.get(array, len(order)))
                 later = any(index in read[reader, array] for reader in statements if reader == array or order[reader] > order.get(array, -1))
-                w = writer is not None and index in written[array]
-                total += before or (w and writer.accumulates) or (later and not w and not before)
+                updated = writer is not None and index in written[array]
+                total += before or (updated and writer.accumulates) or (later and not updated and not before)
         if array in outputs:
             total += len(written[array]) if array in in_place else prod(shape)
     return total
@@ -878,19 +866,15 @@ class RuledWorkTests(unittest.TestCase):
         # Work is the number of points of the ruled domain, counted in closed form: each shape against its closed form,
         # the pin's count_V among them, and against plain loops written from the nest.
         m, n, w = 6, 7, 3
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        triangular = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})
-        uneven = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})
-        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
                            reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
         lu = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         cholesky = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
         for name, p, closed, loops in [
-            ("C", Program({"i": m, "j": n, "k": m}, [trmm], ("C",)), n * m * (m + 1) // 2, sum(1 for i in range(m) for j in range(n) for k in range(i + 1))),
-            ("s", Program({"i": n, "j": n}, [triangular], ("s",)), n * (n + 1) // 2, sum(1 for i in range(n) for j in range(i + 1))),
-            ("s", Program({"i": n, "j": n, "w": w}, [uneven], ("s",)), sum(min(i + w, n) for i in range(n)), sum(1 for i in range(n) for j in range(min(i + w, n)))),
-            ("s", Program({"i": n, "j": n}, [short], ("s",), in_place=("s",)), sum(max(i - 2, 0) for i in range(n)), sum(1 for i in range(n) for j in range(max(i - 2, 0)))),
+            ("C", Program({"i": m, "j": n, "k": m}, [TRMM], ("C",)), n * m * (m + 1) // 2, sum(1 for i in range(m) for j in range(n) for k in range(i + 1))),
+            ("s", Program({"i": n, "j": n}, [TRIANGULAR_SUM], ("s",)), n * (n + 1) // 2, sum(1 for i in range(n) for j in range(i + 1))),
+            ("s", Program({"i": n, "j": n, "w": w}, [UNEVEN_SPLIT], ("s",)), sum(min(i + w, n) for i in range(n)), sum(1 for i in range(n) for j in range(min(i + w, n)))),
+            ("s", Program({"i": n, "j": n}, [SHORT_INNER], ("s",), in_place=("s",)), sum(max(i - 2, 0) for i in range(n)), sum(1 for i in range(n) for j in range(max(i - 2, 0)))),
             ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), n - 2, sum(1 for i in range(1, n - 1))),
             ("A", example_one(8, 4), (4 - 1) * (8 - 4), sum(1 for t in range(1, 4) for i in range(t, 8 - t))),  # The window never closes: (T-1)(N-T).
             ("U", Program({"i": n, "j": n, "k": n}, [lu], ("U",), in_place=("U",)), n * (n - 1) * (2 * n - 1) // 6,
@@ -938,7 +922,8 @@ class RuledWorkTests(unittest.TestCase):
 
     def test_the_work_of_a_ruled_domain_costs_the_same_at_a_thousand_as_at_four(self):
         # The summation's cost follows the bounds, not the extents: each domain is declared and counted in well under the
-        # time enumerating it at a thousand would take.
+        # time enumerating it at a thousand would take. Measured at most 4 ms at four and 24 ms at a thousand, the
+        # search for each axis's coordinates growing with the extent's logarithm; the bound of 50 ms is twice the larger.
         for axes, extents, bounds, closed in [
             ("ijk", lambda n: {"i": n, "j": n, "k": n}, {"k": (0, "i+1")}, lambda n: n * n * (n + 1) // 2),  # TRMM.
             ("kij", lambda n: {"i": n, "j": n, "k": n}, {"i": ("k+1", "I"), "j": ("k+1", "J")}, lambda n: n * (n - 1) * (2 * n - 1) // 6),  # LU's domain.
@@ -1034,16 +1019,15 @@ class RuledChainTests(unittest.TestCase):
     def test_the_fresh_array_check_names_the_first_address_a_ruled_domain_leaves_unwritten(self):
         # Over j < i-2 the first three addresses of a fresh s would never be written: refused, naming s[0]; declared in
         # place, they keep their input value, lie outside written(s), and have a chain of no update.
-        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
         with self.assertRaisesRegex(ValueError, r"no update of s writes s\[0\]: no point of the ruled domain selects it through s\[i\] and the shape of s is \(6,\)"):
-            Program({"i": 6, "j": 6}, [short], ("s",))
-        p = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
+            Program({"i": 6, "j": 6}, [SHORT_INNER], ("s",))
+        p = Program({"i": 6, "j": 6}, [SHORT_INNER], ("s",), in_place=("s",))
         self.assertEqual((p.written("s"), [p.chain_length(Word("s", (i,))) for i in range(6)]), ((range(3, 6),), [0, 0, 0, 1, 2, 3]))
         self.assertEqual(p.sources(Point("s", (3, 0))), (Word("a", (3, 0)), Word("b", (0,)), Word("s", (3,))))  # The first step reads the input value.
         self.assertEqual(p.update_with_most_words("s"), (Point("s", (3, 0)), (Word("a", (3, 0)), Word("b", (0,)), Word("s", (3,)))))
         # A later reader sees the input value of an unwritten address and the last update of a written one.
         later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
-        q = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
+        q = Program({"i": 6, "j": 6}, [SHORT_INNER, later], ("t", "s"), in_place=("s",))
         self.assertEqual((q.sources(Point("t", (0,)))[0], q.sources(Point("t", (5,)))[0]), (Word("s", (0,)), Point("s", (5, 2))))  # s[5] sums j < 3.
         # The image is compared with the size first, and only where they differ is the first unwritten address looked for:
         # here the last row of a fresh square that a rule leaves out, C[2,0] and not C[0,0].
@@ -1174,28 +1158,22 @@ class RuledChainTests(unittest.TestCase):
 
 
 class RuledImageTests(unittest.TestCase):
-    def test_the_image_of_a_ruled_access_is_its_projection_compared_with_enumeration(self):
-        # An access's image is the set of addresses its points select: TRMM reads A's triangle and B and writes C whole;
-        # the short inner domain reads a triangle off the diagonal, b[0..2] and writes s[3..5]; the window's three
-        # shifted reads of I cover I once; Example 1's stencil reads A at t, t-1 and t+1 and B at the rows of its window.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",))
+    def test_the_image_of_a_ruled_access_is_its_closed_form(self):
+        # An access's image is the set of addresses its points select, counted in closed form: TRMM reads A's triangle and
+        # B and writes C whole; the short inner domain reads a triangle off the diagonal, b[0..2] and writes s[3..5]; the
+        # window's three shifted reads of I cover five addresses each, I once between them; Example 1's stencil reads A at
+        # t-1, t and t+1 at each of its points and B at the rows of its window, and where the window closes at 2t > N the
+        # count follows the points, twelve and six, not the pin's (T-1)(N-T). A scalar's image is its one address where the
+        # domain has a point, none where it is empty; an access that is not the statement's is refused. That each count
+        # equals the addresses the points select is checked across every control below.
+        p = Program({"i": 4, "j": 3, "k": 4}, [TRMM], ("C",))
         self.assertEqual([size.addresses for size in (p.image_size("C", access) for access in p.statements["C"].accesses)], [10, 12, 12])
-        short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
-        q = Program({"i": 6, "j": 6}, [short], ("s",), in_place=("s",))
+        q = Program({"i": 6, "j": 6}, [SHORT_INNER], ("s",), in_place=("s",))
         self.assertEqual([size.addresses for size in (q.image_size("s", access) for access in q.statements["s"].accesses)], [6, 3, 3])
         window = three_tap_filter(7)
         self.assertEqual([window.image_size("O", access).addresses for access in window.statements["O"].operands if access.name == "I"], [5, 5, 5])
-        stencil = example_one(7, 3)
-        for declared in (p, q, window, stencil):
-            statement = declared.statements[declared.outputs[0]]
-            points = list(declared.points(statement.output.name))
-            for access in statement.accesses:
-                selected = {declared.words(point)[statement.accesses.index(access)] for point in points}
-                with self.subTest(statement=statement.output.name, access=access):
-                    self.assertEqual(declared.image_size(statement.output.name, access), ImageSize(addresses=len(selected), formula=True))
-        # A scalar's image is its one address where the domain has a point, none where it is empty; an access that is
-        # not the statement's is refused.
+        for stencil, images in ((example_one(7, 3), [8, 8, 8, 5, 8]), (example_one(8, 7), [12, 12, 12, 6, 12])):
+            self.assertEqual([stencil.image_size("A", access).addresses for access in stencil.statements["A"].accesses], images)
         dot = bare("ij", {"i": 3, "j": 3}, {"j": (0, "i+1")})
         self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [ImageSize(addresses=1, formula=True)] * 3)
         empty = bare("i", {"i": 2}, {"i": (5, "I")})
@@ -1262,10 +1240,10 @@ class RuledImageTests(unittest.TestCase):
     def test_every_access_of_every_control_has_its_image_by_a_count_equal_to_the_addresses_its_points_select(self):
         # Over a rectangular domain the image is a box and over a ruled one a projection taken by elimination, each a
         # count; both equal the addresses the statement's points select, enumerated here statement by statement. No
-        # access of the published declarations needs the enumeration, which enumerated_images says.
+        # access of the published declarations, nor of Example 1's stencil, needs the enumeration, which enumerated_images says.
         for p in (gemm(2, 3, 5), fusion(2, 3, 5), mttkrp(2, 3, 4, 5), two_mm(2, 3, 5, 7), three_mm(2, 3, 4, 5, 7),
                   deinsum_chain(5, 3, 2, 7, 11), ri_tk(2, 3, 5, 7), syrk(5, 3), symm(3, 2), symmetrized_product(2), st1(2, 3),
-                  fixed_tap_filter(4), trmm(4, 3), triangular_sum(5), uneven_split(5, 3), short_inner(6), three_tap_filter(7)):
+                  fixed_tap_filter(4), trmm(4, 3), triangular_sum(5), uneven_split(5, 3), short_inner(6), three_tap_filter(7), example_one(7, 3)):
             for name, statement in p.statements.items():
                 points = list(p.points(name))
                 for position, access in enumerate(statement.accesses):
@@ -1310,7 +1288,9 @@ class RuledImageTests(unittest.TestCase):
     def test_trmm_at_a_thousand_constructs_states_its_floor_and_takes_its_images_in_milliseconds(self):
         # Construction checks the fresh output by its image and the floor counts the images, so each costs what the bounds are
         # worth and not what the extents are, where enumerating A's half a million addresses took seconds: A's triangle
-        # m(m+1)/2, B and C whole, mn each, the floor their sum with nothing enumerated.
+        # m(m+1)/2, B and C whole, mn each, the floor their sum with nothing enumerated. Measured: construction 18 ms, an
+        # image at most 0.3 ms and the floor 0.6 ms; the bounds of a tenth leave five times the construction and three
+        # hundred times the rest.
         started = perf_counter()
         p = trmm(1000, 1000)
         constructed = perf_counter() - started
@@ -1331,6 +1311,7 @@ class RuledImageTests(unittest.TestCase):
         # visited instead and the same rule decides each: exact, and quick at this size where the counts would not be.
         # The visit is said: enumerated_images lists every access of the array and each image reads formula=False, counted
         # by visiting, where each alone a count would size. Nothing is claimed about a large array of this shape.
+        # Measured at 2 ms; the bound of a second leaves five hundred times.
         shifted = tuple(Access("a", "ij", offsets=(0, k)) for k in range(9))
         statement = Statement(output=Access("a", "ij"), operands=(*shifted, Access("a", "ij")), reduction="",
                               function=lambda *values: sum(values), bounds={"i": (0, "I-1")})
@@ -1347,9 +1328,9 @@ class RuledImageTests(unittest.TestCase):
         # C[i,j] += A[i,k]·A[j,k] over j <= i, C updated in place: each access of A covers the whole square, i being free to
         # take max(j, k), so their union is A once, N², found by inclusion and exclusion over the two images and their
         # intersection, each a count on copies of the domain; C's triangle is read at its first step and stored, N(N+1).
-        syrk = Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k", bounds={"j": (0, "i+1")})
+        triangular = Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k", bounds={"j": (0, "i+1")})
         for n in (4, 6):
-            p = Program({"i": n, "j": n, "k": n}, [syrk], ("C",), in_place=("C",))
+            p = Program({"i": n, "j": n, "k": n}, [triangular], ("C",), in_place=("C",))
             with self.subTest(n=n):
                 self.assertEqual((p.compulsory, p.enumerated_images), (n * n + n * (n + 1), ()))
                 self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)).traffic, p.compulsory)

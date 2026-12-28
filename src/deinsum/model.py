@@ -209,6 +209,30 @@ def _rule(bounds):
 _TERMS = 255  # The most terms a union of images is split into by inclusion and exclusion, 2^8 - 1 for eight groups of accesses: the largest union still counted, a ninth group's terms costing ten to forty times the address loop, which is exact as well.
 
 
+class FirstReads(NamedTuple):
+    """Sort an array's read images by the floor's rule for the first version of each of its addresses, which the three ways of counting the floor all read.
+
+    An address no statement writes, or one a statement updates in place,
+    holds version 0 until the update's first step there: a read declared
+    before the update names it, the update's first step names it where the
+    update accumulates, and a later read names it only where no update
+    writes the address. So the addresses charged are those in some image of
+    ``first``, and those in some image of ``later`` and in none of
+    ``outside``.
+
+    >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
+    >>> later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
+    >>> p = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
+    >>> reads = p._first_reads(p._reads_of("s"), p.statement("s"))
+    >>> [[(reader, access.axes) for reader, access in images] for images in reads]
+    [[('s', 'i')], [('t', 'i')], [('s', 'i')]]
+    """
+
+    first: tuple[tuple[str, Access], ...]  # The images whose addresses are read at version 0 outright: the earlier reads', and the written one where the writer accumulates.
+    later: tuple[tuple[str, Access], ...]  # The images of the reads declared after the writer, charged outside ``outside``.
+    outside: tuple[tuple[str, Access], ...]  # What a later read must lie outside to name version 0: the earlier reads' images and the written image.
+
+
 def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed: Sequence[tuple[range, ...]] = ()) -> int:
     """Count exactly the addresses of an array's shape that lie in some box of ``kept`` and in none of ``removed``.
 
@@ -785,63 +809,53 @@ class Program:
             ranges.append(range(least, greatest + 1))
         return tuple(ranges)
 
+    def _reads_of(self, name: str) -> tuple[tuple[str, Access], ...]:
+        """List the images of an array: each ``(statement, access)`` reading it as an operand, once each, in declaration order."""
+        return tuple(dict.fromkeys((statement.output.name, access) for statement in self.statements.values()
+                                   for access in statement.operands if access.name == name))
+
+    def _first_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None) -> FirstReads:
+        """Sort an array's read images by the floor's rule for the first version of its addresses (``FirstReads``), the writer updating the array in place or ``None`` where no statement writes it."""
+        if writer is None:
+            return FirstReads(tuple(images), (), ())
+        written = (writer.output.name, writer.output)
+        before = tuple(image for image in images if self.precedes(image[0], writer.output.name))
+        later = tuple(image for image in images if not self.precedes(image[0], writer.output.name))
+        return FirstReads((*before, written) if writer.accumulates else before, later, (*before, written))
+
     def _read_addresses(self, name: str) -> int:
         """Count the addresses of an input array that some read names at version 0, exactly and without a visit.
 
-        An array no statement writes is read at version 0 wherever a read
-        names it. One a statement updates in place holds version 0, the input
-        value, at each address until the update's first step there: a
-        statement declared before the update reads it, and the update's own
-        first step reads it where the statement accumulates; a later
-        statement, or the updating statement through another access, reads
-        version 0 only at an address no update writes. So the addresses read
-        first are the earlier reads' images with the written image where the
-        statement accumulates, and the later reads' images outside the
-        written image and the earlier ones. Where every statement concerned
-        is rectangular the images are boxes and the unions and differences
-        are box arithmetic; otherwise each image is an access's
-        (``image_size``), each union is inclusion and exclusion over its
-        images, and each intersection is one count over a copy of each
-        access's domain per access, the copies made to agree in array
-        coordinates (``_shared``). Where any of these counts is refused, or
-        a union's terms exceed the budget, the array's addresses are
-        visited instead and the same rule decides each, exact either way;
-        ``_visited`` then records the accesses, which ``enumerated_images``
-        lists. Answered once per array.
+        The rule is ``FirstReads``, applied three ways. Where every
+        statement concerned is rectangular the images are boxes
+        (``_image``) and the unions and the difference are box arithmetic.
+        Otherwise each union is inclusion and exclusion over the images,
+        each intersection one count over a copy of each access's domain per
+        access, the copies made to agree in array coordinates (``_shared``).
+        Where any of these counts is refused, or a union's terms exceed the
+        budget, the array's addresses are visited instead and each is
+        decided by the same rule through each read's fibre, exact either
+        way; ``_visited`` then records the accesses, which
+        ``enumerated_images`` lists. Answered once per array.
         """
         if name not in self._read:
-            images = tuple(dict.fromkeys((statement.output.name, access) for statement in self.statements.values()
-                                         for access in statement.operands if access.name == name))
+            reads = self._first_reads(self._reads_of(name), self.statements.get(name))
             writer = self.statements.get(name)
-            if (writer is None or not writer.bounds) and all(not self.statements[reader].bounds for reader, _ in images):
-                boxes = [(reader, self._image(access)) for reader, access in images]
-                if writer is None:
-                    self._read[name] = _box_size(self.tensors[name].shape, [image for _, image in boxes])
-                else:
-                    written = self._image(writer.output)
-                    before = [image for reader, image in boxes if self.precedes(reader, name)]
-                    later = [image for reader, image in boxes if not self.precedes(reader, name)]
-                    first = [*before, written] if writer.accumulates else before
-                    self._read[name] = (_box_size(self.tensors[name].shape, first)
-                                        + _box_size(self.tensors[name].shape, later, [*before, written]))
+            if (writer is None or not writer.bounds) and all(not self.statements[reader].bounds for reader, _ in reads.first + reads.later):
+                def boxes(images):
+                    """Give the box of each image's access over the rectangular domain of its statement."""
+                    return [self._image(access) for _, access in images]
+                read = (_box_size(self.tensors[name].shape, boxes(reads.first))
+                        + _box_size(self.tensors[name].shape, boxes(reads.later), boxes(reads.outside)))
             else:
                 try:
-                    self._read[name] = self._counted_reads(images, writer)
+                    read = (self._united([image] for image in reads.first) + self._united([image] for image in reads.later)
+                            - self._united([late, early] for late in reads.later for early in reads.outside))
                 except NoFormula:
-                    self._read[name] = self._visited_reads(name, images, writer)
+                    self._visited[name] = frozenset([*reads.first, *reads.later, *reads.outside])
+                    read = self._visited_reads(name, reads)
+            self._read[name] = read
         return self._read[name]
-
-    def _counted_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None) -> int:
-        """Count an array's addresses read at version 0 from the images of its reads: the unions and the difference by inclusion and exclusion, each intersection one count; raise ``NoFormula`` where a union's terms are more than the budget."""
-        if writer is None:
-            return self._united([image] for image in images)
-        written = (writer.output.name, writer.output)
-        before = [image for image in images if self.precedes(image[0], writer.output.name)]
-        later = [image for image in images if not self.precedes(image[0], writer.output.name)]
-        first = [*before, written] if writer.accumulates else before
-        # A later reader of a written address sees a later version: what it adds is its image outside the written one and the earlier reads'.
-        return (self._united([image] for image in first) + self._united([image] for image in later)
-                - self._united([late, early] for late in later for early in [*before, written]))
 
     def _united(self, groups: Iterable[Sequence[tuple[str, Access]]]) -> int:
         """Count the addresses in some group's intersection of images by inclusion and exclusion over the groups, each intersection counted once; raise ``NoFormula`` where the terms are more than the budget of terms."""
@@ -871,20 +885,14 @@ class Program:
         projected = projection(system, range(len(shape)), conditions, copies[0][1].name)
         return 0 if projected is None else count(projected)
 
-    def _visited_reads(self, name: str, images: Sequence[tuple[str, Access]], writer: Statement | None) -> int:
-        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule, through each read's fibre; record the accesses whose images the visit united."""
-        self._visited[name] = frozenset([*images, (writer.output.name, writer.output)] if writer is not None else images)
+    def _visited_reads(self, name: str, reads: FirstReads) -> int:
+        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule (``FirstReads``), through each read's fibre."""
+        selects = self._selects
         read = 0
         for address in product(*(range(n) for n in self.tensors[name].shape)):
-            if writer is None:
-                read += any(self._selects(self._rules[reader], access, address) for reader, access in images)
-                continue
-            written = self._selects(self._rules[name], writer.output, address)
-            before = any(self._selects(self._rules[reader], access, address) for reader, access in images if self.precedes(reader, name))
-            later = any(self._selects(self._rules[reader], access, address) for reader, access in images if not self.precedes(reader, name))
-            # The first version is read by an earlier reader, by the writer's first step where it accumulates, and by a
-            # later reader at an address no update writes; a later reader of a written address sees a later version.
-            read += before or (written and writer.accumulates) or (later and not written and not before)
+            read += any(selects(self._rules[reader], access, address) for reader, access in reads.first) or (
+                any(selects(self._rules[reader], access, address) for reader, access in reads.later)
+                and not any(selects(self._rules[reader], access, address) for reader, access in reads.outside))
         return read
 
     @property

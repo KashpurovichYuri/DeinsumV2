@@ -46,7 +46,7 @@ from fractions import Fraction
 from functools import cache
 from math import prod
 
-from ._domain_rules import Affine, Bound, Rule, constant, intervals
+from ._domain_rules import Affine, Bound, Rule, constant, intervals, undecided
 
 Poly = dict[tuple[int, ...], Fraction]  # A polynomial over the axes: an exponent per axis and a rational coefficient; an absent exponent is zero.
 KEEPS = "keeps"  # What reading a condition as a bound answers when it names no axis from the level's on.
@@ -92,8 +92,8 @@ def count(
     fixed = {position: bound.value.constant for position, bound in lower
              if not any(bound.value.terms) and any(b.value == bound.value and not any(b.value.terms) for b in highs[position])}
     if fixed:
-        lows = [[_settled(bound, fixed) for bound in bounds] for bounds in lows]
-        highs = [[_settled(bound, fixed) for bound in bounds] for bounds in highs]
+        lows = [[_substituted(bound, fixed) for bound in bounds] for bounds in lows]
+        highs = [[_substituted(bound, fixed) for bound in bounds] for bounds in highs]
     lows = tuple(tuple(bounds) for bounds in lows)
     highs = tuple(tuple(bounds) for bounds in highs)
     boxes = intervals(lows, highs, rule.extents)
@@ -117,7 +117,7 @@ def count(
                     break
                 read = as_bound(condition.value, level, rule.loop_order)
                 if read is None:
-                    raise NoFormula(_refusal(rule, condition))
+                    raise NoFormula(_uncountable(rule, condition))
                 if read == KEEPS:
                     kept.append(condition)
                 elif read[0]:
@@ -138,7 +138,7 @@ def count(
                             break
                         if least < 0:
                             if as_bound(value, level, rule.loop_order) is None:
-                                raise NoFormula(_refusal(rule, Condition(value, pair)))
+                                raise NoFormula(_uncountable(rule, Condition(value, pair)))
                             carried.append(Condition(value, pair))
                     if not dead:
                         following.append((tuple(carried), _summed(poly, level, n, low.value, high.value)))
@@ -225,7 +225,7 @@ def reach(rule: Rule, position: int, total: int) -> tuple[int, int]:
     return first, high
 
 
-def _settled(bound: Bound, fixed: Mapping[int, int]) -> Bound:
+def _substituted(bound: Bound, fixed: Mapping[int, int]) -> Bound:
     """Rewrite a bound with the axes held at a coordinate substituted by it."""
     if not any(bound.value.terms[position] for position in fixed):
         return bound
@@ -276,14 +276,12 @@ def as_bound(value: Affine, level: int, names: str):
     return False, Bound(bound, f"{axis} <= {bound.spell(names)}")
 
 
-def _refusal(rule: Rule, condition: Condition) -> str:
-    """Name the two bounds a condition orders and the function whose sign the bounding box does not settle."""
+def _uncountable(rule: Rule, condition: Condition) -> str:
+    """Name a condition the summation cannot read, as a bound on one axis: the two bounds it orders where it orders two, and the sign the bounding box does not settle."""
     if condition.bounds is None:
-        return (f"cannot count {rule.name}: {condition.value.spell(rule.loop_order)} >= 0 holds at some points of the bounding box and fails at "
-                "others, and is no bound on one axis")
+        return f"cannot count {rule.name}: {undecided(condition.value, rule.loop_order)}, and is no bound on one axis"
     first, second = condition.bounds
-    return (f"cannot order the bounds {first} and {second} of {rule.name}: {condition.value.spell(rule.loop_order)} >= 0 holds at some points of "
-            "the bounding box and fails at others")
+    return f"cannot order the bounds {first} and {second} of {rule.name}: {undecided(condition.value, rule.loop_order)}"
 
 
 def _summed(poly: Poly, level: int, n: int, low: Affine, high: Affine) -> Poly:

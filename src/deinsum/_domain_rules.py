@@ -187,8 +187,8 @@ def parse_rule(
     """
     position = {axis: p for p, axis in enumerate(loop)}
     zero = (0,) * len(loop)
-    lower = [[Bound(Affine(0, zero), f"{axis} >= 0")] for axis in loop]
-    upper = [[Bound(Affine(extents[axis] - 1, zero), f"{axis} < {extents[axis]}")] for axis in loop]
+    lower = [[clip(axis, extents[axis], len(loop))[0]] for axis in loop]
+    upper = [[clip(axis, extents[axis], len(loop))[1]] for axis in loop]
     for axis, pair in bounds:
         if axis not in position:
             raise ValueError(f"bounds names {axis!r}, which is no axis of {name}: its axes are {axes}")
@@ -255,6 +255,21 @@ def nested_points(rule: Rule, positions: Sequence[int]) -> Iterator[tuple[int, .
             coordinates.pop()
 
     yield from descend(0)
+
+
+def clip(axis: str, extent: int, axes: int) -> tuple[Bound, Bound]:
+    """Give the clip on an axis of a system of ``axes`` axes, as every rule carries it beside its declared bounds: a lower bound of zero and an upper bound one below the extent, both constants.
+
+    >>> clip("k", 4, 3)
+    (Bound(value=Affine(constant=0, terms=(0, 0, 0)), text='k >= 0'), Bound(value=Affine(constant=3, terms=(0, 0, 0)), text='k < 4'))
+    """
+    zero = (0,) * axes
+    return Bound(Affine(0, zero), f"{axis} >= 0"), Bound(Affine(extent - 1, zero), f"{axis} < {extent}")
+
+
+def undecided(value: Affine, names: str) -> str:
+    """Spell why a condition orders no bound: its sign the bounding box leaves open, ``g >= 0 holds at some points of the bounding box and fails at others``."""
+    return f"{value.spell(names)} >= 0 holds at some points of the bounding box and fails at others"
 
 
 def constant(rule: Rule, axis: str, value: int) -> Bound:

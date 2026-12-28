@@ -59,6 +59,20 @@ def random_bound(random, outer, axes):
     return "".join(parts).lstrip("+")
 
 
+# The ruled controls' statements, as the tests declare them at extents of their own where the kernels bind them.
+TRMM = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})  # C[i,j] = Σ_{k<=i} A[i,k]·B[k,j].
+TRIANGULAR_SUM = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})  # s[i] = Σ_{j<=i} a[i,j]·b[j].
+UNEVEN_SPLIT = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})  # s[i] = Σ_{j<i+W} a[i,j]·b[j], the clip at N cutting it.
+SHORT_INNER = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})  # s[i] = Σ_{j<i-2} a[i,j]·b[j], empty at i < 3.
+TRAILING_SQUARE = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})  # u = Σ over i, j > k, LU's nest.
+
+
+def trailing_square(n):
+    """Declare the trailing square's product in place, U[i,j] = Σₖ A[i,k]·A[k,j] over i, j > k, in LU's nest kij: the output axes are bounded by the chain axis."""
+    update = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+    return Program({"i": n, "j": n, "k": n}, [update], ("U",), in_place=("U",))
+
+
 def fan_out():
     """Declare a matrix product read by two reductions over different axes."""
     return Program(dict(i=2, k=2, j=2), (

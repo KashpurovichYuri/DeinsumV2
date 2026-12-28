@@ -11,7 +11,7 @@ from deinsum import (
     trace_in_statement_order, store_x_then_tile_u,
 )
 from papers.notes.control_declarations import ritj
-from tests.declarations import fan_out, triangular_product
+from tests.declarations import TRMM, fan_out, triangular_product
 
 
 def points(trace):
@@ -377,8 +377,7 @@ class RuledBoxOrderTest(unittest.TestCase):
         # length: C[i,j] takes i+1 steps, so the second and third steps reach only the addresses whose row allows them.
         # The order visits each point of the domain exactly once, is legal wherever the box lies, and replays to the
         # plain-loop product; the whole domain in one box visits the statement's points.
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
-        p = Program({"i": 5, "j": 3, "k": 5}, [trmm], ("C",))
+        p = Program({"i": 5, "j": 3, "k": 5}, [TRMM], ("C",))
         A = [[1 + 3 * i + k for k in range(5)] for i in range(5)]
         B = [[2 * k - j for j in range(3)] for k in range(5)]
         expected = triangular_product(A, B)
