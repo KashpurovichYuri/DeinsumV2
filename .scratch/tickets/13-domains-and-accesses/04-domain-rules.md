@@ -11,7 +11,7 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** both rounds implemented and reviewed, the findings fixed in a follow-up round that waits for its review (below)
+**Status:** implemented, reviewed on both axes, the findings fixed and reviewed again; it waits for one confirmation read (below)
 
 - [ ] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
 - [ ] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
@@ -396,9 +396,9 @@ confirmation read.
 
 ## Follow-up round, implemented on 2026-12-28
 
-`3847924..a38458e`, five commits: `1fccfde` the chain's step exact on every declaration, `08356c8`
-the refused image sized by its own array, `9b9cfb2` the pinned work evaluated as the pin does,
-`defacd4` where images are counted by visiting made visible, `a38458e` the floor's rule in one
+`3847924..67f36c2`, five commits: `1fccfde` the chain's step exact on every declaration, `08356c8`
+the refused image sized by its own array, `71bc8a4` the pinned work evaluated as the pin does,
+`9127cde` where images are counted by visiting made visible, `67f36c2` the floor's rule in one
 shape. 528 tests in about 190 seconds; the module commands byte-identical to the base; no edit in
 the tree that the implementer did not make.
 
@@ -438,3 +438,27 @@ with two meanings bear names that say which; 26 inline spellings of the controls
 **Left as recorded.** The three-tap window statement is still spelled twice in the tests, the two
 differing by their function, and a Cholesky-shaped nest once. Three commit bodies the Standards
 review named are reworded by the rebase above.
+
+## Review of the fixes, 2026-12-28, and the tidy round
+
+`3847924..67f36c2` reviewed on both axes by fresh reviewers under timeouts; 528 tests. *Spec:*
+W1, W2 and W3 closed, each reproduced on the tree before the fixes and gone after: the two shapes
+replay with values against plain loops and the report answers; a census of 1,000 further random
+programs and 35,100 operations raises nowhere the earlier tree did not; 510 chains on 654 nests
+equal plain loops on both paths of the step, the search path agreeing when the digit path is forced
+off; SymPy's evaluation of 281 ruled records agrees with the pin's number; 480 unions of images stay
+exact, none above 227 milliseconds. *Standards:* no hard violation in the five commits; every
+round-two finding closed but two left open by omission, the copies system a bare pair and the
+analysis calling a private method of the model by an existing precedent. One new defect: the
+fallback was disclosed only for an array the statement itself writes, `image_size` reading the visit
+record under the statement's name. Two notes for other tickets: a statement reading its own in-place
+array through another access raises on statement order and on the report, 116 of the reviewer's
+1,000 programs, which is ticket 05's line and ticket 07's; and the step's search path costs
+logarithmically in the extent, 2.3 milliseconds at a thousand against a hundredth on the digit
+path, now a sentence in `producer`'s docstring, the at-a-thousand tests covering the digit path.
+
+**The tidy round**, `1023862..b3218e7`: `1023862` the visit said on the access's array, with a test
+on an input read through nine shifts that fails on the package before it; `b3218e7` the dead local,
+the shadowing names, the shapes declared once, the names the reviews listed. 529 tests in 181
+seconds; the module commands byte-identical. One commit body that cited counts is reworded by the
+rebase that left these hashes.
