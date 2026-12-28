@@ -11,7 +11,7 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** both rounds implemented; the second's review is half done and the work is stopped on 2026-12-28 at the user's word (below)
+**Status:** both rounds implemented and reviewed, the findings fixed in a follow-up round that waits for its review (below)
 
 - [ ] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
 - [ ] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
@@ -270,9 +270,9 @@ its README and glossary work against what this round delivered and takes the glo
 
 ## Round two, implemented on 2026-12-28
 
-`112b146..44f7dde`, five commits: `b72087a` the image by elimination (`_domain_image.py`),
-`61c23c1` the unions and differences and the fresh-output check by image size, `c2d1b6d` the pin's
-clip in the record, `719d73e` the helpers gathered beside the rule, `44f7dde` the tests pruned and
+`112b146..356f9b2`, five commits (their hashes as a rebase left them after it reworded three bodies, the tree identical): `2c2f0ec` the image by elimination (`_domain_image.py`),
+`1c69f05` the unions and differences and the fresh-output check by image size, `3d6cb24` the pin's
+clip in the record, `68368b5` the helpers gathered beside the rule, `356f9b2` the tests pruned and
 their references shared. 514 tests in 193 seconds; the module commands byte-identical to the base;
 no single test above a second and a half. `trmm(1000,1000)` constructs in 17 milliseconds and
 states its floor in half a millisecond, from 19 seconds and 454; its three images in a quarter of a
@@ -308,7 +308,7 @@ GEMM per update, in `sources` and the emitter's per-point touches.
 
 ## Review of round two, 2026-12-28: the Standards axis
 
-Range `112b146..44f7dde`, a fresh read-only reviewer, every command under a timeout; 514 tests in
+Range `112b146..356f9b2`, a fresh read-only reviewer, every command under a timeout; 514 tests in
 180 seconds. Of round one's eleven findings on this axis, seven are closed (the repeated checks,
 the module's role, the box order's documented refusal, the helpers moved beside the rule, the
 misleading names, the dead code, the glossary's *Offset* entry) and one is closed on its
@@ -356,7 +356,7 @@ address by address with the statement order's traffic at least the floor, the te
 on 42 of 200 random programs with an in-place writer and visiting addresses exactly, the floor
 exact under eleven forced budgets.
 
-**W1, chains wrong on an accepted declaration.** `chain_box`, the speed-up of `c2d1b6d`, reads a
+**W1, chains wrong on an accepted declaration.** `chain_box`, the speed-up of `3d6cb24`, reads a
 step off by division and refuses the box only where an inner chain axis's bound names a chain
 axis; it ignores an output axis inner to a chain axis whose bound names it, which, fixed at the
 output coordinate, cuts the chain axis's range. On `s[i] = Σ_{k>=i} a[k,i]·b[k]` with
@@ -367,7 +367,7 @@ round two on some; one chain in 400 mis-steps. The published controls hide it. A
 "Statement order is legal for every accepted declaration: it is the canonical order".
 
 **W2, a refused projection sized by the wrong array.** `image_size`'s fallback enumerates with the
-statement's output shape rather than the access's array's, from `719d73e`: an operand of ten words
+statement's output shape rather than the access's array's, from `68368b5`: an operand of ten words
 is reported as four, and a scalar output with a rank-one operand raises `IndexError`, 35 of 36,856
 accepted random declarations.
 
@@ -393,3 +393,48 @@ over the declared ranges, with the reason in the record; the fallback observable
 tested or removed; the rest of the Standards list; the at-a-thousand tests for the chain. Then
 three commit bodies reworded on the clean tree, a review of the fixes on both axes, and one
 confirmation read.
+
+## Follow-up round, implemented on 2026-12-28
+
+`3847924..a38458e`, five commits: `1fccfde` the chain's step exact on every declaration, `08356c8`
+the refused image sized by its own array, `9b9cfb2` the pinned work evaluated as the pin does,
+`defacd4` where images are counted by visiting made visible, `a38458e` the floor's rule in one
+shape. 528 tests in about 190 seconds; the module commands byte-identical to the base; no edit in
+the tree that the implementer did not make.
+
+**The chain's step.** The brief offered a syntactic condition or the search; the syntactic one was
+built first and left an LU-shaped nest at seven times a GEMM's cost per update, since each search
+count on such a nest runs the whole case split. What landed is semantic and complete by
+construction: the chain's per-axis ranges are taken once per address by the elimination the images
+use, and the chain is read as digits exactly when its count equals the product of their sizes; any
+other chain is searched. TRMM and LU's nest both read as digits; `trmm(40,40)` replays in 2.6
+seconds and the trailing square in 3.0, against 2.8 and 2.6 before the fix, the second with wrong
+steps. **The census**, the reviewer's own probe: 1,546 accepted random programs and 34,012
+operations raise nowhere beyond the probe's deliberate producer on unwritten addresses, where round
+two raised on a statement-order replay, a fallback and four image sizes.
+
+**The case budget is gone.** Three random families, about 4,800 accepted programs, up to eight
+groups of accesses with every axis ruled by its outer axes: the most any union needed was 601
+cases against the budget of 5,000, almost all under a hundred. The terms cap stays with its test,
+and its comment says why: nine groups cost the count ten to forty times the address loop. A
+refused projection, a spent cap and a programming error are now distinct: `NoFormula` is raised by
+name, `enumerated_images` lists every array whose floor was counted by visiting addresses, and an
+access's `ImageSize.formula` is false when its image was. `Program`'s docstring states the
+fresh-output check's cost as the spec's row asks.
+
+**The pin's number** is the nested evaluation of Faulhaber's sums over the declared ranges, one
+case, no clip, an empty range worth what the polynomial says; it matched SymPy's `Sum(...).doit()`
+nested as the pin does on six named shapes and 300 random rules. `work_counts`: `short_inner(6)`
+`(6, 3)`, Example 1 at `T = N = 8` `(12, 0)`, `uneven_split(4,2)` `(13, 14)`, `trmm(4,3)` `None`.
+
+**Tests.** The two shapes the reviewer found, an address breaking an output axis's own bounds, 302
+non-empty random chains over about 1,100 programs with both paths counted, a census of 200 random
+programs replayed in statement order, and the two at-a-thousand tests of the chain's step. The
+floor's rule is one `FirstReads`, built once and read by the boxes, the counted unions and the
+address loop; the clip is one function; the helpers that two modules had defined under one name
+with two meanings bear names that say which; 26 inline spellings of the controls in the tests use
+`tests/declarations.py`.
+
+**Left as recorded.** The three-tap window statement is still spelled twice in the tests, the two
+differing by their function, and a Cholesky-shaped nest once. Three commit bodies the Standards
+review named are reworded by the rebase above.
