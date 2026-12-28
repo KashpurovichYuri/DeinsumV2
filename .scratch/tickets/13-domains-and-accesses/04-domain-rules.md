@@ -11,7 +11,7 @@ and the producer of a version be answered without visiting updates.
 
 **Blocked by:** [03 — Components with offsets and several operands](03-components-and-operands.md).
 
-**Status:** closed on 2026-12-28 at `cf1ddc2`, after a review on both axes of each round, a review of the fixes and one confirmation read. Round one `c99e2eb..112b146`, round two `112b146..356f9b2`, the fixes `3847924..67f36c2`, the tidy round `1023862` and `b3218e7`, the last corrections `cf1ddc2`; 529 tests in 184 seconds (below)
+**Status:** closed on 2026-12-28 at `2c856c8`, after a review on both axes of each round, a review of the fixes and one confirmation read. Round one `c99e2eb..112b146`, round two `112b146..a17f235`, the fixes `a34a98a..5042f78`, the tidy round `b836efb` and `a244869`, the last corrections `2c856c8`; 529 tests in 184 seconds (below)
 
 - [x] A domain rule gives each axis a lower and an upper bound, each an integer, an extent, an outer axis, or a sum of such terms with an integer constant; without a rule an axis runs from zero to its extent. A bound naming its own axis or an inner one is refused as not a loop nest, naming the axis. The spelling is this ticket's to settle and record.
 - [x] Control, TRMM: `C[i,j] = Σ_{k≤i} A[i,k]·B[k,j]`; the chain of `C[i,j]` has `i+1` steps, `producer(word, step)` inverts it, and work is `|j|·N(N+1)/2`, all compared with plain loops at small extents.
@@ -270,9 +270,9 @@ its README and glossary work against what this round delivered and takes the glo
 
 ## Round two, implemented on 2026-12-28
 
-`112b146..356f9b2`, five commits (their hashes as a rebase left them after it reworded three bodies, the tree identical): `2c2f0ec` the image by elimination (`_domain_image.py`),
-`1c69f05` the unions and differences and the fresh-output check by image size, `3d6cb24` the pin's
-clip in the record, `68368b5` the helpers gathered beside the rule, `356f9b2` the tests pruned and
+`112b146..a17f235`, five commits (their hashes as a rebase left them after it reworded three bodies, the tree identical): `15b7baa` the image by elimination (`_domain_image.py`),
+`583ed82` the unions and differences and the fresh-output check by image size, `95fea5e` the pin's
+clip in the record, `cbb3d71` the helpers gathered beside the rule, `a17f235` the tests pruned and
 their references shared. 514 tests in 193 seconds; the module commands byte-identical to the base;
 no single test above a second and a half. `trmm(1000,1000)` constructs in 17 milliseconds and
 states its floor in half a millisecond, from 19 seconds and 454; its three images in a quarter of a
@@ -308,7 +308,7 @@ GEMM per update, in `sources` and the emitter's per-point touches.
 
 ## Review of round two, 2026-12-28: the Standards axis
 
-Range `112b146..356f9b2`, a fresh read-only reviewer, every command under a timeout; 514 tests in
+Range `112b146..a17f235`, a fresh read-only reviewer, every command under a timeout; 514 tests in
 180 seconds. Of round one's eleven findings on this axis, seven are closed (the repeated checks,
 the module's role, the box order's documented refusal, the helpers moved beside the rule, the
 misleading names, the dead code, the glossary's *Offset* entry) and one is closed on its
@@ -356,7 +356,7 @@ address by address with the statement order's traffic at least the floor, the te
 on 42 of 200 random programs with an in-place writer and visiting addresses exactly, the floor
 exact under eleven forced budgets.
 
-**W1, chains wrong on an accepted declaration.** `chain_box`, the speed-up of `3d6cb24`, reads a
+**W1, chains wrong on an accepted declaration.** `chain_box`, the speed-up of `95fea5e`, reads a
 step off by division and refuses the box only where an inner chain axis's bound names a chain
 axis; it ignores an output axis inner to a chain axis whose bound names it, which, fixed at the
 output coordinate, cuts the chain axis's range. On `s[i] = Σ_{k>=i} a[k,i]·b[k]` with
@@ -367,7 +367,7 @@ round two on some; one chain in 400 mis-steps. The published controls hide it. A
 "Statement order is legal for every accepted declaration: it is the canonical order".
 
 **W2, a refused projection sized by the wrong array.** `image_size`'s fallback enumerates with the
-statement's output shape rather than the access's array's, from `68368b5`: an operand of ten words
+statement's output shape rather than the access's array's, from `cbb3d71`: an operand of ten words
 is reported as four, and a scalar output with a rank-one operand raises `IndexError`, 35 of 36,856
 accepted random declarations.
 
@@ -396,9 +396,9 @@ confirmation read.
 
 ## Follow-up round, implemented on 2026-12-28
 
-`3847924..67f36c2`, five commits: `1fccfde` the chain's step exact on every declaration, `08356c8`
-the refused image sized by its own array, `71bc8a4` the pinned work evaluated as the pin does,
-`9127cde` where images are counted by visiting made visible, `67f36c2` the floor's rule in one
+`a34a98a..5042f78`, five commits: `90ec04b` the chain's step exact on every declaration, `f9fc986`
+the refused image sized by its own array, `33e9943` the pinned work evaluated as the pin does,
+`6adee53` where images are counted by visiting made visible, `5042f78` the floor's rule in one
 shape. 528 tests in about 190 seconds; the module commands byte-identical to the base; no edit in
 the tree that the implementer did not make.
 
@@ -441,7 +441,7 @@ review named are reworded by the rebase above.
 
 ## Review of the fixes, 2026-12-28, and the tidy round
 
-`3847924..67f36c2` reviewed on both axes by fresh reviewers under timeouts; 528 tests. *Spec:*
+`a34a98a..5042f78` reviewed on both axes by fresh reviewers under timeouts; 528 tests. *Spec:*
 W1, W2 and W3 closed, each reproduced on the tree before the fixes and gone after: the two shapes
 replay with values against plain loops and the report answers; a census of 1,000 further random
 programs and 35,100 operations raises nowhere the earlier tree did not; 510 chains on 654 nests
@@ -457,8 +457,8 @@ array through another access raises on statement order and on the report, 116 of
 logarithmically in the extent, 2.3 milliseconds at a thousand against a hundredth on the digit
 path, now a sentence in `producer`'s docstring, the at-a-thousand tests covering the digit path.
 
-**The tidy round**, the two commits `1023862` and `b3218e7`: `1023862` the visit said on the access's array, with a test
-on an input read through nine shifts that fails on the package before it; `b3218e7` the dead local,
+**The tidy round**, the two commits `b836efb` and `a244869`: `b836efb` the visit said on the access's array, with a test
+on an input read through nine shifts that fails on the package before it; `a244869` the dead local,
 the shadowing names, the shapes declared once, the names the reviews listed. 529 tests in 181
 seconds; the module commands byte-identical. One commit body that cited counts is reworded by the
 rebase that left these hashes.
@@ -483,7 +483,7 @@ program.
 
 **What it left, and its disposition.** The README said the short inner's unwritten addresses were
 "still stored as output"; they are outputs at their input value and never stored, as the code, the
-spec's decision and the kernel's docstring say: corrected in `cf1ddc2`, with the same word in this
+spec's decision and the kernel's docstring say: corrected in `2c856c8`, with the same word in this
 ticket's third checkbox, in ticket 05's line on an output with offsets, and in the spec's testing
 decision. The comment on the terms cap understated a measured ratio; it now gives it as measured on
 one shape, seventy-odd times by the reader and sixty-odd by the implementer, the terms doubling
