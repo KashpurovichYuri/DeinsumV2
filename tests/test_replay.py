@@ -8,7 +8,10 @@ from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
     trace_in_statement_order,
 )
-from tests.declarations import SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, random_bound, rank_one_in_place, read_then_update_in_place, triangular_product
+from tests.declarations import (
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, random_bound, rank_one_in_place, read_then_update_in_place,
+    triangular_product,
+)
 
 
 def move(action, array, *indices):
@@ -658,13 +661,11 @@ class RuledReplayTests(unittest.TestCase):
         # y[i] = Σ_{|k-i|<W} a[k,i]·b[k]. Statement order runs each address's steps in loop order and the outputs are the
         # plain loops' over the same nests; one group reads each input address once and stores each output once, the
         # floor: a's 10 and b's 4 against s's 4, then a's 16 and b's 6 against y's 6.
-        triangle = Statement(Access("a", "ki"), Access("b", "k"), Access("s", "i"), "k", order="ki", bounds={"i": (0, "k+1")})
-        band = Statement(Access("a", "ki"), Access("b", "k"), Access("y", "i"), "k", order="ki", bounds={"i": ("k-W", "k+W+1")})
         a4, b4 = entries((4, 4), 1), entries((4,), 2)
         a6, b6 = entries((6, 6), 1), entries((6,), 2)
         for p, inputs, outputs, counted in (
-            (Program({"k": 4, "i": 4}, [triangle], ("s",)), {"a": a4, "b": b4}, {"s": [sum(a4[k][i] * b4[k] for k in range(i, 4)) for i in range(4)]}, (14, 4, 5)),
-            (Program({"k": 6, "i": 6, "w": 1}, [band], ("y",)), {"a": a6, "b": b6}, {"y": [sum(a6[k][i] * b6[k] for k in range(6) if abs(k - i) < 2) for i in range(6)]}, (22, 6, 4)),
+            (Program({"k": 4, "i": 4}, [INSIDE_OUT_TRIANGLE], ("s",)), {"a": a4, "b": b4}, {"s": [sum(a4[k][i] * b4[k] for k in range(i, 4)) for i in range(4)]}, (14, 4, 5)),
+            (Program({"k": 6, "i": 6, "w": 1}, [BAND], ("y",)), {"a": a6, "b": b6}, {"y": [sum(a6[k][i] * b6[k] for k in range(6) if abs(k - i) < 2) for i in range(6)]}, (22, 6, 4)),
         ):
             with self.subTest(bounds=p.statements[p.outputs[0]].bounds):
                 run = replay(p, inputs, p.total_words, trace_in_statement_order(p))

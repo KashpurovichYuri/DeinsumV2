@@ -64,13 +64,24 @@ TRMM = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", b
 TRIANGULAR_SUM = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})  # s[i] = Σ_{j<=i} a[i,j]·b[j].
 UNEVEN_SPLIT = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+W")})  # s[i] = Σ_{j<i+W} a[i,j]·b[j], the clip at N cutting it.
 SHORT_INNER = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})  # s[i] = Σ_{j<i-2} a[i,j]·b[j], empty at i < 3.
-TRAILING_SQUARE = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})  # u = Σ over i, j > k, LU's nest.
+TRAILING_SQUARE_SUM = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})  # u = Σ over i, j > k of a[i,j,k]·b[i,j,k], a scalar sum over LU's nest.
+# Other ruled shapes the tests share, which no kernel declares.
+INSIDE_OUT_TRIANGLE = Statement(Access("a", "ki"), Access("b", "k"), Access("s", "i"), "k", order="ki", bounds={"i": (0, "k+1")})  # s[i] = Σ_{k>=i} a[k,i]·b[k]: TRMM's triangle with its nest turned inside out, the reduction outermost and the output axis inside it, bounded by it.
+BAND = Statement(Access("a", "ki"), Access("b", "k"), Access("y", "i"), "k", order="ki", bounds={"i": ("k-W", "k+W+1")})  # y[i] = Σ_{|k-i|<W} a[k,i]·b[k], a band of the same nest.
+UNORDERABLE_BOUNDS = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": ("j+1", "i-j+1")})  # k from j+1 to i-j+1: which bound wins depends on i-2j, a condition on two axes that no bound on one of them gives.
 
 
-def trailing_square(n):
-    """Declare the trailing square's product in place, U[i,j] = Σₖ A[i,k]·A[k,j] over i, j > k, in LU's nest kij: the output axes are bounded by the chain axis."""
+def trailing_square_product(n):
+    """Declare LU's trailing-square product in place, U[i,j] = Σₖ A[i,k]·A[k,j] over i, j > k, in LU's nest kij: the output axes are bounded by the chain axis."""
     update = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
     return Program({"i": n, "j": n, "k": n}, [update], ("U",), in_place=("U",))
+
+
+def three_tap_window(n):
+    """Declare the three-tap window O[i-1] = I[i-1] + I[i] + I[i+1] over 0 < i < N-1: the rule keeps the shifted reads inside I, and O of N-2 words has every address written."""
+    window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
+                       reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
+    return Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)})
 
 
 def fan_out():

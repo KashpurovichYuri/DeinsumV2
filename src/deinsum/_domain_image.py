@@ -95,8 +95,9 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     axes = tuple(rule.loop_order[position] for position in order)
     extents = tuple(rule.extents[position] for position in order)
     zero = (0,) * len(order)
-    lower = [[clip(axis, extent, len(order))[0]] for axis, extent in zip(axes, extents)]
-    upper = [[clip(axis, extent, len(order))[1]] for axis, extent in zip(axes, extents)]
+    clips = [clip(axis, extent, len(order)) for axis, extent in zip(axes, extents)]
+    lower = [[low] for low, _ in clips]
+    upper = [[high] for _, high in clips]
     # The selected axes keep the bounding box the conditions were settled over, so that no condition dropped there is lost.
     for rank, position in enumerate(order):
         axis, extent, (least, greatest) = axes[rank], extents[rank], rule.intervals[position]
@@ -188,8 +189,9 @@ def concatenate(
 
     names = [f"{name}{dimension}" for dimension in range(rank)]
     extents = list(shape)
-    lower = [[clip(names[dimension], shape[dimension], total)[0]] for dimension in range(rank)]
-    upper = [[clip(names[dimension], shape[dimension], total)[1]] for dimension in range(rank)]
+    clips = [clip(axis, extent, total) for axis, extent in zip(names, shape)]
+    lower = [[low] for low, _ in clips]
+    upper = [[high] for _, high in clips]
     conditions: list[Affine] = []
     for copy, rule in enumerate(rules):
         suffix = f"_{copy + 1}" if len(rules) > 1 else ""

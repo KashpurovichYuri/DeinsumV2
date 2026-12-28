@@ -209,7 +209,7 @@ def _rule(bounds):
 _TERMS = 255  # The most terms a union of images is split into by inclusion and exclusion, 2^8 - 1 for eight groups of accesses: the largest union still counted, a ninth group's terms costing ten to forty times the address loop, which is exact as well.
 
 
-class FirstReads(NamedTuple):
+class _FirstReads(NamedTuple):
     """Sort an array's read images by the floor's rule for the first version of each of its addresses, which the three ways of counting the floor all read.
 
     An address no statement writes, or one a statement updates in place,
@@ -256,13 +256,13 @@ def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed
         cuts.append(sorted(ends))
     lengths = [[ends[c + 1] - ends[c] for c in range(len(ends) - 1)] for ends in cuts]
     # Per dimension and cell, the boxes holding that cell: a box spans a cell when its interval's endpoints, both cuts, enclose it.
-    holding = [[sum(1 << b for b, box in enumerate(boxes) if box[d].start <= ends[c] and ends[c + 1] <= box[d].stop)
+    holders = [[sum(1 << b for b, box in enumerate(boxes) if box[d].start <= ends[c] and ends[c + 1] <= box[d].stop)
                 for c in range(len(ends) - 1)] for d, ends in enumerate(cuts)]
     total = 0
     for cell in product(*(range(len(ends) - 1) for ends in cuts)):
         inside = (1 << len(boxes)) - 1
         for d, c in enumerate(cell):
-            inside &= holding[d][c]
+            inside &= holders[d][c]
         if inside & ((1 << len(kept)) - 1) and not inside >> len(kept):
             total += prod(lengths[d][c] for d, c in enumerate(cell))
     return total
@@ -814,19 +814,19 @@ class Program:
         return tuple(dict.fromkeys((statement.output.name, access) for statement in self.statements.values()
                                    for access in statement.operands if access.name == name))
 
-    def _first_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None) -> FirstReads:
-        """Sort an array's read images by the floor's rule for the first version of its addresses (``FirstReads``), the writer updating the array in place or ``None`` where no statement writes it."""
+    def _first_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None) -> _FirstReads:
+        """Sort an array's read images by the floor's rule for the first version of its addresses (``_FirstReads``), the writer updating the array in place or ``None`` where no statement writes it."""
         if writer is None:
-            return FirstReads(tuple(images), (), ())
+            return _FirstReads(tuple(images), (), ())
         written = (writer.output.name, writer.output)
         before = tuple(image for image in images if self.precedes(image[0], writer.output.name))
         later = tuple(image for image in images if not self.precedes(image[0], writer.output.name))
-        return FirstReads((*before, written) if writer.accumulates else before, later, (*before, written))
+        return _FirstReads((*before, written) if writer.accumulates else before, later, (*before, written))
 
     def _read_addresses(self, name: str) -> int:
-        """Count the addresses of an input array that some read names at version 0, exactly and without a visit.
+        """Count the addresses of an input array that some read names at version 0, exactly and without visiting an update.
 
-        The rule is ``FirstReads``, applied three ways. Where every
+        The rule is ``_FirstReads``, applied three ways. Where every
         statement concerned is rectangular the images are boxes
         (``_image``) and the unions and the difference are box arithmetic.
         Otherwise each union is inclusion and exclusion over the images,
@@ -885,8 +885,8 @@ class Program:
         projected = projection(system, range(len(shape)), conditions, copies[0][1].name)
         return 0 if projected is None else count(projected)
 
-    def _visited_reads(self, name: str, reads: FirstReads) -> int:
-        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule (``FirstReads``), through each read's fibre."""
+    def _visited_reads(self, name: str, reads: _FirstReads) -> int:
+        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule (``_FirstReads``), through each read's fibre."""
         selects = self._selects
         read = 0
         for address in product(*(range(n) for n in self.tensors[name].shape)):
@@ -1176,8 +1176,10 @@ class Program:
         one range per reduction axis, as TRMM's and LU's chains are, the
         step is undone by divisions on those ranges, found once per address
         by elimination; any other chain, a triangle in two reduction axes,
-        is searched on the count of its points before each coordinate. Each
-        answer visits no update.
+        is searched on the count of its points before each coordinate. The
+        divisions cost the same at any extent and the search the logarithm
+        of the extent, so only a chain read as digits answers as fast at a
+        thousand as at four. Each answer visits no update.
 
         >>> h = Statement(Access("T", "ijk"), Access("v", "k"), Access("h", "ij"), "k")
         >>> p = Program({"i": 2, "j": 3, "k": 5}, [h], ("h",))
@@ -1251,11 +1253,11 @@ class Program:
             coords = self._output_coordinates(self.statements[word.array].output, word)
             held = holding(rule, *fixing(rule, coords))
             try:
-                ranges = tuple(range_of(held, rule.loop_order.index(axis)) for axis in self._chain_order[word.array])
+                found = tuple(range_of(held, rule.loop_order.index(axis)) for axis in self._chain_order[word.array])
             except NoFormula:  # The elimination is refused: the chain is searched instead.
-                ranges = None
-            product = None if ranges is None or None in ranges else tuple(ranges)
-            self._products[word] = None if product is None or prod(map(len, product)) != self.chain_length(word) else product
+                found = None
+            ranges = None if found is None or None in found else tuple(found)
+            self._products[word] = None if ranges is None or prod(map(len, ranges)) != self.chain_length(word) else ranges
         return self._products[word]
 
     def _produce(self, word: Word, step: int, coords: dict[str, int], chain: str) -> Point:
@@ -1268,13 +1270,13 @@ class Program:
             step = size - 1
         if not 0 <= step < size:
             raise ValueError("reduction step outside domain")
-        product = self._product_ranges(word)
+        ranges = self._product_ranges(word)
         lower, upper = fixing(rule, coords)
         remaining = step
         for index, a in enumerate(chain):
-            if product is not None:
-                inside = prod(len(r) for r in product[index + 1:])  # The chain's points at each value of the axis.
-                coords[a] = product[index].start + remaining // inside
+            if ranges is not None:
+                inside = prod(len(r) for r in ranges[index + 1:])  # The chain's points at each value of the axis.
+                coords[a] = ranges[index].start + remaining // inside
                 remaining %= inside
             else:
                 position = rule.loop_order.index(a)
@@ -1367,11 +1369,11 @@ class Program:
         words = self.words(point)  # The position is that of an update of the domain.
         coordinates = dict(zip(rule.loop_order, self._loop_coordinates(point), strict=True))
         coords = {axis: coordinates[axis] for axis in self.statements[name].output.axes}
-        product = self._product_ranges(words[-1])
+        ranges = self._product_ranges(words[-1])
         lower, upper = fixing(rule, coords)
         for index, a in enumerate(chain):
-            if product is not None:
-                step += (coordinates[a] - product[index].start) * prod(len(r) for r in product[index + 1:])
+            if ranges is not None:
+                step += (coordinates[a] - ranges[index].start) * prod(len(r) for r in ranges[index + 1:])
             elif coordinates[a]:
                 step += count(rule, lower, [*upper, (rule.loop_order.index(a), constant(rule, a, coordinates[a] - 1))])
             fix(lower, upper, rule, a, coordinates[a])

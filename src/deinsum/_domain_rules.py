@@ -186,9 +186,9 @@ def parse_rule(
     the declared half-open end, and spelled as declared.
     """
     position = {axis: p for p, axis in enumerate(loop)}
-    zero = (0,) * len(loop)
-    lower = [[clip(axis, extents[axis], len(loop))[0]] for axis in loop]
-    upper = [[clip(axis, extents[axis], len(loop))[1]] for axis in loop]
+    clips = [clip(axis, extents[axis], len(loop)) for axis in loop]
+    lower = [[low] for low, _ in clips]
+    upper = [[high] for _, high in clips]
     for axis, pair in bounds:
         if axis not in position:
             raise ValueError(f"bounds names {axis!r}, which is no axis of {name}: its axes are {axes}")

@@ -14,8 +14,8 @@ from deinsum import (
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
 from tests.declarations import (
-    SHORT_INNER, TRAILING_SQUARE, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, nest_points, random_bound, rank_one_in_place,
-    read_then_update_in_place, trailing_square,
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, nest_points, random_bound,
+    rank_one_in_place, read_then_update_in_place, three_tap_window, trailing_square_product,
 )
 
 
@@ -666,8 +666,6 @@ class DomainRuleTests(unittest.TestCase):
         # the nest itself, in loop order, and each plain loop here is that nest. A ruled domain may be empty at some
         # outer coordinates, where the inner range is empty: the short inner domain has none at i < 3, Example 1's window
         # closes at t >= N/2 and the triangular sum's diagonal is its last inner value.
-        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
-                           reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
         m, n, w = 4, 3, 2
         for name, p, loops in [
             ("C", Program({"i": m, "j": n, "k": m}, [TRMM], ("C",)),
@@ -675,8 +673,8 @@ class DomainRuleTests(unittest.TestCase):
             ("s", Program({"i": n, "j": n}, [TRIANGULAR_SUM], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i + 1)]),
             ("s", Program({"i": n, "j": n, "w": w}, [UNEVEN_SPLIT], ("s",)), [Point("s", (i, j)) for i in range(n) for j in range(min(i + w, n))]),
             ("s", Program({"i": n, "j": n}, [SHORT_INNER], ("s",), in_place=("s",)), [Point("s", (i, j)) for i in range(n) for j in range(i - 2)]),
-            ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), [Point("O", (i,)) for i in range(1, n - 1)]),
-            ("u", Program({"i": n, "j": n, "k": n}, [TRAILING_SQUARE], ("u",)),
+            ("O", three_tap_window(n), [Point("O", (i,)) for i in range(1, n - 1)]),
+            ("u", Program({"i": n, "j": n, "k": n}, [TRAILING_SQUARE_SUM], ("u",)),
              [Point("u", (k, i, j)) for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n)]),
             ("A", example_one(6, 3), [Point("A", (t, i)) for t in range(1, 3) for i in range(t, 6 - t)]),  # 2T <= N: the window never closes.
             ("A", example_one(6, 5), [Point("A", (t, i)) for t in range(1, 5) for i in range(t, 6 - t)]),  # 2T > N: it closes at t = 3.
@@ -696,7 +694,7 @@ class DomainRuleTests(unittest.TestCase):
         self.assertEqual(next(p.points("C")), Point("C", (0, 0, 0)))
         self.assertEqual([q.indices for q in islice(p.points("C"), 4)], [(0, 0, 0), (0, 1, 0), (0, 2, 0), (1, 0, 0)])
         self.assertLess(perf_counter() - started, 1.0)
-        q = Program({"i": 1000, "j": 1000, "k": 1000}, [TRAILING_SQUARE], ("u",))
+        q = Program({"i": 1000, "j": 1000, "k": 1000}, [TRAILING_SQUARE_SUM], ("u",))
         self.assertEqual([point.indices for point in islice(q.points("u"), 3)], [(0, 1, 1), (0, 1, 2), (0, 1, 3)])
         self.assertEqual(next(Program({"i": 1000, "j": 1000}, [Statement(Access("a", "ij"), Access("b", "ji"), Access("s", ""), "ij", bounds={"j": ("i+1", "J")})], ("s",)).points("s")),
                          Point("s", (0, 1)))
@@ -761,10 +759,7 @@ class DomainRuleTests(unittest.TestCase):
         # Over 0 < i < N-1 the three reads I[i-1], I[i] and I[i+1] lie inside I; over the whole extent I[i-1] leaves I
         # at i = 0, as before. Over a domain whose axis does not run over the whole extent, the message names the interval
         # the axis runs over.
-        taps = (Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,)))
-        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=taps, reduction="", function=lambda a, x, b, y, c, z: a * x + b * y + c * z,
-                           bounds={"i": (1, "I-1")})
-        p = Program({"i": 5}, [window], ("O",), shapes={"I": (5,), "O": (3,)})
+        p = three_tap_filter(5)
         self.assertEqual([p.words(q) for q in p.points("O")][0],
                          (Word("km", ()), Word("I", (0,)), Word("k0", ()), Word("I", (1,)), Word("kp", ()), Word("I", (2,)), Word("O", (0,))))
         shifted = Statement(output=Access("C", "i", offsets=(-2,)), operands=(Access("A", "i", offsets=(1,)),), reduction="", function=lambda a: a, bounds={"i": (2, "I")})
@@ -786,13 +781,13 @@ class DomainRuleTests(unittest.TestCase):
     def test_a_declared_order_is_the_one_order_of_the_points_the_rules_and_a_points_indices(self):
         # With an order the domain axes, the loop order and Point.indices coincide; a rule is read against it, so a bound
         # may name an axis the default order would have put inside. Without one, nothing moves.
-        p = Program({"i": 3, "j": 3, "k": 2}, [TRAILING_SQUARE], ("u",))
+        p = Program({"i": 3, "j": 3, "k": 2}, [TRAILING_SQUARE_SUM], ("u",))
         self.assertEqual((p.axes["u"], p.loop_order("u")), ("kij", "kij"))
         self.assertEqual(p.point("u", i=2, j=1, k=0), Point("u", (0, 2, 1)))
         self.assertEqual(p.incidence("u"), ((1, 1, 1), (1, 1, 1), (0, 0, 0)))
         self.assertEqual(p.free_axes("u"), "")
         with self.assertRaisesRegex(ValueError, r"not a loop nest: 'k\+1', the lower bound of i in u, names k, an axis inner to i in the loop order ijk"):
-            Program({"i": 3, "j": 3, "k": 2}, [replace(TRAILING_SQUARE, order=None)], ("u",))
+            Program({"i": 3, "j": 3, "k": 2}, [replace(TRAILING_SQUARE_SUM, order=None)], ("u",))
         gemm_like = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", order="jik")
         q = Program({"i": 2, "j": 3, "k": 2}, [gemm_like], ("C",))
         self.assertEqual((q.axes["C"], q.loop_order("C"), q.free_axes("C")), ("jik", "jik", "ji"))
@@ -866,18 +861,15 @@ class RuledWorkTests(unittest.TestCase):
         # Work is the number of points of the ruled domain, counted in closed form: each shape against its closed form,
         # the pin's count_V among them, and against plain loops written from the nest.
         m, n, w = 6, 7, 3
-        window = Statement(output=Access("O", "i", offsets=(-1,)), operands=(Access("I", "i", offsets=(-1,)), Access("I", "i"), Access("I", "i", offsets=(1,))),
-                           reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I-1")})
-        lu = Statement(Access("A", "ik"), Access("A", "kj"), Access("U", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         cholesky = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
         for name, p, closed, loops in [
             ("C", Program({"i": m, "j": n, "k": m}, [TRMM], ("C",)), n * m * (m + 1) // 2, sum(1 for i in range(m) for j in range(n) for k in range(i + 1))),
             ("s", Program({"i": n, "j": n}, [TRIANGULAR_SUM], ("s",)), n * (n + 1) // 2, sum(1 for i in range(n) for j in range(i + 1))),
             ("s", Program({"i": n, "j": n, "w": w}, [UNEVEN_SPLIT], ("s",)), sum(min(i + w, n) for i in range(n)), sum(1 for i in range(n) for j in range(min(i + w, n)))),
             ("s", Program({"i": n, "j": n}, [SHORT_INNER], ("s",), in_place=("s",)), sum(max(i - 2, 0) for i in range(n)), sum(1 for i in range(n) for j in range(max(i - 2, 0)))),
-            ("O", Program({"i": n}, [window], ("O",), shapes={"I": (n,), "O": (n - 2,)}), n - 2, sum(1 for i in range(1, n - 1))),
+            ("O", three_tap_window(n), n - 2, sum(1 for i in range(1, n - 1))),
             ("A", example_one(8, 4), (4 - 1) * (8 - 4), sum(1 for t in range(1, 4) for i in range(t, 8 - t))),  # The window never closes: (T-1)(N-T).
-            ("U", Program({"i": n, "j": n, "k": n}, [lu], ("U",), in_place=("U",)), n * (n - 1) * (2 * n - 1) // 6,
+            ("U", trailing_square_product(n), n * (n - 1) * (2 * n - 1) // 6,
              sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n))),
             ("u", Program({"i": n, "j": n, "k": n}, [cholesky], ("u",)), (n ** 3 - n) // 6, sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, i + 1))),
         ]:
@@ -925,8 +917,8 @@ class RuledWorkTests(unittest.TestCase):
         # time enumerating it at a thousand would take. Measured at most 4 ms at four and 24 ms at a thousand, the
         # search for each axis's coordinates growing with the extent's logarithm; the bound of 50 ms is twice the larger.
         for axes, extents, bounds, closed in [
-            ("ijk", lambda n: {"i": n, "j": n, "k": n}, {"k": (0, "i+1")}, lambda n: n * n * (n + 1) // 2),  # TRMM.
-            ("kij", lambda n: {"i": n, "j": n, "k": n}, {"i": ("k+1", "I"), "j": ("k+1", "J")}, lambda n: n * (n - 1) * (2 * n - 1) // 6),  # LU's domain.
+            ("ijk", lambda n: {"i": n, "j": n, "k": n}, dict(TRMM.bounds), lambda n: n * n * (n + 1) // 2),  # TRMM.
+            ("kij", lambda n: {"i": n, "j": n, "k": n}, dict(TRAILING_SQUARE_SUM.bounds), lambda n: n * (n - 1) * (2 * n - 1) // 6),  # LU's domain.
             ("ij", lambda n: {"i": n, "j": n, "w": 3}, {"j": (0, "i+W")}, lambda n: sum(min(i + 3, n) for i in range(n))),  # The uneven split.
             ("ti", lambda n: {"i": n, "t": n}, {"t": ("1", "T"), "i": ("t", "I-t")}, lambda n: sum(max(n - 2 * t, 0) for t in range(1, n))),  # Example 1.
         ]:
@@ -941,15 +933,14 @@ class RuledWorkTests(unittest.TestCase):
         # k from j+1 to i-j: which of the lower and the upper bound wins depends on i - 2j, a condition on two axes
         # that no bound on one of them gives, so the declaration is refused at construction and the message names both.
         with self.assertRaisesRegex(ValueError, r"cannot order the bounds k >= j\+1 and k < i-j\+1 of s: i-2j-1 >= 0"):
-            bare("ijk", {"i": 8, "j": 8, "k": 8}, {"k": ("j+1", "i-j+1")})
-        trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": ("j+1", "i-j+1")})
+            bare("ijk", {"i": 8, "j": 8, "k": 8}, dict(UNORDERABLE_BOUNDS.bounds))
         with self.assertRaisesRegex(ValueError, r"cannot order the bounds k >= j\+1 and k < i-j\+1 of C"):
-            Program({"i": 8, "j": 8, "k": 8}, [trmm], ("C",))
+            Program({"i": 8, "j": 8, "k": 8}, [UNORDERABLE_BOUNDS], ("C",))
         # Each alone orders on one axis and declares: the pin's k < j <= i among them.
         bare("ijk", {"i": 8, "j": 8, "k": 8}, {"k": ("j+1", "I"), "j": (0, "i+1")})
         # Whether a condition must be read depends on the extents: over a small enough box its sign is settled, here by
         # i = 0 making k's range empty at every point, and the declaration is accepted with no work.
-        settled = bare("ijk", {"i": 1, "j": 6, "k": 6}, {"k": ("j+1", "i-j+1")})
+        settled = bare("ijk", {"i": 1, "j": 6, "k": 6}, dict(UNORDERABLE_BOUNDS.bounds))
         self.assertEqual((settled.work_of("s"), list(settled.points("s"))), (0, []))
 
 
@@ -1040,11 +1031,9 @@ class RuledChainTests(unittest.TestCase):
         # triangle with its nest turned inside out, and a band, y[i] = Σ_{|k-i|<W} a[k,i]·b[k]. Fixing i at the address
         # cuts k's range, so k's own range would start every chain of the triangle at k = 0 and end it at K-1, four
         # steps where s[1] has three. Each chain is the points of the nest, by plain loops, at the address; every step
-        # and producer are read from the domain. The report answers on both shapes: a candidate and a fallback, each
-        # replays every update once and at least the floor.
-        triangle = Statement(Access("a", "ki"), Access("b", "k"), Access("s", "i"), "k", order="ki", bounds={"i": (0, "k+1")})
-        band = Statement(Access("a", "ki"), Access("b", "k"), Access("y", "i"), "k", order="ki", bounds={"i": ("k-W", "k+W+1")})
-        for p, lengths in ((Program({"k": 4, "i": 4}, [triangle], ("s",)), [4, 3, 2, 1]), (Program({"k": 6, "i": 6, "w": 1}, [band], ("y",)), [2, 3, 3, 3, 3, 2])):
+        # and producer are read from the domain. The report answers on both shapes, a candidate and a fallback, and the
+        # candidate's trace replays every update once and at least the floor; statement order's replay is test_replay's.
+        for p, lengths in ((Program({"k": 4, "i": 4}, [INSIDE_OUT_TRIANGLE], ("s",)), [4, 3, 2, 1]), (Program({"k": 6, "i": 6, "w": 1}, [BAND], ("y",)), [2, 3, 3, 3, 3, 2])):
             output = p.outputs[0]
             with self.subTest(bounds=p.statements[output].bounds):
                 points = nest_points("ki", dict(p.extents), dict(p.statements[output].bounds))
@@ -1061,11 +1050,10 @@ class RuledChainTests(unittest.TestCase):
                 report = analyze_io(p, p.total_words)
                 self.assertIsInstance(report.candidate(), Candidate)
                 self.assertIsInstance(report.fallback, (Candidate, Miss))
-                for trace in (report.candidate_trace(), trace_in_statement_order(p)):
-                    run = replay(p, None, p.total_words, trace, report.recomputation)
-                    self.assertEqual((run.updates, run.traffic >= p.compulsory), (p.work, True))
+                run = replay(p, None, p.total_words, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.updates, run.traffic >= p.compulsory), (p.work, True))
 
-    def test_an_address_whose_output_coordinates_break_an_output_axiss_own_bounds_has_no_update(self):
+    def test_an_address_whose_output_coordinates_break_the_bounds_of_an_output_axis_has_no_update(self):
         # C[i,j] = Σₖ A[i,k]·B[k,j] over j <= i, C updated in place: the rule bounds j, an output axis, by i, another one,
         # so every written address has the whole reduction for its chain and reads each step as a digit of k, while C[i,j]
         # with j > i, which no point of the domain selects, keeps its input value: a chain of no update and no producer.
@@ -1144,7 +1132,7 @@ class RuledChainTests(unittest.TestCase):
         # trailing square; each allowance is fifty times the thousand-extent time, on top of the four-extent time.
         self.time_fifty_answers(Program.reduction_step, (
             ("trmm", lambda n: trmm(n, n), lambda p, k: (Point("C", (p.extents["i"] - 1, p.extents["j"] - 1, k % p.extents["i"])),), 0.1),
-            ("trailing square", trailing_square, lambda p, k: (Point("U", (k * 19 % (p.extents["i"] - 1), p.extents["i"] - 1, p.extents["j"] - 1)),), 0.1),
+            ("trailing square", trailing_square_product, lambda p, k: (Point("U", (k * 19 % (p.extents["i"] - 1), p.extents["i"] - 1, p.extents["j"] - 1)),), 0.1),
         ))
 
     def test_producer_answers_at_a_thousand_as_fast_as_at_four(self):
@@ -1153,7 +1141,7 @@ class RuledChainTests(unittest.TestCase):
         # the trailing square; each allowance is fifty times the thousand-extent time, on top of the four-extent time.
         self.time_fifty_answers(Program.producer, (
             ("trmm", lambda n: trmm(n, n), lambda p, k: (Word("C", (p.extents["i"] - 1, p.extents["j"] - 1)), k % p.extents["i"]), 0.1),
-            ("trailing square", trailing_square, lambda p, k: (Word("U", (p.extents["i"] - 1, p.extents["j"] - 1)), k * 19 % (p.extents["i"] - 1)), 0.1),
+            ("trailing square", trailing_square_product, lambda p, k: (Word("U", (p.extents["i"] - 1, p.extents["j"] - 1)), k * 19 % (p.extents["i"] - 1)), 0.1),
         ))
 
 
@@ -1406,7 +1394,7 @@ class RuledImageTests(unittest.TestCase):
         self.assertEqual(p.enumerated_images, (("out", Access("b", "s")),))
         self.assertEqual(Program({"p": 2, "o": 2, "s": 2}, [statement], ("out",), in_place=("out",)).enumerated_images, ())
 
-    def test_an_enumerated_image_runs_over_its_accesss_array_not_the_statements_output(self):
+    def test_an_enumerated_image_runs_over_the_array_of_its_access_not_that_of_the_statement(self):
         # The refused projection of b[s] with b of ten words behind a four-word output: the enumeration keeps each address
         # of b's own array that a point selects, all ten here since s runs to its extent, where the output's shape cut the
         # count to four. A scalar output, of no shape to index, raised instead of answering; its rank-one operand is sized
