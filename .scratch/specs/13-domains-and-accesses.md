@@ -148,13 +148,20 @@ record; the contract above is what it must express.
 - **A same-statement read's producer precedes it.** The difference of the two updates'
   coordinates at the first axis where they differ settles that on the affine structure; a read
   whose producer follows it is refused.
-- **The loop order is the statement's own.** Axes in the declared order; today's order, the
-  program's extent order restricted to the statement, stays the default. Reductions keep their
+- **The loop order is the statement's own.** Axes in the declared order, spelled `order=` in ticket
+  04; today's order stays the default, every axis in the program's extent order with the reduction
+  axes in their places in their declared order, and `program.axes[name]` follows whichever holds.
+  Reductions keep their
   order under the ordered contract; the restatement finds SOAP's class does the same (§2.3), and
   the (J,K)-tiled MTTKRP order is an order of a differently declared nest.
 - **Work and chains without visiting updates.** Work sums the innermost extent over the outer
   coordinates; a version's position follows from the affine bounds; where an inverse cannot be
-  given the declaration is refused, and the refusal says so.
+  given the declaration is refused, and the refusal says so. [Ticket 04: one summation, nested
+  Faulhaber sums with case splits in exact rationals, counts the work, a chain, a fibre and an image
+  at a cost independent of the extents; what is refused is a comparison of two axes with a
+  coefficient other than one on the later one, at construction, naming the bounds. A chain's step
+  is read by division where the chain is a product of its axes' ranges and searched otherwise, the
+  search logarithmic in the extent.]
 - **The pin's statement model is replaced, with its record kept.** Its merged ranges and largest
   member's work, its loop-derived SSA dimension and its `free_parameter` return are documented in
   [09/09](../tickets/09-analysis-and-ri/09-dace-decisions.md) and not reproduced.
