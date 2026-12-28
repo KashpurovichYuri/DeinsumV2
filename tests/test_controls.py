@@ -540,14 +540,20 @@ class RuledControlTests(unittest.TestCase):
                          (("km", "I", "k0", "kp"), ("O",), (("i", (1, "I-1")),), (4,), 4, 3 + 6 + 4))
         self.assertEqual(window.image_size("O", Access("I", "i", offsets=(-1,))).addresses, 4)  # Each shifted read covers four addresses; together I.
 
-    def test_the_explanations_name_the_clip_the_pin_lacks_where_it_changes_the_work(self):
-        # The pin's count_V sums the declared triples and never cuts a bound at the extent: over j < i+W past N it counts
-        # every j up to i+W, where the package's count stops at N. Where the two differ the record carries both numbers and
-        # each explanation repeats them; where the clip never binds, as on TRMM's k <= i, neither says anything.
-        uneven = analyze_io(uneven_split(4, 2), capacity=5)
-        self.assertEqual(uneven.soap_reference[0].work_counts, (13, 14))
-        for explanation in (uneven.groups[0].explanation, uneven.certificate.explanation):
-            self.assertIn("Work of s: 13 with each bound cut at the extent, 14 under the pinned count_V", explanation)
+    def test_the_explanations_name_how_the_pins_count_differs_where_it_does(self):
+        # The pin's count_V sums the declared triples and evaluates each sum's polynomial at its limits: over j < i+W past N
+        # it counts every j up to i+W, where the package's count stops at N, and over j < i-2 at i < 3 the empty range's
+        # polynomial goes negative, where the package's count reads it as empty. Where the two differ the record carries
+        # both numbers and each explanation repeats them with the reason; where neither tells them apart, as on TRMM's
+        # k <= i, neither says anything.
+        for control, counts, sentence in (
+            (uneven_split(4, 2), (13, 14), "Work of s: 13 with each bound cut at the extent and an empty range counted empty, 14 under the pinned count_V, which does neither"),
+            (short_inner(6), (6, 3), "Work of s: 6 with each bound cut at the extent and an empty range counted empty, 3 under the pinned count_V, which does neither"),
+        ):
+            report = analyze_io(control, capacity=5)
+            self.assertEqual(report.soap_reference[0].work_counts, counts)
+            for explanation in (report.groups[0].explanation, report.certificate.explanation):
+                self.assertIn(sentence, explanation)
         report = analyze_io(trmm(4, 3), capacity=5)
         self.assertIsNone(report.soap_reference[0].work_counts)
         for explanation in (report.groups[0].explanation, report.certificate.explanation):

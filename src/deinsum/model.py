@@ -32,7 +32,7 @@ from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from ._domain_count import Budget, count, reaches
+from ._domain_count import Budget, count, pinned, reaches
 from ._domain_image import concatenate, projection, range_of
 from ._domain_rules import clipped, constant, fix, fixing, holding, nested_points, parse_rule, unclipped
 
@@ -599,7 +599,7 @@ class Program:
         self._steps: dict[Point, int] = {}  # The position of each update in its chain, as it is asked for.
         self._words: dict[Point, tuple[Word, ...]] = {}  # The addresses of each update of a ruled statement, as they are asked for.
         self._produced: dict[tuple[Word, int], Point] = {}  # The update of each ruled chain at each step, as it is asked for.
-        self._unclipped: dict[str, int | None] = {}  # Per ruled statement the pin's work, which never clips, as it is asked for.
+        self._pinned: dict[str, int] = {}  # Per ruled statement the pin's work, which never clips and sums an empty range, as it is asked for.
         self._images: dict[tuple[str, Access], ImageSize] = {}  # The image of each access of a ruled statement, as it is asked for.
         self._shared_images: dict[frozenset[tuple[str, Access]], int] = {}  # The addresses each set of accesses of one array share, as it is asked for.
         self.tensors = MappingProxyType(tensors)
@@ -929,19 +929,16 @@ class Program:
         self.statement(name)
         return self._work[name]
 
-    def _unclipped_work(self, name: str) -> int | None:
-        """Give the work of a ruled statement as the pin's ``count_V`` finds it, summing the declared bounds alone, never cut at the extent; ``None`` where the count cannot be ordered.
+    def _pinned_work(self, name: str) -> int:
+        """Give the work of a ruled statement as the pin's ``count_V`` finds it: nested sums over the declared ranges by Faulhaber's polynomials, never cut at the extent, an empty range going negative.
 
         The report's record compares it with ``work_of``; where they differ
         the pin's expression evaluates to another number than the
         package's, and the record says both.
         """
-        if name not in self._unclipped:
-            try:
-                self._unclipped[name] = count(unclipped(self._rules[name]))
-            except ValueError:
-                self._unclipped[name] = None
-        return self._unclipped[name]
+        if name not in self._pinned:
+            self._pinned[name] = pinned(unclipped(self._rules[name]))
+        return self._pinned[name]
 
     def same_as(self, other: "Program") -> bool:
         """Compare two declarations by extents, statements, outputs, the arrays updated in place and the arrays' shapes, ignoring extent insertion order.

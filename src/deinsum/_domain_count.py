@@ -163,6 +163,32 @@ def count(
     return int(total)
 
 
+def pinned(rule: Rule) -> int:
+    """Evaluate the work of a ruled domain as the pinned estimator's ``count_V`` does: nested sums over each axis's last declared range by Faulhaber's polynomials, from the innermost outward, one case and no condition.
+
+    The pin sums its loops' inclusive triples with SymPy, which evaluates
+    each sum's polynomial at its limits: a bound beyond the extent is not
+    cut, and an empty range gives the negative of the points it lacks,
+    where ``count`` reads it as empty and carries each case's non-emptiness
+    outward. Take ``unclipped`` of a statement's rule, whose ruled axes
+    keep their declared bounds alone and whose unruled axes their whole
+    extent: the pin's triples. The answer needs no refusal.
+
+    >>> from deinsum._domain_rules import parse_rule, unclipped
+    >>> short = parse_rule("s", "ij", "ij", {"i": 6, "j": 6}, (("j", (0, "i-2")),))
+    >>> pinned(unclipped(short)), count(short)  # j from 0 to i-3 is empty at i < 3 and gives -2 and -1 there.
+    (3, 6)
+    >>> uneven = parse_rule("s", "ij", "ij", {"i": 4, "j": 4, "w": 2}, (("j", (0, "i+W")),))
+    >>> pinned(unclipped(uneven)), count(uneven)
+    (14, 13)
+    """
+    n = len(rule.loop_order)
+    poly: Poly = {(0,) * n: Fraction(1)}
+    for level in range(n - 1, -1, -1):
+        poly = _faulhaber_sum(poly, level, n, rule.lower[level][-1].value, rule.upper[level][-1].value)
+    return int(sum(poly.values()))
+
+
 def reaches(rule: Rule) -> dict[str, tuple[int, int] | None]:
     """Give per axis the least and the greatest coordinate it takes over a domain, ``None`` for each when no point exists.
 
@@ -274,11 +300,16 @@ def _refusal(rule: Rule, condition: Condition) -> str:
 
 
 def _summed(poly: Poly, level: int, n: int, low: Affine, high: Affine) -> Poly:
-    """Sum a polynomial over the axis at ``level`` from ``low`` to ``high``, both affine in the axes outside it, by Faulhaber's power sums."""
+    """Sum a polynomial over the axis at ``level`` from ``low`` to ``high``, both affine in the axes outside it, by Faulhaber's power sums, an empty numeric range contributing nothing."""
     constant = (0,) * n
     if not any(low.terms) and not any(high.terms) and set(poly) <= {constant}:  # Everything is numeric, as in a chain, a step or a fibre: no polynomial is needed.
         length = high.constant - low.constant + 1
         return {constant: poly.get(constant, Fraction(0)) * length} if length > 0 and poly else {}
+    return _faulhaber_sum(poly, level, n, low, high)
+
+
+def _faulhaber_sum(poly: Poly, level: int, n: int, low: Affine, high: Affine) -> Poly:
+    """Sum a polynomial over the axis at ``level`` from ``low`` to ``high`` by Faulhaber's power sums, evaluated at ``high`` and one below ``low`` whatever their order: an empty range gives the negative of what it lacks."""
     by_degree: dict[int, Poly] = {}
     for exponents, coefficient in poly.items():
         rest = exponents[:level] + (0,) * (n - level)

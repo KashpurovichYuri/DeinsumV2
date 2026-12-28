@@ -905,6 +905,17 @@ class RuledWorkTests(unittest.TestCase):
         empty = bare("ij", {"i": 3, "j": 3}, {"i": ("2", "I"), "j": ("i+1", "J")})
         self.assertEqual((empty.work_of("s"), list(empty.points("s"))), (0, []))
 
+    def test_the_records_work_count_gives_the_pins_number_where_an_empty_range_tells_them_apart(self):
+        # The pin's count_V evaluates each sum's polynomial at its limits, so an empty range goes negative instead of
+        # counting nothing: over Example 1's window at T = N the range of i closes at t = 4 and its polynomial takes back
+        # what the open ranges gave, and the pin reads 0 where the package counts the twelve points. The record carries
+        # both and the explanations say why; at T = N/2 the window never closes and the two agree.
+        report = analyze_io(example_one(8, 8), capacity=5)
+        self.assertEqual(report.soap_reference[0].work_counts, (12, 0))
+        for explanation in (report.groups[0].explanation, report.certificate.explanation):
+            self.assertIn("Work of A: 12 with each bound cut at the extent and an empty range counted empty, 0 under the pinned count_V", explanation)
+        self.assertIsNone(analyze_io(example_one(8, 4), capacity=5).soap_reference[0].work_counts)
+
     def test_the_work_of_random_ruled_domains_equals_their_plain_loops_and_a_refusal_only_raises(self):
         # The independent reference is plain loops over the nest, each axis from its declared lower to its upper bound,
         # cut to its extent. Random bounds name outer axes with unit coefficients and constants that often fall outside

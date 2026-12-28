@@ -205,9 +205,11 @@ def unclipped(rule: Rule) -> Rule:
     """Give the rule as the pin reads a domain: each ruled axis's declared bounds alone, the clip kept on an axis without a rule.
 
     The pin's ``count_V`` sums the declared triples and never cuts a bound
-    at the extent, so its work is the count of this rule where the package's
-    is the count of ``rule``. A ruled axis is one with a declared bound, kept
-    after the clip in ``rule``.
+    at the extent, so its work is ``pinned`` of this rule where the
+    package's is ``count`` of ``rule``; the pin also sums an empty range's
+    polynomial, which goes negative, where the count reads it as empty. A
+    ruled axis is one with a declared bound, kept after the clip in
+    ``rule``.
 
     >>> rule = parse_rule("s", "ij", "ij", {"i": 4, "j": 4, "w": 2}, (("j", (0, "i+W")),))
     >>> [bound.text for bound in unclipped(rule).upper[1]], [bound.text for bound in rule.upper[1]]

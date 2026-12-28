@@ -147,10 +147,12 @@ class SoapReference:
     stand beside it, under their members' covers. The work of a single ruled
     statement is spelled as the pin's ``count_V`` spells it, nested sums
     over its loops' triples (``_ruled_work``), not as the product of its
-    symbols; the pin never clips a bound at the extent, where the package's
-    count does, so ``work_counts`` gives both numbers where they differ,
-    the package's first, and ``None`` where they agree or the group is not
-    one ruled statement; the explanations repeat them.
+    symbols; the pin never clips a bound at the extent and sums an empty
+    range's polynomial, which goes negative, where the package's count does
+    the one and reads the other as empty, so ``work_counts`` gives both
+    numbers where they differ, the package's first, and ``None`` where they
+    agree or the group is not one ruled statement; the explanations repeat
+    them.
 
     ``required_data`` lists operand and result occurrences for a single
     statement, and distinct external tensor/access pairs for a fused
@@ -185,7 +187,7 @@ class SoapReference:
     work: str
     branch: str | None
     beyond: str | None = None  # What the pinned pass may state beyond recorded_data where the declaration does not settle it.
-    work_counts: tuple[int, int] | None = None  # For one ruled statement whose counts differ: the package's, each bound cut at the extent, then the pin's count_V over the declared bounds alone.
+    work_counts: tuple[int, int] | None = None  # For one ruled statement whose counts differ: the package's, each bound cut at the extent and an empty range counted empty, then the pin's count_V over the declared ranges, which does neither.
     responder: str | None = None
     intensity: tuple[Fraction, Fraction] | None = None
     budget: Fraction | None = None
@@ -800,8 +802,8 @@ def _reference(
     work = _ruled_work(program, statements[0]) if ruled else "*".join(variables) or "1"
     work_counts = None
     if ruled:
-        ours, theirs = program.work_of(group[0]), program._unclipped_work(group[0])
-        work_counts = (ours, theirs) if theirs is not None and theirs != ours else None
+        ours, theirs = program.work_of(group[0]), program._pinned_work(group[0])
+        work_counts = (ours, theirs) if theirs != ours else None
     reference = SoapReference(group=";".join(group), statements=group, inputs=inputs, variables=variables, required_data=required,
                               recorded_data=recorded, work=work, branch=NO_FREE_SYMBOLS, beyond=beyond, work_counts=work_counts)
     if not capacity:
@@ -1295,12 +1297,12 @@ def _reference_text(program: Program, reference: SoapReference, data: _Data, box
 
 
 def _work_text(reference: SoapReference) -> str:
-    """Say the work of a ruled statement as the package counts it and as the pin's count_V does, where the clip tells them apart."""
+    """Say the work of a ruled statement as the package counts it and as the pin's count_V does, where the clip or an empty range tells them apart."""
     if reference.work_counts is None:
         return ""
     ours, theirs = reference.work_counts
-    return (f" Work of {reference.statements[0]}: {ours} with each bound cut at the extent, {theirs} under the pinned count_V, "
-            "which never clips.")
+    return (f" Work of {reference.statements[0]}: {ours} with each bound cut at the extent and an empty range counted empty, {theirs} "
+            "under the pinned count_V, which does neither.")
 
 
 def _data_text(reference: SoapReference, data: _Data) -> str:
