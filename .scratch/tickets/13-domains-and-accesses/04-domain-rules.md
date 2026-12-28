@@ -347,8 +347,49 @@ tested, stays. Either way the fallback becomes observable: a refused projection 
 raise one private exception, distinct from a programming error, and `enumerated_images` names every
 array the floor counted by visiting addresses.
 
-**The Spec axis of this review was interrupted at the user's word before reporting** and is to be
-run again at resumption over the same range, with round one's spec findings to confirm closed and
-the clip in the record to evaluate independently in the SymPy environment. The follow-up round
-then closes both axes' findings, three commit bodies are reworded on a clean tree, and one
-confirmation read closes the ticket.
+## Review of round two, 2026-12-28: the Spec axis
+
+Run again after the interruption, a fresh read-only reviewer under timeouts; 514 tests in 177
+seconds; the module commands byte-identical. Every checkbox held under probe except where the three
+defects below reach: 5,456 random image sizes by formula, 400 random floors equal to the rule
+address by address with the statement order's traffic at least the floor, the terms cap tripping
+on 42 of 200 random programs with an in-place writer and visiting addresses exactly, the floor
+exact under eleven forced budgets.
+
+**W1, chains wrong on an accepted declaration.** `chain_box`, the speed-up of `c2d1b6d`, reads a
+step off by division and refuses the box only where an inner chain axis's bound names a chain
+axis; it ignores an output axis inner to a chain axis whose bound names it, which, fixed at the
+output coordinate, cuts the chain axis's range. On `s[i] = Σ_{k>=i} a[k,i]·b[k]` with
+`order="ki"` the steps of `s[1]` read `[1,2,3]` for `[0,1,2]`, `producer(s[1], 0)` lies outside
+the domain, statement order's replay raises `invalid load`, and `fallback` and `candidate()` raise;
+a band product likewise. In a census of 1,546 accepted random programs the base raises on none and
+round two on some; one chain in 400 mis-steps. The published controls hide it. Against the row
+"Statement order is legal for every accepted declaration: it is the canonical order".
+
+**W2, a refused projection sized by the wrong array.** `image_size`'s fallback enumerates with the
+statement's output shape rather than the access's array's, from `719d73e`: an operand of ten words
+is reported as four, and a scalar output with a rank-one operand raises `IndexError`, 35 of 36,856
+accepted random declarations.
+
+**W3, the record's agreement where the pin disagrees.** `work_counts` compares our count with an
+exact count of the unclipped domain, which counts an empty range as empty; the pin's `count_V`
+evaluates Faulhaber's polynomials, which go negative there. Evaluated in SymPy as `soap.py:713-722`
+does, the short inner domain's expression gives 3 against our 6 while `work_counts` says they
+agree; Example 1 at `T = N = 8` would read 0 against our 12; the uneven split's 14 against 13 is
+right. The pin lacks not only the clip but the empty range.
+
+**Partial.** No test times `reduction_step` and `producer` at a thousand, which checkbox 5's "a
+test shows it" asks. A fresh-output refusal walks the array's addresses in index order to the first
+unwritten one, 24 seconds at a thousand; the accepted path is a count, and the `Program` row asks
+the ticket to state each check's cost: **the accepted path is one count of the output's image, and
+a refusal costs the walk to the first unwritten address, the array's size at worst.** Round one's
+finding 6, a raise on an accepted declaration, is regressed by W1 and W2. The glossary's *Offset*
+entry was rewritten here, which ticket 06's line still lists as its own.
+
+**Disposition.** One follow-up round closes both axes' findings: the box's condition made complete
+or the box withdrawn for the exact search, with the two shapes and a census as tests; the fallback
+sized by its access's array; the pin's number evaluated as the pin does, by Faulhaber's polynomials
+over the declared ranges, with the reason in the record; the fallback observable and the budget
+tested or removed; the rest of the Standards list; the at-a-thousand tests for the chain. Then
+three commit bodies reworded on the clean tree, a review of the fixes on both axes, and one
+confirmation read.
