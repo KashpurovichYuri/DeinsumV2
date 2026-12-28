@@ -19,10 +19,12 @@ condition naming two axes with a non-unit coefficient on the later one is
 refused, naming the two bounds it orders, and the declaration with it. The
 cost depends on the bounds alone, never on the extents' values; whether a
 declaration is refused may, a condition undecided over a large box being
-sometimes settled over a small one. ``model`` imports this module for a
-statement's work, chains and fibres and for the coordinates an axis takes
-over a domain, found by counting (``reaches``), and the module that projects
-a domain onto selected axes counts what its elimination leaves.
+sometimes settled over a small one. ``model`` imports this module to count
+a statement's work, the work the pin reads (``pinned``), a chain's, a
+step's or a fibre's points, and to find the coordinates an axis takes over a
+domain (``reaches``); the module that projects a domain onto selected axes
+imports its reading of a condition as a bound (``as_bound``) and raises the
+same ``NoFormula``.
 
 >>> from deinsum._domain_count import count
 >>> from deinsum._domain_rules import parse_rule
@@ -35,7 +37,7 @@ a domain onto selected axes counts what its elimination leaves.
 >>> count(parse_rule("s", "ijk", "ijk", {"i": 8, "j": 8, "k": 8}, (("k", ("j+1", "i-j+1")),)))
 Traceback (most recent call last):
     ...
-ValueError: cannot order the bounds k >= j+1 and k < i-j+1 of s: i-2j-1 >= 0 holds at some points of the bounding box and fails at others
+deinsum._domain_count.NoFormula: cannot order the bounds k >= j+1 and k < i-j+1 of s: i-2j-1 >= 0 holds at some points of the bounding box and fails at others
 """
 
 from collections.abc import Mapping, Sequence
@@ -50,6 +52,10 @@ Poly = dict[tuple[int, ...], Fraction]  # A polynomial over the axes: an exponen
 KEEPS = "keeps"  # What reading a condition as a bound answers when it names no axis from the level's on.
 
 
+class NoFormula(ValueError):
+    """Say that no formula gives a count or a projection: a condition no bound on one axis orders, or more terms than a union is split into; a caller with another exact way catches it by name, and a programming error passes by."""
+
+
 @dataclass(frozen=True)
 class Condition:
     """Hold one condition ``value >= 0`` and, where it orders two bounds, the inequalities it compares, for a refusal to name."""
@@ -58,22 +64,8 @@ class Condition:
     bounds: tuple[str, str] | None = None
 
 
-class Budget:
-    """Cap the cases a summation may split into, for a caller that has another way to its answer where the cap is reached."""
-
-    def __init__(self, cases: int):
-        self.cases = cases  # The cases still allowed, across the calls that share the budget.
-
-    def spend(self, cases: int) -> None:
-        """Take cases from the budget and refuse where fewer remain."""
-        self.cases -= cases
-        if self.cases < 0:
-            raise ValueError("the count splits into more cases than its budget allows")
-
-
 def count(
     rule: Rule, lower: Sequence[tuple[int, Bound]] = (), upper: Sequence[tuple[int, Bound]] = (), conditions: Sequence[Condition] = (),
-    budget: Budget | None = None,
 ) -> int:
     """Count the integer points of a ruled domain under further inclusive bounds and conditions, exactly and without visiting them.
 
@@ -85,9 +77,8 @@ def count(
     dropped, and one whose sign the bounding box leaves open is read as a
     bound on the latest axis it names. The count is exact: every accepted
     domain's points are summed once. A condition that cannot be read raises
-    ``ValueError`` naming the two bounds whose order it decides; so does a
-    ``budget`` the cases of a level exhaust, which bounds the work on a
-    system of many copies where a caller can count otherwise.
+    ``NoFormula`` naming the two bounds whose order it decides, which
+    refuses the declaration where it is the domain's own.
     """
     n = len(rule.loop_order)
     lows = [list(bounds) for bounds in rule.lower]
@@ -126,7 +117,7 @@ def count(
                     break
                 read = as_bound(condition.value, level, rule.loop_order)
                 if read is None:
-                    raise ValueError(_refusal(rule, condition))
+                    raise NoFormula(_refusal(rule, condition))
                 if read == KEEPS:
                     kept.append(condition)
                 elif read[0]:
@@ -147,15 +138,11 @@ def count(
                             break
                         if least < 0:
                             if as_bound(value, level, rule.loop_order) is None:
-                                raise ValueError(_refusal(rule, Condition(value, pair)))
+                                raise NoFormula(_refusal(rule, Condition(value, pair)))
                             carried.append(Condition(value, pair))
                     if not dead:
                         following.append((tuple(carried), _summed(poly, level, n, low.value, high.value)))
-                        if budget is not None and len(following) > budget.cases:
-                            raise ValueError(f"cannot count {rule.name}: a level splits into more cases than the budget of {budget.cases} allows")
         cases = following
-        if budget is not None:
-            budget.cases -= len(following)
     total = Fraction(0)
     for held, poly in cases:
         if all(condition.value.constant >= 0 for condition in held):  # Every condition is constant once the outermost axis is summed.

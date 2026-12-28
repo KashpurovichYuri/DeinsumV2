@@ -1193,13 +1193,13 @@ class RuledImageTests(unittest.TestCase):
             for access in statement.accesses:
                 selected = {declared.words(point)[statement.accesses.index(access)] for point in points}
                 with self.subTest(statement=statement.output.name, access=access):
-                    self.assertEqual(declared.image_size(statement.output.name, access), ImageSize(len(selected), True))
+                    self.assertEqual(declared.image_size(statement.output.name, access), ImageSize(addresses=len(selected), formula=True))
         # A scalar's image is its one address where the domain has a point, none where it is empty; an access that is
         # not the statement's is refused.
         dot = bare("ij", {"i": 3, "j": 3}, {"j": (0, "i+1")})
-        self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [ImageSize(1, True)] * 3)
+        self.assertEqual([dot.image_size("s", access) for access in dot.statements["s"].accesses], [ImageSize(addresses=1, formula=True)] * 3)
         empty = bare("i", {"i": 2}, {"i": (5, "I")})
-        self.assertEqual([empty.image_size("s", access) for access in empty.statements["s"].accesses], [ImageSize(0, True)] * 3)
+        self.assertEqual([empty.image_size("s", access) for access in empty.statements["s"].accesses], [ImageSize(addresses=0, formula=True)] * 3)
         with self.assertRaisesRegex(ValueError, r"a\[i,j\] is no access of s: it declares a\[\], b\[\], s\[\]"):
             dot.image_size("s", Access("a", "ij"))
 
@@ -1270,7 +1270,7 @@ class RuledImageTests(unittest.TestCase):
                 points = list(p.points(name))
                 for position, access in enumerate(statement.accesses):
                     with self.subTest(statements=tuple(p.statements), access=access):
-                        self.assertEqual(p.image_size(name, access), ImageSize(len({p.words(q)[position] for q in points}), True))
+                        self.assertEqual(p.image_size(name, access), ImageSize(addresses=len({p.words(q)[position] for q in points}), formula=True))
             self.assertEqual(p.enumerated_images, ())
 
     def test_the_image_of_a_random_ruled_access_selecting_one_or_two_axes_equals_enumeration_counted_or_refused(self):
@@ -1278,7 +1278,8 @@ class RuledImageTests(unittest.TestCase):
         # bounds name outer axes with unit coefficients and constants that often fall outside the extent, so the clip
         # binds; each access selects one or two axes in any order, with nonnegative offsets over arrays stated long
         # enough. Where the elimination is refused, a condition naming two axes that no bound on one of them gives, the
-        # size is still exact by enumeration, formula says so and enumerated_images lists the access; a minority is.
+        # size is still exact by enumeration, formula says so and enumerated_images lists the access, as it does an access
+        # whose array the floor visited; a minority is.
         random = Random(19)
         checked = refused = 0
         while checked < 500:
@@ -1302,7 +1303,7 @@ class RuledImageTests(unittest.TestCase):
             with self.subTest(axes=axes, extents=extents, bounds=bounds, operands=operands):
                 for a in operands:
                     self.assertEqual(p.image_size("s", a).addresses, len(selected[a.name]))
-                self.assertEqual(p.enumerated_images, tuple(("s", a) for a in operands if not p.image_size("s", a).formula))
+                self.assertEqual(p.enumerated_images, tuple(("s", a) for a in dict.fromkeys(statement.accesses) if not p.image_size("s", a).formula))
                 refused += any(not p.image_size("s", a).formula for a in operands)
         self.assertLess(refused, checked // 10)
 
@@ -1316,7 +1317,7 @@ class RuledImageTests(unittest.TestCase):
         taken = []
         for access, closed in zip(p.statements["C"].accesses, (1000 * 1001 // 2, 10**6, 10**6)):
             started = perf_counter()
-            taken.append(p.image_size("C", access) == ImageSize(closed, True))
+            taken.append(p.image_size("C", access) == ImageSize(addresses=closed, formula=True))
             self.assertLess(perf_counter() - started, 0.1)
         started = perf_counter()
         floor = p.compulsory
@@ -1325,10 +1326,11 @@ class RuledImageTests(unittest.TestCase):
         self.assertLess(max(constructed, stated), 0.1)
 
     def test_a_floor_beyond_the_budget_of_terms_is_still_exact_by_visiting_the_addresses(self):
-        # a[i,j] += Σₖ a[i,j+k] over nine shifted accesses, in place over i < I-1: the later reads' images with the
-        # written one make nine groups, whose union of pairwise intersections splits into more terms than the budget
-        # allows, so the array's addresses are visited instead and the same rule decides each: exact, and quick at
-        # this size where the counts would not be. Nothing is claimed about a large array of this shape.
+        # a[i,j] += Σₖ a[i,j+k] over nine shifted accesses, in place over i < I-1: the later reads' images with the written
+        # one make ten groups, whose union splits into more terms than the budget allows, so the array's addresses are
+        # visited instead and the same rule decides each: exact, and quick at this size where the counts would not be.
+        # The visit is said: enumerated_images lists every access of the array and each image reads formula=False, counted
+        # by visiting, where each alone a count would size. Nothing is claimed about a large array of this shape.
         shifted = tuple(Access("a", "ij", offsets=(0, k)) for k in range(9))
         statement = Statement(output=Access("a", "ij"), operands=(*shifted, Access("a", "ij")), reduction="",
                               function=lambda *values: sum(values), bounds={"i": (0, "I-1")})
@@ -1337,6 +1339,9 @@ class RuledImageTests(unittest.TestCase):
         started = perf_counter()
         self.assertEqual(p.compulsory, floor_by_rule({"a": statement}, extents, ("a",), ("a",), {"a": (3, 11)}))
         self.assertLess(perf_counter() - started, 1.0)
+        accesses = tuple(dict.fromkeys(statement.accesses))  # The unshifted read, the shift by zero and the output are one access.
+        self.assertEqual((len(accesses), p.enumerated_images), (9, tuple(("a", access) for access in accesses)))
+        self.assertEqual([p.image_size("a", access) for access in accesses], [ImageSize(addresses=6, formula=False)] * 9)
 
     def test_a_triangular_syrk_reads_its_matrix_once_through_two_accesses(self):
         # C[i,j] += A[i,k]·A[j,k] over j <= i, C updated in place: each access of A covers the whole square, i being free to
@@ -1397,7 +1402,7 @@ class RuledImageTests(unittest.TestCase):
         statement = Statement(output=Access("out", "p"), operands=(Access("a", "po"), Access("b", "s")), reduction="os",
                               bounds={"s": ("p+o-2", "S"), "o": ("p", "O")})
         p = Program({"p": 4, "o": 4, "s": 4}, [statement], ("out",), in_place=("out",))
-        self.assertEqual([p.image_size("out", access) for access in statement.accesses], [ImageSize(9, True), ImageSize(4, False), ImageSize(3, True)])
+        self.assertEqual([p.image_size("out", access) for access in statement.accesses], [ImageSize(addresses=9, formula=True), ImageSize(addresses=4, formula=False), ImageSize(addresses=3, formula=True)])
         self.assertEqual(p.enumerated_images, (("out", Access("b", "s")),))
         self.assertEqual(Program({"p": 2, "o": 2, "s": 2}, [statement], ("out",), in_place=("out",)).enumerated_images, ())
 
@@ -1407,8 +1412,8 @@ class RuledImageTests(unittest.TestCase):
         # count to four. A scalar output, of no shape to index, raised instead of answering; its rank-one operand is sized
         # too. Each image equals the addresses the statement's points select through the access.
         for output, reduction, images in (
-            (Access("out", "p"), "os", [ImageSize(10, True), ImageSize(10, False), ImageSize(4, True), ImageSize(4, True)]),
-            (Access("out", ""), "pos", [ImageSize(10, True), ImageSize(10, False), ImageSize(1, True), ImageSize(1, True)]),
+            (Access("out", "p"), "os", [ImageSize(addresses=10, formula=True), ImageSize(addresses=10, formula=False), ImageSize(addresses=4, formula=True), ImageSize(addresses=4, formula=True)]),
+            (Access("out", ""), "pos", [ImageSize(addresses=10, formula=True), ImageSize(addresses=10, formula=False), ImageSize(addresses=1, formula=True), ImageSize(addresses=1, formula=True)]),
         ):
             statement = Statement(output=output, operands=(Access("a", "po"), Access("b", "s"), output), reduction=reduction,
                                   function=lambda *values: sum(values), bounds={"s": ("p+o-2", "S"), "o": ("p", "O")})

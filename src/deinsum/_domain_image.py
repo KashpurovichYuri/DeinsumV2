@@ -16,8 +16,10 @@ axis each names. What remains is a ``Rule`` on the selected axes, which
 several accesses of one array: ``concatenate`` builds one copy of each access's
 statement's domain into one system over the array's coordinates, every
 copy's bounds written in them, so that the copies select the same addresses. A condition that cannot be read as a bound on one axis raises
-``ValueError``, and the caller counts by enumeration instead. Only ``model``
-imports this module.
+``NoFormula``, and the caller counts by enumeration instead. Only ``model``
+imports this module, for an access's image and for the intersections of the
+images of one array; it imports the counting module's reading of a condition
+as a bound (``as_bound``) and its ``NoFormula``.
 
 >>> from deinsum._domain_count import count
 >>> from deinsum._domain_rules import parse_rule
@@ -32,7 +34,7 @@ imports this module.
 """
 
 from collections.abc import Sequence
-from ._domain_count import as_bound
+from ._domain_count import NoFormula, as_bound
 from ._domain_rules import Affine, Bound, Rule, intervals
 
 
@@ -50,7 +52,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
     names selected axes alone or nothing: a bound on the latest axis it
     names, in a rule spelled under ``name`` where given. A condition whose
     sign the box leaves open and that is no bound on one axis raises
-    ``ValueError``.
+    ``NoFormula``.
 
     >>> from deinsum._domain_count import count
     >>> from deinsum._domain_rules import parse_rule
@@ -84,7 +86,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
                 continue
             read = as_bound(g, position, rule.loop_order)
             if read is None:
-                raise ValueError(_refusal(rule, g))
+                raise NoFormula(_refusal(rule, g))
             (lows if read[0] else highs).append(read[1].value)
         carried = [high - low for low in dict.fromkeys(lows) for high in dict.fromkeys(highs)]
         held = _settled([*kept, *carried], rule.intervals)
@@ -108,7 +110,7 @@ def projection(rule: Rule, selected: Sequence[int], conditions: Sequence[Affine]
             continue  # A constant that holds.
         read = as_bound(g, latest, rule.loop_order)
         if read is None:
-            raise ValueError(_refusal(rule, g))
+            raise NoFormula(_refusal(rule, g))
         value = Affine(read[1].value.constant, tuple(read[1].value.terms[position] for position in order))
         (lower if read[0] else upper)[ranks[latest]].append(Bound(value, read[1].text))
     lower = [tuple(bounds) for bounds in lower]
