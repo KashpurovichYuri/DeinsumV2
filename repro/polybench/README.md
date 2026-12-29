@@ -16,9 +16,11 @@ checkout against the pin. The package imports nothing from here.
 `LICENSE.txt` is Ohio State University's software distribution license; the
 source is cited, never redistributed from here. The author's page,
 `cs.colostate.edu/~pouchet/software/polybench/`, offers only 3.2 (2012),
-whose kernels differ: the `CHANGELOG` records that 4.1 removed two statements
-from `cholesky` and that 4.2 fixed `syr2k`, which did twice the work, so the
-rows are read from this release and not from the pin's port of an older one.
+which differs: the `CHANGELOG` records that 4.1 removed two statements from
+`cholesky` and that 4.2 fixed `syr2k`, which did twice the work. The pin's
+own port (`dace/tests/polybench/`) agrees with this release on both kernels,
+`cholesky.py` being the same dot-product form and `syr2k.py` looping `j ≤ i`;
+the rows are read from the C source because the paper's nests are C loops.
 The 4.2.1 `cholesky` is the dot-product form, four assignments in three
 nested loops (two reductions, a division and a square root), with no column
 update.
