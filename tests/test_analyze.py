@@ -829,7 +829,7 @@ class AnalyzeIoTests(unittest.TestCase):
                       "same terms; the pinned pass states no data for a statement with a scalar output.", report.groups[1].explanation)
         self.assertIn("the pinned pass states no data for a statement with a scalar output", report.groups[2].explanation)
 
-    def test_a_group_all_of_whose_accesses_are_its_own_intermediate_states_no_data(self):
+    def test_a_group_all_of_whose_accesses_are_its_own_intermediate_records_nothing_and_says_the_pass_may_state_no_data(self):
         # x[i] = x[i]·x[i] from the free zero, then y[i] = x[i] + x[i]: no array is read from slow memory, and the group of both
         # makes and reads x inside it, no member reducing, so the pinned pass has no entry to sum for it. The reference once
         # raised on the empty maximum of its recorded data; it now records nothing for the group and says the pass may state
@@ -1083,44 +1083,58 @@ class AnalyzeIoTests(unittest.TestCase):
     def test_the_same_report_answers_the_counts_before_the_candidates_are_counted_and_the_floor_after(self):
         # The band between the widest update and the least peak, where feasibility is a fact about the family's orders and
         # no lemma the spec states fixes it at construction: C += A·B with C a final output, beside LU's update on D in
-        # place reading C over i, j > k in the nest kij, at N = 5. The floor is 111, the widest update three words, and no
-        # order of the family's eighteen fits below fifteen. At three, four and five words C's phase count, 186, 124 and
-        # 112, stands above the floor, D's count not being derived: before the counting the report answers the counts, naming
-        # no evidence; candidate("reuse"), a named strategy, answers NoFit and leaves the evidence unset, since only the
-        # family's exhaustion proves that nothing fits; after candidate() has counted every strategy the report answers the
-        # floor with the miss of least peak as evidence, bounds keeping the counts. Both rules answer alike, there being no
-        # intermediate. Below three words the declaration alone shows that nothing runs, and from fifteen a candidate fits.
-        # A4 will derive counts for LU-like statements, where today "no count" hides the band: it inherits this boundary.
+        # place reading C over i, j > k in the nest kij, at N = 5. Each number's provenance: the floor, 111, is the walk's
+        # (floor_by_walk) as well as the package's; the widest update, three words, is found by enumerating D's points; the
+        # peaks of the family's eighteen orders are read from replays of those orders at the program's words, thirteen at 15
+        # and the others at 16, 17, 21, 31 and 37, the two statement orders among the last; and the phase counts of C from
+        # three to fourteen words, 186, 124, 112, 104, 96, 88, 84, 80, 76, 72, 69 and 66, are the package's own, a
+        # fingerprint no walk or replay can supply. At three, four and five words the count stands above the floor, D's not
+        # being derived: before the counting the report answers the count, naming no evidence; candidate("reuse"), a named
+        # strategy, answers NoFit and leaves the evidence unset, since only the family's exhaustion proves that nothing fits;
+        # after candidate() has counted every strategy the report answers the floor, naming as evidence the miss of least
+        # peak, which is the family's first of the thirteen that tie at 15, so its label is the tie's result; bounds keeps
+        # the count. From six to fourteen, at every capacity, the counts are under the floor: 111 before and after, the
+        # evidence alone moving. Both rules answer alike, there being no intermediate, the strict rule held at three words,
+        # where the number moves, and at fourteen, where it does not. Below three words the declaration alone shows that
+        # nothing runs; from fifteen a candidate fits. A4 will derive counts for LU-like statements, where today "no count"
+        # hides the band: it inherits this boundary.
         product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
         update = Statement(Access("C", "ik"), Access("D", "kj"), Access("D", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         p = Program({"i": 5, "j": 5, "k": 5}, [product, update], ("C", "D"), in_place=("D",))
-        self.assertEqual((p.compulsory, len(p.update_with_most_words("D")[1]), p.update_with_most_words("D")[0]), (111, 3, Point("D", (0, 1, 1))))
-        for rule in (True, False):
-            for capacity, term in ((3, 186), (4, 124), (5, 112)):
+        self.assertEqual((p.compulsory, floor_by_walk(p)), (111, 111))
+        widest = max(p.points("D"), key=lambda q: len(set(p.words(q))))
+        self.assertEqual((widest, len(set(p.words(widest)))), (Point("D", (0, 1, 1)), 3))
+        counts = {3: 186, 4: 124, 5: 112, 6: 104, 7: 96, 8: 88, 9: 84, 10: 80, 11: 76, 12: 72, 13: 69, 14: 66}  # The package's own phase counts of C, a fingerprint.
+        peaks = None
+        for rule, capacities in ((True, range(3, 15)), (False, (3, 14))):
+            for capacity in capacities:
                 with self.subTest(rule=rule, capacity=capacity):
                     report = analyze_io(p, capacity, recomputation=rule)
                     self.assertEqual(dict(report.recomputation), {})
-                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.bounds.lower_bound), (term, "phase count of C", None, term))
+                    count = counts[capacity]
+                    self.assertEqual((report.bounds.groups[0].counts[0].term, report.bounds.lower_bound, report.bounds.claimed, report.bounds.no_trace),
+                                     (count, max(count, 111), "phase count of C" if count > 111 else "compulsory floor", None))
+                    before = (report.bounds.lower_bound, report.bounds.claimed, None)
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace), before)
                     self.assertIsInstance(report.candidate("reuse"), NoFit)
-                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace), (term, "phase count of C", None))
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace), before)
                     outcome = report.candidate()
                     self.assertIsInstance(outcome, NoFit)
-                    self.assertEqual((len(outcome.misses), sorted(miss.counted.peak for miss in outcome.misses)[:2], max(m.counted.peak for m in outcome.misses)), (18, [15, 15], 37))
-                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace.order.label, report.certificate.no_trace.counted.peak),
-                                     (111, "compulsory floor", "C in boxes of i by 1, j by 1", 15))
-                    self.assertEqual((report.bounds.lower_bound, report.bounds.claimed, report.bounds.no_trace), (term, "phase count of C", None))
-                    for phrase in (f"No trace of the report's family fits {capacity} words: the smallest peak its 18 orders reach is 15 words, in C in "
-                                   "boxes of i by 1, j by 1; this proves nothing of a trace outside the family.",
-                                   f"The largest applicable capacity term is {term} transfers at X=", "(phase count of C), a bound for the capacities where a trace exists."):
+                    if peaks is None:  # Each miss's peak is its order's, replayed at the program's words; the orders depend on neither the capacity nor the rule.
+                        peaks = [replay(p, None, p.total_words, miss.order.trace(p)).peak for miss in outcome.misses]
+                        self.assertEqual((len(peaks), peaks.count(15), sorted(set(peaks)), peaks[:2]), (18, 13, [15, 16, 17, 21, 31, 37], [31, 37]))
+                    self.assertEqual([miss.counted.peak for miss in outcome.misses], peaks)
+                    least = next(miss for miss in outcome.misses if miss.counted.peak == min(peaks))  # The family's first at the least peak: the tie's result.
+                    self.assertIs(report.certificate.no_trace, least)
+                    self.assertEqual((least.order.label, report.lower_bound, report.certificate.claimed), ("C in boxes of i by 1, j by 1", 111, "compulsory floor"))
+                    for phrase in (f"No trace of the report's family fits {capacity} words: the smallest peak its 18 orders reach is 15 words, in C in boxes of i by 1, j by 1; "
+                                   "this proves nothing of a trace outside the family.", f"The largest applicable capacity term is {count} transfers at X=",
+                                   "(phase count of C), a bound for the capacities where a trace exists."):
                         self.assertIn(phrase, report.certificate.explanation)
+        for rule in (True, False):
             report = analyze_io(p, 2, recomputation=rule)
             self.assertEqual((report.lower_bound, report.certificate.claimed, type(report.certificate.no_trace).__name__, type(report.candidate()).__name__),
                              (111, "compulsory floor", "Infeasible", "Infeasible"))
-            # From six to fourteen the counts are at or below the floor, 66 at fourteen: the number stays 111 and only the evidence moves.
-            report = analyze_io(p, 14, recomputation=rule)
-            self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.bounds.lower_bound), (111, "compulsory floor", None, 111))
-            self.assertIsInstance(report.candidate(), NoFit)
-            self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace.counted.peak), (111, "compulsory floor", 15))
             report = analyze_io(p, 15, recomputation=rule)
             self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, type(report.candidate()).__name__),
                              (111, "compulsory floor", None, "Candidate"))

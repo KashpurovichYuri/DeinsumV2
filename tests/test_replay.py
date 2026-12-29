@@ -9,8 +9,9 @@ from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, cholesky, emit_moves_for_grouped_updates, example_one, fusion, gemm, lu, replay,
     trace_in_statement_order,
 )
+from papers.notes.random_declarations import random_bound
 from tests.declarations import (
-    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, factorization_reference, random_bound, rank_one_in_place,
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, factorization_reference, rank_one_in_place,
     read_then_update_in_place, stencil_reference,
     triangular_product,
 )

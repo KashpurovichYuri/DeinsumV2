@@ -14,9 +14,10 @@ from deinsum import (
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
 from deinsum.kernels.controls import stencil_average
+from papers.notes.random_declarations import random_bound
 from tests.declarations import (
     BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, floor_by_walk, forward_reader,
-    nest_points, own_array_declaration, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place,
+    nest_points, own_array_declaration, producing_update, selected, rank_one_in_place, read_then_update_in_place,
     three_tap_window, trailing_square_product,
 )
 

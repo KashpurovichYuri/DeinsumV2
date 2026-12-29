@@ -5,7 +5,7 @@ import re
 
 from deinsum import Access, Point, Program, Statement
 
-from papers.notes.random_declarations import own_array_declaration, random_bound
+from papers.notes.random_declarations import own_array_declaration
 
 
 def entries(shape, salt):
