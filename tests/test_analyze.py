@@ -1094,6 +1094,19 @@ class GeneralStatementTests(unittest.TestCase):
                 self.assertGreaterEqual(chosen.counted.updates, 27)  # Replay's finish check: every chain reached its final version.
                 run = replay(p, data, capacity, report.candidate_trace(), report.recomputation)
                 self.assertEqual((run.outputs, run.cost), (expected, chosen.counted.cost))
+        # A supply whose statement lists its output and whose reader has no point, its domain cut away by the extent: the listed
+        # output's read is the chain's own, not a consumer's, so every word of x is made in x's own place and the empty boxes
+        # make nothing. Found by the report's census; the candidate replays, y keeping its input value.
+        listed = Statement(output=Access("x", ""), operands=(Access("a", ""), Access("x", "")), reduction="i", function=lambda a, previous: previous + a)
+        nobody = Statement(output=Access("y", "j"), operands=(Access("x", ""), Access("y", "j")), reduction="i", function=lambda s, previous: previous + s,
+                           bounds={"j": (1, "J+1")})
+        q = Program({"i": 2, "j": 1}, [listed, nobody], ("y",), in_place=("y",))
+        self.assertEqual((q.work_of("y"), dict(q.readers_of(Word("x", ()))), q.uses_of(Word("x", ()))), (0, {"x": 2}, 2))
+        report = analyze_io(q, capacity=2)
+        self.assertIsInstance(report.candidate(), Candidate)
+        run = replay(q, {"a": 3, "y": [5]}, 2, report.candidate_trace(), report.recomputation)
+        self.assertEqual((run.outputs, run.updates, run.traffic), ({"y": [5]}, 2, 1))
+        self.assertEqual([op.statement for op in BoxOrder("y", {"j": 1}, supply="x").trace(q) if isinstance(op, Point)], ["x", "x"])
 
 
 class InPlaceUpdateTests(unittest.TestCase):

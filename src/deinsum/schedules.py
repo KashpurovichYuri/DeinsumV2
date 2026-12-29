@@ -348,9 +348,10 @@ class BoxOrder:
     Its statement then does not run before the boxes. Each group makes
     each required word once, just before its first read in either operand
     slot. Every prescribed update of the supply's statement runs: a word
-    no update reads, as a ruled consumer leaves part of an intermediate
-    unread, is made once in the statement's own place before the boxes,
-    in one group, and dropped unstored, where no box would make it.
+    no other statement reads, as a ruled consumer leaves part of an
+    intermediate unread, or a reader without a point leaves all of it, is
+    made once in the statement's own place before the boxes, in one
+    group, and dropped unstored, where no box would make it.
     Within a step the
     free axes nest in ``within_step``, the declared order by default;
     ``candidate_orders`` puts the axes indexing the first supply read
@@ -497,8 +498,13 @@ class BoxOrder:
         return emit_moves_for_grouped_updates(program, groups, hold=self.hold or None)
 
     def _unread(self, program: Program) -> tuple[Point, ...]:
-        """List the updates of the supply's statement whose word no update reads, in loop order: the boxes never make them."""
-        return tuple(point for point in program.points(self.supply) if not program.uses_of(program.words(point)[-1]))
+        """List the updates of the supply's statement whose word no other statement reads, in loop order: the boxes never make them.
+
+        A statement that lists its output reads its own word at every step;
+        that read is the chain's own, not a consumer's, so it is not counted.
+        """
+        return tuple(point for point in program.points(self.supply)
+                     if not any(reader != self.supply for reader in program.readers_of(program.words(point)[-1])))
 
     def _check_supply(self, program: Program) -> str | None:
         """Check that the supply is an intermediate that only the boxed statement reads, and name its statement."""
