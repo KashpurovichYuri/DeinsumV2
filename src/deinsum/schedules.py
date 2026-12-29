@@ -486,9 +486,7 @@ class BoxOrder:
         groups = []
         for name in names[:position]:
             if name == made:
-                # Every prescribed update of the supply's statement runs: the boxes make each word they read, and a word no update
-                # reads, as a ruled consumer leaves, is made here once, in the statement's own place, and dropped unstored.
-                unread = self._unread(program)
+                unread = self._unread(program)  # The supply's own group, the words no box makes, as the class docstring says.
                 if unread:
                     groups.append(unread)
             else:
@@ -498,7 +496,7 @@ class BoxOrder:
         return emit_moves_for_grouped_updates(program, groups, hold=self.hold or None)
 
     def _unread(self, program: Program) -> tuple[Point, ...]:
-        """List the updates of the supply's statement whose word no other statement reads, in loop order: the boxes never make them.
+        """List the updates of the supply's statement whose word no other statement reads, in loop order.
 
         A statement that lists its output reads its own word at every step;
         that read is the chain's own, not a consumer's, so it is not counted.
