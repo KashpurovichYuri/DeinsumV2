@@ -4,7 +4,7 @@
 Graphs, and a Pinch of Combinatorics* (SPAA '21), §6 (pp. 8–10) with Figure 2
 (p. 3) and Table 2 (p. 10), against [the restatement of §§2–5](soap-restatement.md)
 (A2), R2's [reading of the pin](../../.scratch/tickets/09-analysis-and-ri/09-dace-decisions.md#reading-of-2026-12-26-the-pins-rules-with-2mm-and-ri-tk-as-examples)
-and the package at `main` on 2026-12-29. Everything is by reading unless marked
+and the package on `main` at `eac1f9d` or a later commit of 2026-12-29. Everything is by reading unless marked
 **executed**; the executed checks are small programs, specified in [§8](#8-the-executed-checks).
 No test, package command or pin pass was run; the pin was not written to. No
 lemma is proved here: where the paper states no result, this says so; where a
