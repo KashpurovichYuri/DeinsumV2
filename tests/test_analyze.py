@@ -829,6 +829,47 @@ class AnalyzeIoTests(unittest.TestCase):
                       "same terms; the pinned pass states no data for a statement with a scalar output.", report.groups[1].explanation)
         self.assertIn("the pinned pass states no data for a statement with a scalar output", report.groups[2].explanation)
 
+    def test_a_group_all_of_whose_accesses_are_its_own_intermediate_states_no_data(self):
+        # x[i] = x[i]·x[i] from the free zero, then y[i] = x[i] + x[i]: no array is read from slow memory, and the group of both
+        # makes and reads x inside it, no member reducing, so the pinned pass has no entry to sum for it. The reference once
+        # raised on the empty maximum of its recorded data; it now states no data for the group, as it does for a scalar output,
+        # with nothing recorded, and the report says so. Each statement alone is read as before, and the candidate replays y = 0.
+        square = Statement(output=Access("x", "i"), operands=(Access("x", "i"), Access("x", "i")), reduction="", function=lambda a, b: a * b)
+        double = Statement(output=Access("y", "i"), operands=(Access("x", "i"),), reduction="", function=lambda a: a + a)
+        p = Program({"i": 3}, [square, double], ("y",))
+        report = analyze_io(p, capacity=2)
+        self.assertEqual([group.statements for group in report.groups], [("x",), ("y",), ("x", "y")])
+        self.assertEqual([(r.required_data, r.recorded_data, r.beyond) for r in report.soap_reference],
+                         [("i + i + i", "i", None), ("i + i", "i", None),
+                          ("i", "0", "the pinned pass states no data for a group whose every access is to an intermediate it makes and reads inside")])
+        self.assertIn("Data i counts every projection outside the group; the pinned code's degree rule on it keeps 0, dropping i for y; "
+                      "the pinned pass states no data for a group whose every access is to an intermediate it makes and reads inside.",
+                      report.groups[2].explanation)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (3, "compulsory floor", 3))
+        self.assertEqual(replay(p, {}, 2, report.candidate_trace(), report.recomputation).outputs, {"y": [0, 0, 0]})
+
+    def test_a_program_with_no_input_answers_with_its_stores_alone(self):
+        # x = x·x from the free zero, a program with no input: every array is written inside and none is read from slow memory.
+        # The report once raised on the joined name of the empty input list; it now claims the floor, x's one store, says at both
+        # seams that no word is read, and its candidate replays the output 0 in one word. With an axis the floor is the stores of
+        # x alone, 3.
+        square = Statement(output=Access("x", ""), operands=(Access("x", ""), Access("x", "")), reduction="", function=lambda a, b: a * b)
+        report = analyze_io(Program({}, [square], ("x",)), capacity=1)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.input_words, report.certificate.output_words),
+                         (1, "compulsory floor", 0, 1))
+        self.assertIn("No array is read, and every legal trace stores each word of x at least once: 1 transfer is compulsory.",
+                      report.certificate.explanation)
+        self.assertIn("Compulsory floor 1: read no word and store each final output once (x 1 word).", report.groups[0].explanation)
+        self.assertIn("Projected words: x is a final output, stored at least once.", report.groups[0].explanation)
+        chosen = report.candidate()
+        self.assertEqual((chosen.counted.cost, replay(Program({}, [square], ("x",)), {}, 1, report.candidate_trace()).outputs), ((1, 1, 1), {"x": 0}))
+        squares = Statement(output=Access("x", "i"), operands=(Access("x", "i"),), reduction="", function=lambda a: a * a)
+        report = analyze_io(Program({"i": 3}, [squares], ("x",)), capacity=1)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.input_words, report.certificate.output_words),
+                         (3, "compulsory floor", 0, 3))
+        self.assertIn("No array is read, and every legal trace stores each word of x at least once: 3 transfers are compulsory.",
+                      report.certificate.explanation)
+
     def test_a_reducing_statement_without_a_free_axis_gets_its_reference_and_no_box(self):
         # s = sum_{k,l} A[k] B[l]: the exponent is two, but the scalar needs a word even with weight zero.
         # Nothing is cut, both lengths streaming in the reduction's order, so no box is derived or offered and the report

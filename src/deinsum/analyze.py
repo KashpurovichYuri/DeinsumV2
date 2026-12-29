@@ -712,13 +712,20 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
     read_by, stored_by = program._compulsory_addresses()
     compulsory = sum(read_by.values()) + sum(stored_by.values())
-    if _whole(program, read_by, program.inputs) and _whole(program, stored_by, program.outputs):
-        floor_text = (f"Every legal trace reads each word of {_joined(program.inputs)} at least once and stores each word of "
-                      f"{_joined(program.outputs)} at least once: {compulsory} transfers are compulsory.")
+    inputs, outputs = program.inputs, program.outputs
+    charged = f"{compulsory} transfer{'s' if compulsory != 1 else ''} {'are' if compulsory != 1 else 'is'} compulsory"
+    if not inputs:  # Every array is written inside the program and starts at the free zero: nothing is loaded.
+        floor_text = (f"No array is read, and every legal trace stores each word of {_joined(outputs)} at least once: {charged}."
+                      if _whole(program, stored_by, outputs) else
+                      f"No array is read, and every legal trace stores at least {sum(stored_by.values())} words of {_joined(outputs)}, "
+                      f"the addresses an update writes: {charged}.")
+    elif _whole(program, read_by, inputs) and _whole(program, stored_by, outputs):
+        floor_text = (f"Every legal trace reads each word of {_joined(inputs)} at least once and stores each word of "
+                      f"{_joined(outputs)} at least once: {charged}.")
     else:
-        floor_text = (f"Every legal trace reads at least {sum(read_by.values())} words of {_joined(program.inputs)}, the addresses a read "
+        floor_text = (f"Every legal trace reads at least {sum(read_by.values())} words of {_joined(inputs)}, the addresses a read "
                       f"names before any update overwrites them, and stores at least {sum(stored_by.values())} words of "
-                      f"{_joined(program.outputs)}, the addresses an update writes: {compulsory} transfers are compulsory.")
+                      f"{_joined(outputs)}, the addresses an update writes: {charged}.")
     groups = tuple(entry.certificate for entry in analyzed)
     considered = f"Groups considered: {_names(group.statements for group in groups)}."
     claims = (group.claim(permitted) for group in groups)
@@ -902,8 +909,14 @@ def _recorded(inputs: Sequence[_Input], omitted: Sequence[_Input] = ()) -> tuple
     >>> from deinsum import mttkrp
     >>> [reference.recorded_data for reference in analyze_io(mttkrp(2, 2, 2, 2), capacity=8).soap_reference]
     ['j*l + k*l', 'i*j*k + j*k*l + i*l', 'j*l + k*l + i*j*k + i*l']
+    >>> square = Statement(output=Access("x", "i"), operands=(Access("x", "i"), Access("x", "i")), reduction="", function=lambda a, b: a * b)
+    >>> double = Statement(output=Access("y", "i"), operands=(Access("x", "i"),), reduction="", function=lambda a: a + a)
+    >>> analyze_io(Program({"i": 3}, [square, double], ("y",)), capacity=2).soap_reference[2].recorded_data  # No entry to sum.
+    '0'
     """
     entries = [entry for entry in inputs if entry not in omitted]
+    if not entries:
+        return "0", ()
     axes = sorted({axis for entry in entries for axis in entry.axes}, key=_order)
     leading = max(entries, key=lambda entry: tuple(axis in entry.axes for axis in axes))
     top = min(len(leading.axes), 3)
@@ -932,12 +945,16 @@ def _data_scope(
     access that nothing writes, that indexes every loop of its readers,
     that takes that regime, or that is a member's own accumulate edge. An
     array a member writes and another reads counts nothing or its size by
-    the reader's loops, and a statement of a scalar output gets none.
+    the reader's loops; a statement of a scalar output gets none, and so
+    does a group whose every access is to an intermediate it makes and
+    reads inside, the pass having no entry to sum.
     """
     if any(not statement.output.axes for statement in statements):
         return "the pinned pass states no data for a statement with a scalar output", ()
     if any(not graph.consumers(tensor) for tensor in internal):
         return "the pinned pass removes an intermediate nothing reads before it states any data", ()
+    if not inputs:
+        return "the pinned pass states no data for a group whose every access is to an intermediate it makes and reads inside", ()
     members = {statement.output.name for statement in statements}
     outputs = {axis for statement in statements for axis in statement.output.axes}
     widest = max(len(entry.axes) for entry in inputs)
@@ -1126,7 +1143,9 @@ def _explain(
     group = certificate.statements
     read_by, stored_by = program._compulsory_addresses()
     floor = sum(read_by.values()) + sum(stored_by.values())
-    if _whole(program, read_by, program.inputs) and _whole(program, stored_by, program.outputs):
+    if not program.inputs:
+        sizes = f"Compulsory floor {floor}: read no word and store each final output once ({_sizes(program, program.outputs)})."
+    elif _whole(program, read_by, program.inputs) and _whole(program, stored_by, program.outputs):
         sizes = (f"Compulsory floor {floor}: read each input once ({_sizes(program, program.inputs)}) and store each final "
                  f"output once ({_sizes(program, program.outputs)}).")
     else:
