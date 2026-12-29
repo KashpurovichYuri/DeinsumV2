@@ -8,7 +8,7 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
-    box_updates, candidate_orders, cholesky, example_one, fusion, gemm, lu,
+    box_updates, candidate_orders, right_looking_cholesky, example_one, fusion, gemm, lu,
     mttkrp, recompute_x_in_box, replay, trace_in_statement_order,
 )
 from papers.notes.control_declarations import four_axis, ritj
@@ -1419,7 +1419,7 @@ class SameStatementReadTests(unittest.TestCase):
             (example_one(5, 3), {"A": A1, "B": B}, {"A": stencil_reference(A1, B)}, 12, (8, 4),
              "an access with offsets (A), several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)"),
             (lu(5), {"A": A}, {"A": factorization_reference(A, True)}, 40, (24, 16), factorization),
-            (cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, 34, (24, 10), factorization),
+            (right_looking_cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, 34, (24, 10), factorization),
         ):
             with self.subTest(statements=tuple(p.statements), bounds=p.statements[p.outputs[0]].bounds):
                 report = analyze_io(p, p.total_words)
@@ -1443,7 +1443,7 @@ class SameStatementReadTests(unittest.TestCase):
         # fallback and the candidate are misses of peak 17 and 11; from seventeen, and from eleven, the fallback is the
         # candidate, statement order at the floor, and its fresh trace replays to the reference at that capacity.
         A = entries((5, 5), 1)
-        for build, upper, floor, fitting in ((lu, True, 40, 17), (cholesky, False, 34, 11)):
+        for build, upper, floor, fitting in ((lu, True, 40, 17), (right_looking_cholesky, False, 34, 11)):
             p = build(5)
             for capacity in range(1, p.total_words + 1):
                 with self.subTest(statement=build.__name__, capacity=capacity):

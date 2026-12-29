@@ -7,7 +7,20 @@ from ..model import Access, Move, Point, Program, Statement
 
 def gemm(rows: int, cols: int, depth: int, *, left: Access = Access("A", "ik"),
          right: Access = Access("B", "kj"), output: Access = Access("C", "ij")) -> Program:
-    """Declare one ordered matrix product, optionally permuting or renaming its tensors.
+    """Declare one ordered matrix product, SOAP's Table 2 row gemm by its leading-order statement, optionally permuting or renaming its tensors.
+
+    PolyBench/C 4.2.1 at the pin, ``linear-algebra/blas/gemm/gemm.c``,
+    ``#pragma scop`` lines 88–97: ``C[i][j] *= beta`` over ``j`` (lines 90–91),
+    then ``C[i][j] += alpha * A[i][k] * B[k][j]`` nested ``for i, for k, for j``
+    (lines 92–95). The row is the accumulation, ``C[i,j] += A[i,k]·B[k,j]``; the
+    scaling by ``beta`` is of compulsory-traffic order and is omitted until
+    several statements can write one array in statement order (the engine
+    plan's A9), so the output is fresh and starts at zero where PolyBench's
+    ``C`` is an input updated in place, and ``alpha`` is a scalar constant the
+    arithmetic carries. The control binds i, j, k, the reduction innermost;
+    PolyBench nests ``k`` outside ``j``, and the bound, the exhaustive search
+    and the tiler read no default loop order. SOAP's Table 2 gives the leading
+    term as 2N³/√S.
 
     >>> p = gemm(2, 3, 5, right=Access("T", "jk"))
     >>> p.tensors["T"].shape, p.work, p.compulsory

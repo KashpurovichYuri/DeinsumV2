@@ -9,7 +9,7 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, cholesky, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
+    Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, right_looking_cholesky, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
     example_one, fixed_tap_filter, fusion, gemm, lu, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
@@ -505,7 +505,7 @@ class SameStatementReadTests(unittest.TestCase):
             (Word("A", (1, 2)), Word("A", (1, 0)), Word("A", (0, 2))),
             (Point("A", (0, 2, 3)), Point("A", (0, 2, 1)), Point("A", (0, 1, 3))),
             (Point("A", (2, 4, 4)), Point("A", (2, 4, 3)), Point("A", (2, 3, 4)))])
-        p = cholesky(5)
+        p = right_looking_cholesky(5)
         self.assertEqual((len(list(p.points("A"))), p.sources(Point("A", (1, 3, 2)))), (20, (Point("A", (0, 3, 2)), Point("A", (0, 3, 1)), Word("A", (1, 2)))))
 
     def test_a_read_whose_first_reader_precedes_its_addresss_first_update_is_refused_naming_the_two(self):
@@ -610,7 +610,7 @@ class SameStatementReadTests(unittest.TestCase):
         # access is charged as any read is, by the version it finds. At N = 5 LU reads twenty-four addresses at version 0, the
         # first row and column through its other accesses and each written one at its first step, and stores sixteen: forty;
         # Cholesky reads twenty-four and stores ten: thirty-four; Example 1 reads eight and stores four: twelve.
-        for p, charged in ((lu(5), (24, 16)), (cholesky(5), (24, 10)), (example_one(5, 3), (8, 4))):
+        for p, charged in ((lu(5), (24, 16)), (right_looking_cholesky(5), (24, 10)), (example_one(5, 3), (8, 4))):
             with self.subTest(statements=tuple(p.statements)):
                 self.assertEqual((p.compulsory, p.enumerated_images), (sum(charged), ()))
                 self.assertEqual([sum(counts.values()) for counts in p._compulsory_addresses()], list(charged))
@@ -694,7 +694,7 @@ class SameStatementReadTests(unittest.TestCase):
         # Each control at a thousand constructs beside TRMM at its own extent, and its work is the closed form of its nest. Measured:
         # construction 25 ms for TRMM at a thousand by a thousand, 34 for LU, 71 for Cholesky and 17 for Example 1 at a thousand by
         # five hundred. The bound of a second leaves more than ten times.
-        for build, extents, work in ((lu, (1000,), 1000 * 999 * 1999 // 6), (cholesky, (1000,), (1000**3 - 1000) // 6),
+        for build, extents, work in ((lu, (1000,), 1000 * 999 * 1999 // 6), (right_looking_cholesky, (1000,), (1000**3 - 1000) // 6),
                                      (example_one, (1000, 500), (500 - 1) * (1000 - 500))):
             started = perf_counter()
             p = build(*extents)
@@ -707,7 +707,7 @@ class SameStatementReadTests(unittest.TestCase):
         # The check follows the address's first update through projections of the chain and counts readers of the fibre, so its cost is
         # the bounds' and never the extents': LU, Cholesky and Example 1 at a thousand cost what they cost at four, about one, two
         # and one milliseconds. The bound of fifty milliseconds leaves more than twenty times.
-        for build, small, large in ((lu, (4,), (1000,)), (cholesky, (4,), (1000,)), (example_one, (5, 3), (1000, 500))):
+        for build, small, large in ((lu, (4,), (1000,)), (right_looking_cholesky, (4,), (1000,)), (example_one, (5, 3), (1000, 500))):
             for extents in (small, large):
                 p = build(*extents)
                 name, statement = next(iter(p.statements.items()))

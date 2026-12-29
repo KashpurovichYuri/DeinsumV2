@@ -1743,10 +1743,10 @@ class Program:
         reaching this is a hole and is raised, naming the reader and the
         address.
 
-        >>> from deinsum import cholesky, lu
+        >>> from deinsum import lu, right_looking_cholesky
         >>> lu(5)._earlier_update(Word("A", (2, 1)), Point("A", (1, 2, 3)))  # A[i,k] read at k = 1: the update (0, 2, 1).
         Point(statement='A', indices=(0, 2, 1))
-        >>> cholesky(5)._earlier_update(Word("A", (1, 2)), Point("A", (0, 1, 2)))  # At k = 0 the read sees the input.
+        >>> right_looking_cholesky(5)._earlier_update(Word("A", (1, 2)), Point("A", (0, 1, 2)))  # At k = 0 the read sees the input.
         Word(array='A', indices=(1, 2))
         """
         name = reader.statement
@@ -1795,8 +1795,8 @@ class Program:
         position (``sources``), and the report names it as a feature whose
         capacity term it does not derive.
 
-        >>> from deinsum import cholesky, example_one, lu
-        >>> lu(5).same_statement_reads("A") == cholesky(5).same_statement_reads("A"), [a.offsets for a in example_one(5, 3).same_statement_reads("A")]
+        >>> from deinsum import example_one, lu, right_looking_cholesky
+        >>> lu(5).same_statement_reads("A") == right_looking_cholesky(5).same_statement_reads("A"), [a.offsets for a in example_one(5, 3).same_statement_reads("A")]
         (True, [(-1, 0), (0, 0), (1, 0)])
         """
         statement = self.statement(name)

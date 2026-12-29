@@ -6,9 +6,9 @@ from pathlib import Path
 import unittest
 
 from deinsum import (
-    Access, BoxOrder, BoxSequence, Candidate, Infeasible, Miss, Move, Point, Program, Replay, Word, analyze_io, deinsum_chain,
-    fixed_tap_filter, replay, ri_tk, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk, three_mm, three_tap_filter,
-    trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
+    Access, BoxOrder, BoxSequence, Candidate, ImageSize, Infeasible, Miss, Move, Point, Program, Replay, Word, analyze_io, cholesky, deinsum_chain,
+    example_one, fixed_tap_filter, gemm, lu, replay, ri_tk, right_looking_cholesky, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk,
+    three_mm, three_tap_filter, trace_in_statement_order, triangular_sum, triangular_syrk, trmm, two_mm, uneven_split,
 )
 from tests.declarations import entries, triangular_product
 
@@ -568,6 +568,87 @@ class RuledControlTests(unittest.TestCase):
             three_tap_filter(2)  # No interior output: O would have no words.
 
 
+def cholesky_reference(A):
+    """Subtract the dot products of PolyBench's cholesky from A by plain loops, its division, diagonal and square root left out: A[i][j] -= Σ_{k<j} A[i][k]·A[j][k] for j < i."""
+    A = [row[:] for row in A]
+    for i in range(len(A)):
+        for j in range(i):
+            for k in range(j):
+                A[i][j] -= A[i][k] * A[j][k]
+    return A
+
+
+class CholeskyTests(unittest.TestCase):
+    def test_cholesky_declares_polybenchs_dot_product_nest_and_replays_it_against_plain_loops(self):
+        # PolyBench/C 4.2.1's cholesky without its division, its diagonal and its square root: A[i][j] -= Σ_{k<j} A[i,k]·A[j,k]
+        # for j < i, nested i, j, k, in place. Ten points at N = 5, the columns j >= 1 of rows 2 to 4 taking 1, 3 and 6; the
+        # chains end at column i - 1, so column 0 and the diagonal are never written and keep their input value. Each read
+        # names the last step of its address's chain, (i, k, j-1) for A[i,k] and (j, k, j-1) for A[j,k] at k >= 1, and the
+        # input at k = 0: nothing is divided. The floor reads column 0, four addresses, and each written address at its first
+        # step, six, and stores those six: sixteen, which statement order attains, in a peak of 8 first reached at the load of
+        # A[4,0] before (4, 1, 0): column 0's A[1,0] and A[2,0], read at every row's first point, A[2,1], A[3,1] and A[3,2],
+        # created in their rows and read by later ones, A[4,1] loaded at its first step and A[4,0].
+        p = cholesky(5)
+        self.assertEqual((p.inputs, p.outputs, p.loop_order("A"), p.statements["A"].bounds, p.work, p.compulsory),
+                         (("A",), ("A",), "ijk", (("j", (0, "i")), ("k", (0, "j"))), 10, 16))
+        self.assertEqual([q.indices for q in p.points("A")],
+                         [(2, 1, 0), (3, 1, 0), (3, 2, 0), (3, 2, 1), (4, 1, 0), (4, 2, 0), (4, 2, 1), (4, 3, 0), (4, 3, 1), (4, 3, 2)])
+        self.assertEqual([[p.chain_length(Word("A", (i, j))) for j in range(5)] for i in range(5)],
+                         [[0] * 5, [0] * 5, [0, 1, 0, 0, 0], [0, 1, 2, 0, 0], [0, 1, 2, 3, 0]])
+        self.assertEqual(p.sources(Point("A", (3, 2, 1))), (Point("A", (3, 2, 0)), Point("A", (3, 1, 0)), Point("A", (2, 1, 0))))
+        self.assertEqual(p.sources(Point("A", (2, 1, 0))), (Word("A", (2, 1)), Word("A", (2, 0)), Word("A", (1, 0))))
+        A = entries((5, 5), 1)
+        run = replay(p, {"A": A}, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(run, Replay({"A": cholesky_reference(A)}, reads=10, writes=6, peak=8, updates=10))
+        self.assertEqual(run.traffic, p.compulsory)
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         (tuple(Word("A", (i, j)) for i, j in ((1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1))),
+                          Move("load", Word("A", (4, 0)))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 10, 6, run.peak, 10))
+        report = analyze_io(p, capacity=run.peak)
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (16, "compulsory floor"))
+        self.assertIn("No capacity term is derived for several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)",
+                      report.certificate.explanation)
+
+
+def triangular_syrk_reference(m, n):
+    """Compute PolyBench's triangular SYRK without its scaling by plain loops, in place: C[i][j] += Σₖ A[i][k]·A[j][k] over j <= i."""
+    A, C = entries((n, m), 1), entries((n, n), 2)
+    C = [row[:] for row in C]
+    for i in range(n):
+        for j in range(i + 1):
+            for k in range(m):
+                C[i][j] += A[i][k] * A[j][k]
+    return {"A": A, "C": entries((n, n), 2)}, {"C": C}
+
+
+class TriangularSyrkTests(unittest.TestCase):
+    def test_triangular_syrk_declares_polybenchs_lower_triangle_in_place_and_replays_it_against_plain_loops(self):
+        # PolyBench's SYRK computes the lower triangle of a square C in place, C[i][j] += alpha*A[i][k]*A[j][k] over j <= i; the scaling by beta is
+        # omitted, so each written address is read at its first step, as an update in place reads it. At N = 4, M = 3: thirty points, the chains of three steps
+        # filling the triangle and none in the upper one, which keeps its input value and is not stored. The floor reads A, twelve, and the triangle at its first
+        # steps, ten, and stores it: thirty-two, which statement order attains, 22 reads and 10 writes in a peak of 11 first reached at the load of C[3,0] before
+        # (3, 0, 0): rows 0 to 2 of A, nine words each read again in row 3 through A[j,k], A[3,0] and C[3,0]. The report claims the floor and names the ruled
+        # domain and the update in place.
+        p = triangular_syrk(3, 4)
+        self.assertEqual((p.inputs, p.outputs, p.loop_order("C"), p.statements["C"].bounds, p.work, p.compulsory),
+                         (("A", "C"), ("C",), "ijk", (("j", (0, "i+1")),), 30, 32))
+        self.assertEqual([q.indices for q in p.points("C")][:5], [(0, 0, 0), (0, 0, 1), (0, 0, 2), (1, 0, 0), (1, 0, 1)])
+        self.assertEqual([p.chain_length(Word("C", (i, j))) for i in range(4) for j in range(4)], [3, 0, 0, 0, 3, 3, 0, 0, 3, 3, 3, 0, 3, 3, 3, 3])
+        self.assertEqual(p.sources(Point("C", (3, 3, 1))), (Word("A", (3, 1)), Word("A", (3, 1)), Point("C", (3, 3, 0))))
+        self.assertEqual(p.image_size("C", p.statements["C"].output), ImageSize(addresses=10, formula=True))
+        inputs, outputs = triangular_syrk_reference(3, 4)
+        run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+        self.assertEqual(run, Replay(outputs, reads=22, writes=10, peak=11, updates=30))
+        self.assertEqual(run.traffic, p.compulsory)
+        self.assertEqual((run.resident_at_peak, run.peak_at),
+                         (tuple(Word("A", (i, k)) for i in range(4) for k in range(3) if i < 3 or k == 0) + (Word("C", (3, 0)),), Move("load", Word("C", (3, 0)))))
+        self.assertEqual(replay(p, None, p.total_words, trace_in_statement_order(p)), Replay(None, 22, 10, 11, 30))
+        report = analyze_io(p, capacity=11)
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (32, "compulsory floor"))
+        self.assertIn("No capacity term is derived for a ruled domain (C) and an update in place (C), so no phase count is taken of C.", report.certificate.explanation)
+
+
 def symmetrized_product_reference(n):
     """Compute the symmetrized product's two inputs and its result by plain nested loops, each sum starting at zero."""
     A, B = entries((n, n), 1), entries((n, n), 2)
@@ -694,3 +775,85 @@ class FixedTapFilterTests(unittest.TestCase):
             Program({"i": 4}, [statement], ("O",), shapes={"I": (4,)})
         with self.assertRaisesRegex(ValueError, "positive integral extents"):
             fixed_tap_filter(1)  # No valid output: the extent of i would be zero.
+
+
+FACTORIZATION = "several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)"
+
+# Every row of the spec's table with the features whose capacity term the report does not derive, in the spec's order; a row with none is GEMM-shaped
+# and is counted, and the last column gives the stage that derives its term.
+ROWS = (
+    ("gemm", gemm(8, 8, 8), (), "the solver, A4"),
+    ("two_mm", two_mm(2, 3, 5, 7), (), "the chains' multi-statement analysis, A8"),
+    ("three_mm", three_mm(2, 3, 4, 5, 7), (), "the chains' multi-statement analysis, A8"),
+    ("syrk", syrk(5, 3), (), "the solver, A4"),
+    ("symm", symm(3, 2), (), "the solver, A4"),
+    ("triangular_syrk", triangular_syrk(3, 4), "a ruled domain (C) and an update in place (C)", "the solver, A4"),
+    ("trmm", trmm(2, 3), "a ruled domain (C)", "the solver, A4"),
+    ("lu", lu(5), FACTORIZATION, "the solver, A4, and the projections, A5"),
+    ("cholesky", cholesky(5), FACTORIZATION, "the solver, A4, and the projections, A5"),
+    ("right_looking_cholesky", right_looking_cholesky(5), FACTORIZATION, "no row: a shape control"),
+    ("example_one", example_one(5, 3),
+     "an access with offsets (A), several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)", "no row: a control of the statement model"),
+    ("fixed_tap_filter", fixed_tap_filter(4), "an access with offsets (I) and several operands (O)", "no row: a control of the statement model"),
+)
+
+
+class Table2RowTests(unittest.TestCase):
+    def test_every_row_of_the_table_answers_with_a_certified_term_or_the_floor_and_its_reason(self):
+        # Every row of the spec's table under the default rule. A row with a feature whose capacity term is not derived claims its compulsory floor and
+        # names the feature, takes no count and derives no tile; a GEMM-shaped row is counted, and at total_words no count passes its floor, so the floor is
+        # the bound for every row and the statement order retaining its intermediates attains it. At the fewest words at which the statement order with
+        # release fits, the bound lies between the floor and that order's traffic. Nothing raises and every number names its proof.
+        for name, p, features, _ in ROWS:
+            with self.subTest(row=name):
+                retained = replay(p, None, p.total_words, trace_in_statement_order(p))
+                self.assertEqual(retained.traffic, p.compulsory)
+                report = analyze_io(p, p.total_words)
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (p.compulsory, "compulsory floor"))
+                released = replay(p, None, p.total_words, trace_in_statement_order(p, release=True))
+                report = analyze_io(p, released.peak)
+                self.assertEqual(report.capacity, released.peak)
+                self.assertLessEqual(p.compulsory, report.lower_bound)
+                self.assertLessEqual(report.lower_bound, released.traffic)
+                self.assertTrue(names_its_proof(report))
+                if features:
+                    statement, = p.outputs
+                    self.assertEqual((report.lower_bound, report.certificate.claimed), (p.compulsory, "compulsory floor"))
+                    self.assertIn(f"No capacity term is derived for {features}, so no phase count is taken of {statement}.", report.certificate.explanation)
+                    (proof,) = report.certificate.groups
+                    self.assertEqual((proof.counts, proof.mixed, proof.phase_local), ((), None, None))
+                    (group,) = report.groups
+                    self.assertEqual((group.bound, group.tile), (None, None))
+
+    def test_the_gemm_shaped_rows_return_the_terms_they_already_have_at_the_stated_capacities(self):
+        # GEMM at eight words: its phase count, the module command's number. The chains at three words, the §II chain at four, and the square and SYMM at
+        # three, under the strict rule, where their counts stand above the floor as the tests above derive them by hand. A chain's count needs its
+        # intermediate made once, so under the default rule none covers every trace and the floor is the bound, the report saying so; the square and
+        # SYMM have no intermediate, so their rules coincide and the count stands under both.
+        self.assertEqual((analyze_io(gemm(8, 8, 8), 8).lower_bound, analyze_io(gemm(8, 8, 8), 8).certificate.claimed), (374, "phase count of C"))
+        for name, p, capacity, bound, statement, chained in (
+            ("two_mm", two_mm(2, 3, 5, 7), 3, 92, "C", True), ("three_mm", three_mm(2, 3, 4, 5, 7), 3, 92, "C", True),
+            ("deinsum_chain", deinsum_chain(5, 3, 2, 7, 11), 4, 349, "Z", True), ("ri_tk", ri_tk(2, 3, 5, 7), 3, 270, "B", True),
+            ("syrk", syrk(5, 3), 3, 25, "C", False), ("symm", symm(3, 2), 3, 24, "C", False),
+        ):
+            with self.subTest(control=name):
+                strict = analyze_io(p, capacity, recomputation=False)
+                self.assertEqual((strict.lower_bound, strict.certificate.claimed), (bound, f"phase count of {statement}"))
+                self.assertTrue(names_its_proof(strict))
+                default = analyze_io(p, capacity)
+                expected = (p.compulsory, "compulsory floor") if chained else (bound, f"phase count of {statement}")
+                self.assertEqual((default.lower_bound, default.certificate.claimed), expected)
+
+    def test_each_rows_docstring_cites_polybenchs_nest_at_the_pin_and_the_papers_term(self):
+        # Each row whose kernel is PolyBench's names the kernel's file and the lines of its #pragma scop region at the pinned release and SOAP's Table 2
+        # term; the controls of the statement model say that the paper states no row for them.
+        rows = dict(gemm=gemm, two_mm=two_mm, three_mm=three_mm, syrk=syrk, symm=symm, trmm=trmm, lu=lu, cholesky=cholesky)
+        for name, build in rows.items():
+            with self.subTest(row=name):
+                docstring = " ".join(build.__doc__.split())
+                for said in ("PolyBench/C 4.2.1 at the pin", "#pragma scop", "Table 2 gives the leading term as"):
+                    self.assertIn(said, docstring)
+        for build, said in ((triangular_syrk, "Table 2 gives the row's leading term as MN²/√S"), (right_looking_cholesky, "compared with no row"),
+                            (example_one, "not a row of Table 2"), (fixed_tap_filter, "not a row of Table 2"), (three_tap_filter, "not a row of Table 2")):
+            with self.subTest(control=build.__name__):
+                self.assertIn(said, " ".join(build.__doc__.split()))

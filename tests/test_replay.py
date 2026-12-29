@@ -6,7 +6,7 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, cholesky, emit_moves_for_grouped_updates, example_one, fusion, gemm, lu, replay,
+    Access, Move, Point, Program, Replay, Statement, Word, right_looking_cholesky, emit_moves_for_grouped_updates, example_one, fusion, gemm, lu, replay,
     trace_in_statement_order,
 )
 from papers.notes.random_declarations import random_bound
@@ -723,7 +723,7 @@ class SameStatementReadTests(unittest.TestCase):
         for p, inputs, outputs, counted, peak_at in (
             (example_one(5, 3), {"A": A1, "B": B}, {"A": stencil_reference(A1, B)}, (8, 4, 8), Point("A", (1, 3))),
             (lu(5), {"A": A}, {"A": factorization_reference(A, True)}, (24, 16, 17), Move("load", Word("A", (4, 0)))),
-            (cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, (24, 10, 11), Move("load", Word("A", (0, 4)))),
+            (right_looking_cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, (24, 10, 11), Move("load", Word("A", (0, 4)))),
         ):
             with self.subTest(statements=tuple(p.statements), bounds=p.statements[p.outputs[0]].bounds):
                 run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
@@ -744,7 +744,7 @@ class SameStatementReadTests(unittest.TestCase):
             with self.subTest(values=inputs is not None), self.assertRaisesRegex(
                     ValueError, r"out-of-order read of unfinished Word\(array='A', indices=\(3, 2\)\): Point\(statement='A', indices=\(2, 2\)\)"):
                 replay(p, inputs, p.total_words, emit_moves_for_grouped_updates(p, [p.points("A", traversal="it")]))
-        for build, upper in ((lu, True), (cholesky, False)):
+        for build, upper in ((lu, True), (right_looking_cholesky, False)):
             p = build(5)
             down = [Point("A", (k, i, j)) for k in reversed(range(5)) for i in range(k + 1, 5) for j in range(k + 1, 5 if upper else i + 1)]
             self.assertEqual((sorted(down, key=lambda q: q.indices), down[0]), (sorted(p.points("A"), key=lambda q: q.indices), Point("A", (3, 4, 4))))
@@ -762,7 +762,7 @@ class SameStatementReadTests(unittest.TestCase):
         # A[3,3] before (0, 3, 3), and 8 for Cholesky, first at the load of A[0,3].
         A = entries((5, 5), 1)
         for build, upper, counted, peak_at in ((lu, True, (24, 16, 13), Move("load", Word("A", (3, 3)))),
-                                               (cholesky, False, (24, 10, 8), Move("load", Word("A", (0, 3))))):
+                                               (right_looking_cholesky, False, (24, 10, 8), Move("load", Word("A", (0, 3))))):
             p = build(5)
             pairs = list(dict.fromkeys((q.indices[1], q.indices[2]) for q in p.points("A")))  # The pairs as the nest first meets them.
             inner = [Point("A", (k, i, j)) for i, j in pairs for k in range(min(i, j))]
