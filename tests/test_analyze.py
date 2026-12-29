@@ -1022,6 +1022,49 @@ class AnalyzeIoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity"):
             analyze_io(weighted, capacity=-1)
 
+    def test_where_no_trace_fits_the_report_claims_the_floor_and_names_the_evidence(self):
+        # GEMM 2^3 at one and two words: the update C[0,0,0] needs A[0,0], B[0,0] and C[0,0], so no legal trace exists, and
+        # the report claimed its phase count, 21 then 14, above the floor of 12. It claims the floor, and the certificate
+        # names the update as the evidence, the outcome candidate() gives. The phase counts stay on the certificate for the
+        # capacities where a trace exists: at three words a one-word box fits and the report answers as before. At the
+        # boundary where a count stands above the floor, GEMM 3^3 claims 27 below its update's three words and 39, its phase
+        # count, from three words, where its first trace fits. LU at N = 5 from three to sixteen words: no order of the
+        # family fits and none is proved impossible, so the certificate claims the floor throughout and, once the candidates
+        # are counted, names the miss of least peak, 17 words; counting the fallback alone proves nothing.
+        update = Infeasible(Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0))))
+        for capacity, term in ((1, 21), (2, 14)):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(gemm(2, 2, 2), capacity)
+                self.assertEqual(report.certificate.groups[0].counts[0].term, term)  # The count is kept, claimed no more.
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.candidate()),
+                                 (12, "compulsory floor", update, update))
+                self.assertIn("Selected lower bound: 12 transfers (compulsory floor); regime: compulsory traffic at this capacity "
+                              f"(S={capacity}).", report.certificate.explanation)
+                self.assertIn(f"No legal trace exists at {capacity} word{'s' if capacity > 1 else ''}: the update C[0,0,0] needs "
+                              "A[0,0], B[0,0], C[0,0]: 3 words.", report.certificate.explanation)
+                self.assertIn(f"The largest applicable capacity term is {term} transfers at X=4 (phase count of C), a bound for "
+                              "the capacities where a trace exists.", report.certificate.explanation)
+        report = analyze_io(gemm(2, 2, 2), capacity=3)
+        self.assertEqual((report.lower_bound, report.certificate.no_trace, type(report.candidate()).__name__), (12, None, "Candidate"))
+        # Below three words GEMM 3^3 claims its floor; from three, where its first trace fits, its phase count again.
+        below = analyze_io(gemm(3, 3, 3), capacity=2)
+        self.assertEqual((below.lower_bound, below.certificate.claimed, below.certificate.no_trace), (27, "compulsory floor", update))
+        self.assertEqual((analyze_io(gemm(3, 3, 3), capacity=3).lower_bound, analyze_io(gemm(3, 3, 3), capacity=3).certificate.claimed,
+                          analyze_io(gemm(3, 3, 3), capacity=3).certificate.no_trace), (39, "phase count of C", None))
+        # The count stays the bound of a strategy's traces, beside the report's claim.
+        self.assertEqual((below.bounds.claimed, below.bounds.lower_bound, below.strategies[0].certificate), ("phase count of C", below.strategies[0].lower_bound, below.bounds))
+        self.assertGreater(below.strategies[0].lower_bound, 27)
+        report = analyze_io(lu(5), capacity=5)
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, type(report.fallback).__name__),
+                         (40, "compulsory floor", None, "Miss"))
+        outcome = report.candidate()
+        least = min(outcome.misses, key=lambda miss: miss.counted.peak)
+        self.assertEqual((len(outcome.misses), least.counted.peak, least.order.label), (2, 17, "statement order, store and release"))
+        self.assertIs(report.certificate.no_trace, least)
+        self.assertIn("No trace of the report's family fits 5 words: the smallest peak its 2 orders reach is 17 words, in statement "
+                      "order, store and release; this proves nothing of a trace outside the family.", report.certificate.explanation)
+        self.assertEqual(report.bounds.no_trace, None)
+
     def test_renaming_and_permuting_change_no_result(self):
         renamed = Program({"a": 2, "b": 3}, (
             Statement(Access("M", "ab"), Access("q", "b"), Access("g", "a"), "b"),

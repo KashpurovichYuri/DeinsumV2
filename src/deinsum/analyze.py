@@ -102,12 +102,21 @@ class Certificate:
     strict rule for the compute-once family's certificate, and ``claimed``
     names the term reported: the compulsory floor, or the phase count of one
     group. ``explanation`` names the regime, the groups considered and the
-    term claimed, and says why.
+    term claimed, and says why. ``no_trace`` is the evidence that the term
+    claimed is the floor because nothing runs at the capacity: the
+    prescribed update no legal trace can run (``Infeasible``), or, once the
+    report's candidates are counted and none fits, the ``Miss`` of least
+    peak, which says nothing of a trace outside the family; ``None``
+    otherwise. The phase counts stay in ``groups`` as bounds for the
+    capacities where a trace exists.
 
     >>> from deinsum import gemm
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> (report.certificate.compulsory, report.certificate.claimed, report.certificate.lower_bound)
     (27, 'phase count of C', 39)
+    >>> report = analyze_io(gemm(3, 3, 3), capacity=2)
+    >>> (report.certificate.claimed, report.certificate.lower_bound, report.certificate.no_trace)
+    ('compulsory floor', 27, Infeasible(point=Point(statement='C', indices=(0, 0, 0)), words=(Word(array='A', indices=(0, 0)), Word(array='B', indices=(0, 0)), Word(array='C', indices=(0, 0)))))
     """
 
     inputs: tuple[str, ...]
@@ -121,6 +130,7 @@ class Certificate:
     claimed: str
     groups: tuple[GroupCertificate, ...]
     explanation: str
+    no_trace: "Infeasible | Miss | None" = None  # The update no legal trace runs, or the miss of least peak once no order of the family fits; the floor is claimed.
 
 
 @dataclass(frozen=True)
@@ -365,9 +375,15 @@ Outcome = Candidate | NoFit | Infeasible
 class Report:
     """Bind a declaration, a capacity and one snapshot of the rule; bound traffic without enumerating and offer candidates on request.
 
-    ``lower_bound`` is the compulsory floor or the strongest phase count that
-    holds for every trace the rule permits, whichever is larger;
-    ``certificate`` names the term claimed, and ``groups`` explain each
+    ``bounds`` is the counts' certificate: the compulsory floor or the
+    strongest phase count that holds for every trace the rule permits,
+    whichever is larger, for the capacities where a trace exists.
+    ``certificate`` and ``lower_bound`` claim the counts' bound where a
+    trace may fit, and the compulsory floor alone where none runs at this
+    capacity: no legal trace, as an update that cannot fit shows from the
+    declaration, or no trace of the family, as the candidates show once
+    counted (``candidate``); the certificate names the evidence in
+    ``no_trace``. ``groups`` explain each
     candidate group's counts, the certified covers they used and the
     continuous ``soap_reference`` derived from the declaration, one per
     group in the same order. ``fallback`` is the fallback order's own
@@ -394,14 +410,37 @@ class Report:
     program: Program
     capacity: int
     recomputation: Mapping[str, bool]
-    lower_bound: int
     groups: tuple[Group, ...]
     strategies: tuple[Strategy, ...]
     soap_reference: tuple[SoapReference, ...]
-    certificate: Certificate
+    bounds: Certificate
     _impossible: Infeasible | None = field(repr=False, compare=False)
     _counts: dict[tuple[str, int], Candidate | Miss] = field(default_factory=dict, repr=False, compare=False)
     _selections: dict[str | None, Outcome] = field(default_factory=dict, repr=False, compare=False)
+    _unfitted: dict[str, Certificate] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def certificate(self) -> Certificate:
+        """Return the certificate claimed: the counts' where a trace may fit at this capacity, else the compulsory floor's, naming the evidence."""
+        if self._impossible is not None:
+            return self._claim_floor(self._impossible)
+        chosen = self._selections.get(None)
+        return self._claim_floor(chosen) if isinstance(chosen, NoFit) else self.bounds
+
+    @property
+    def lower_bound(self) -> int:
+        """Return the certificate's lower bound in scalar words."""
+        return self.certificate.lower_bound
+
+    def _claim_floor(self, unfit: Infeasible | NoFit) -> Certificate:
+        """Claim the compulsory floor where nothing runs at the capacity, counting the certificate once per kind of evidence."""
+        kind = type(unfit).__name__
+        if kind not in self._unfitted:
+            analyzed = tuple(_Analyzed(group, proof, reference)
+                             for group, proof, reference in zip(self.groups, self.bounds.groups, self.soap_reference, strict=True))
+            permitted = frozenset(name for name, allowed in self.recomputation.items() if allowed)
+            self._unfitted[kind] = _certificate(self.program, self.capacity, analyzed, permitted, unfit)
+        return self._unfitted[kind]
 
     def candidate(self, strategy: str | None = None) -> Outcome:
         """Select the least-cost fitting candidate of one strategy or of all, counting each strategy's orders once."""
@@ -461,7 +500,12 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     statements (``candidate_groups``), is asked the same question, how much
     traffic every schedule must pay at this capacity: the compulsory floor
     or the capacity term of a phase count under the group's certified covers,
-    whichever is larger, with the term claimed named. The covers come from
+    whichever is larger, with the term claimed named. A count bounds every
+    legal trace at the capacity, of which there may be none: where an
+    update cannot fit, no legal trace exists, and the report claims the
+    floor and names the update; where the candidates, once counted, fit
+    nothing, it claims the floor and names the miss of least peak. The
+    covers come from
     the incidence of the accesses through the cover proposer ``solver``,
     admitted only by the exact check; the default proposer enumerates
     vertices exactly. The symbolic parts read the declaration alone: no
@@ -479,6 +523,8 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     >>> report = analyze_io(gemm(3, 3, 3), capacity=3)
     >>> report.lower_bound, report.certificate.claimed, [g.tile for g in report.groups]
     (39, 'phase count of C', [BoxOrder(statement='C', sides={'i': 1, 'j': 1}, supply=None, hold={}, within_step=None, lines={}, reduction_sides={})])
+    >>> analyze_io(gemm(3, 3, 3), capacity=2).lower_bound  # No legal trace exists at two words: the floor, not the count.
+    27
     """
     if type(capacity) is not int or capacity < 0:
         raise ValueError("capacity must be a nonnegative number of scalar words")
@@ -494,7 +540,7 @@ def analyze_io(program: Program, capacity: int, *, recomputation: Rule = True, s
     names = tuple(name for name in STRATEGIES if name != "recompute" or permitted)
     tiles = _tiles(entry.group for entry in analyzed)
     strategies = tuple(Strategy(name, candidate_orders(program, name, tiles, recomputation=rule), *certificates[name]) for name in names)
-    return Report(program, capacity, rule, every.lower_bound, tuple(entry.group for entry in analyzed), strategies,
+    return Report(program, capacity, rule, tuple(entry.group for entry in analyzed), strategies,
                   tuple(entry.reference for entry in analyzed), every, _infeasible(program, capacity))
 
 
@@ -708,8 +754,17 @@ def _premises(analyzed: tuple[_Analyzed, ...], permitted: Set[str]) -> tuple[str
                  "the report's rule" for name in marked)
 
 
-def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...], permitted: frozenset[str]) -> Certificate:
-    """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum."""
+def _certificate(
+    program: Program, capacity: int, analyzed: tuple[_Analyzed, ...], permitted: frozenset[str], unfit: Infeasible | NoFit | None = None,
+) -> Certificate:
+    """Combine the compulsory floor with the strongest count of each group that covers every trace under the rule, by maximum; claim the floor alone where nothing runs at the capacity, naming the evidence ``unfit``.
+
+    A count bounds every legal trace at the capacity, of which there may be
+    none: an update that cannot fit leaves no legal trace, and a family
+    whose every order misses leaves no trace of its own. The floor is then
+    the term claimed and the counts stay on the certificate as bounds for
+    the capacities where a trace exists.
+    """
     read_by, stored_by = program._compulsory_addresses()
     compulsory = sum(read_by.values()) + sum(stored_by.values())
     inputs, outputs = program.inputs, program.outputs
@@ -726,6 +781,15 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
         floor_text = (f"Every legal trace reads at least {sum(read_by.values())} words of {_joined(inputs)}, the addresses a read "
                       f"names before any update overwrites them, and stores at least {sum(stored_by.values())} words of "
                       f"{_joined(outputs)}, the addresses an update writes: {charged}.")
+    words = f"{capacity} word{'s' if capacity != 1 else ''}"
+    if isinstance(unfit, Infeasible):
+        evidence = f"No legal trace exists at {words}: {_describe(unfit)}."
+    elif isinstance(unfit, NoFit):
+        least = min(unfit.misses, key=lambda miss: miss.counted.peak)
+        evidence = (f"No trace of the report's family fits {words}: the smallest peak its {len(unfit.misses)} orders reach is "
+                    f"{least.counted.peak} words, in {least.order.label}; this proves nothing of a trace outside the family.")
+    else:
+        evidence = ""
     groups = tuple(entry.certificate for entry in analyzed)
     considered = f"Groups considered: {_names(group.statements for group in groups)}."
     claims = (group.claim(permitted) for group in groups)
@@ -735,8 +799,9 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     said = []
     if best is not None:
         count, name = best
-        said.append(f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name}).")
-        if count.term > compulsory:
+        said.append(f"The largest applicable capacity term is {count.term} transfers at X={count.budget} ({name})"
+                    + (", a bound for the capacities where a trace exists." if unfit is not None else "."))
+        if unfit is None and count.term > compulsory:
             value, claimed = count.value, name
     else:
         said.append("No evaluated phase count covers every trace under this rule.")
@@ -750,10 +815,12 @@ def _certificate(program: Program, capacity: int, analyzed: tuple[_Analyzed, ...
     repeats = [name for name, allowed in rule.items() if allowed]
     premise = f"This rule permits {_joined(repeats)} to repeat." if repeats else "Every point must execute once."
     clips = "".join(_work_text(entry.reference) for entry in analyzed)
-    explanation = (f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}). "
-                   f"{premise} {floor_text} {comparison} {COMBINED} {considered}{clips} {FALLBACK}")
-    return Certificate(program.inputs, program.outputs, sum(read_by.values()), sum(stored_by.values()), compulsory, capacity, rule,
-                       value, claimed, groups, explanation)
+    explanation = " ".join(piece for piece in (
+        f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}).", premise, floor_text,
+        evidence, comparison, COMBINED, considered + clips, FALLBACK) if piece)
+    no_trace = unfit if isinstance(unfit, Infeasible) else min(unfit.misses, key=lambda miss: miss.counted.peak) if unfit is not None else None
+    return Certificate(inputs, outputs, sum(read_by.values()), sum(stored_by.values()), compulsory, capacity, rule,
+                       value, claimed, groups, explanation, no_trace)
 
 
 def _product(axes: str) -> tuple[str, ...]:
