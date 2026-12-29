@@ -1122,7 +1122,8 @@ class RuledWorkTests(unittest.TestCase):
         report = analyze_io(example_one(8, 8), capacity=5)
         self.assertEqual(report.soap_reference[0].work_counts, (12, 0))
         for explanation in (report.groups[0].explanation, report.certificate.explanation):
-            self.assertIn("Work of A: 12 with each bound cut at the extent and an empty range counted empty, 0 under the pinned count_V", explanation)
+            for phrase in ("Work of A: 12", "0 under the pinned count_V", "cut at the extent", "counted empty", "does neither"):
+                self.assertIn(phrase, explanation)
         self.assertIsNone(analyze_io(example_one(8, 4), capacity=5).soap_reference[0].work_counts)
 
     def test_the_work_of_random_ruled_domains_equals_their_plain_loops_and_a_refusal_only_raises(self):

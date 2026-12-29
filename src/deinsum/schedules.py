@@ -70,10 +70,11 @@ def emit_moves_for_grouped_updates(
     first-group input preloads can increase peak. Permissions are fixed at
     the call; the groups are consumed when the returned trace is iterated.
     Replay independently checks the generated moves, order and capacity.
-    Each operand of an update is loaded at its first touch in the group; the
-    first step of a statement that updates its array in place reads its
-    accumulator, the array's input value, so the emitter loads it there
-    unless an earlier read of the group left it resident. The free zero a
+    Each operand of an update is loaded at its first touch in the group;
+    where the statement accumulates, the first step of a statement that
+    updates its array in place reads its accumulator, the array's input
+    value, so the emitter loads it there unless an earlier read of the
+    group left it resident. The free zero a
     fresh result starts at is never loaded, whether the statement creates it
     or reads it through a listed output.
 
@@ -270,8 +271,8 @@ def trace_in_statement_order(program: Program, *, release: bool = False) -> Iter
 
     Each statement runs in its default legal loop order. A release stores dirty
     words still needed later. Replay checks the resulting peak. The order is
-    legal for every accepted declaration, an update in place included: its
-    first step loads the address it updates.
+    legal for every accepted declaration, an update in place included: where
+    the statement accumulates, its first step loads the address it updates.
 
     >>> from deinsum import fusion
     >>> p = fusion(1, 1, 1)
