@@ -347,7 +347,11 @@ class BoxOrder:
     ``supply`` names an intermediate that only the boxed statement reads.
     Its statement then does not run before the boxes. Each group makes
     each required word once, just before its first read in either operand
-    slot. Within a step the
+    slot. Every prescribed update of the supply's statement runs: a word
+    no update reads, as a ruled consumer leaves part of an intermediate
+    unread, is made once in the statement's own place before the boxes,
+    in one group, and dropped unstored, where no box would make it.
+    Within a step the
     free axes nest in ``within_step``, the declared order by default;
     ``candidate_orders`` puts the axes indexing the first supply read
     outermost. Unless ``makes_once`` holds, the rule must permit this
@@ -478,11 +482,23 @@ class BoxOrder:
                 raise ValueError(f"lines run a statement declared before {self.statement}, not {name!r}")
             if axis not in program.free_axes(name):
                 raise ValueError(f"lines run a statement along one of its free axes: {name} has {program.free_axes(name)!r}, not {axis!r}")
-        groups = [group for name in names[:position] if name != made
-                  for group in (self._line_groups(program, name) if name in self.lines else [program.points(name)])]
+        groups = []
+        for name in names[:position]:
+            if name == made:
+                # Every prescribed update of the supply's statement runs: the boxes make each word they read, and a word no update
+                # reads, as a ruled consumer leaves, is made here once, in the statement's own place, and dropped unstored.
+                unread = self._unread(program)
+                if unread:
+                    groups.append(unread)
+            else:
+                groups.extend(self._line_groups(program, name) if name in self.lines else [program.points(name)])
         groups += list(self.boxes(program))
         groups += [program.points(name) for name in names[position + 1:]]
         return emit_moves_for_grouped_updates(program, groups, hold=self.hold or None)
+
+    def _unread(self, program: Program) -> tuple[Point, ...]:
+        """List the updates of the supply's statement whose word no update reads, in loop order: the boxes never make them."""
+        return tuple(point for point in program.points(self.supply) if not program.uses_of(program.words(point)[-1]))
 
     def _check_supply(self, program: Program) -> str | None:
         """Check that the supply is an intermediate that only the boxed statement reads, and name its statement."""

@@ -1067,6 +1067,34 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertNotIn("No capacity term is derived", report.certificate.explanation)
         self.assertEqual(replay(assigned, {"A": [[1] * 3] * 3, "B": [[2] * 3] * 3}, 3, report.candidate_trace()).outputs, {"C": [[3] * 3] * 3})
 
+    def test_a_supplied_box_runs_the_supply_updates_no_box_reads(self):
+        # x[i,k] = A[i,k], then C[i,j] += x[i,k]·B[k,j] over k <= i: a ruled consumer that leaves x[0,1], x[0,2] and x[1,2]
+        # unread. A supplied box makes each word of x once before its first reader, so a word no point reads was never made
+        # and the order left the program unfinished, raising at every capacity from three up where the rectangular analogue
+        # answers a Candidate. Every prescribed update must execute: the supply's statement now runs in its own place for the
+        # words no update reads, made and dropped unstored, and the boxes make the rest, a read word again in each box that
+        # reads it. Each candidate replays to its counts, which finishes only once every chain reached its final version, and
+        # gives the triangular products.
+        copy = Statement(output=Access("x", "ik"), operands=(Access("A", "ik"),), reduction="", function=lambda a: a)
+        consume = Statement(Access("x", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
+        p = Program({"i": 3, "j": 3, "k": 3}, [copy, consume], ("C",))
+        self.assertEqual((p.work, p.uses_of(Word("x", (0, 0))), p.uses_of(Word("x", (0, 1)))), (27, 3, 0))
+        order = BoxOrder("C", {"i": 1, "j": 1}, supply="x", within_step="ij")
+        supplied = [op for op in order.trace(p) if isinstance(op, Point)]
+        self.assertEqual(len({op for op in supplied if op.statement == "x"}), 9)  # Each of x's nine updates at least once; the read words again per j box.
+        self.assertEqual(replay(p, None, 3, order.trace(p)).updates, len(supplied))
+        data = {"A": [[i + k + 1 for k in range(3)] for i in range(3)], "B": [[k - j for j in range(3)] for k in range(3)]}
+        expected = {"C": [[sum(data["A"][i][k] * data["B"][k][j] for k in range(i + 1)) for j in range(3)] for i in range(3)]}
+        for capacity in (3, 4, 6, p.total_words):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(p, capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (27, "compulsory floor"))
+                chosen = report.candidate()
+                self.assertIsInstance(chosen, Candidate)
+                self.assertGreaterEqual(chosen.counted.updates, 27)  # Replay's finish check: every chain reached its final version.
+                run = replay(p, data, capacity, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.outputs, run.cost), (expected, chosen.counted.cost))
+
 
 class InPlaceUpdateTests(unittest.TestCase):
     def test_an_in_place_declaration_claims_its_floor_counting_the_array_both_ways_and_names_the_update(self):
