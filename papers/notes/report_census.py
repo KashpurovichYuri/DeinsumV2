@@ -1,15 +1,16 @@
 """Count declarations the model accepts and check that ``analyze_io`` answers on each.
 
 Run ``PYTHONPATH=src python papers/notes/report_census.py [--size N]
-[--seed S]``; by default three hundred accepted declarations are drawn of
-seed 2026, which takes a minute or two. The declarations on which the report once raised are
-run first as named examples: an output updated in place through a shifted
-access, a program with no input, a group whose every access is its own
-intermediate and a ruled consumer that leaves part of its intermediate
-unread; GEMM at two and at three, whose floor is claimed below the
-capacity a trace first fits at and whose phase count from there; and a
-scalar sum no order of the family fits below six words, none proved
-impossible. Then random declarations are drawn until ``size`` are accepted,
+[--seed S]``; by default three hundred accepted declarations are drawn
+of seed 2026, which takes a minute or two. The declarations on which the
+report once raised are run first as named examples: an output updated in
+place through a shifted access, a program with no input, a group whose
+every access is its own intermediate and a ruled consumer that leaves
+part of its intermediate unread; GEMM at two and at three, whose floor is
+claimed below the capacity a trace first fits at and whose phase count
+from there; and a scalar sum no order of the family fits below six
+words, none proved impossible. Then random declarations are drawn until
+``size`` are accepted,
 those the model refuses being counted by their rule and those of more
 prescribed updates than the work cap, or of more candidate orders than
 the orders cap, set aside as slow to replay, and each is analyzed
@@ -20,10 +21,10 @@ replays again to its counts under the report's rule; a miss peaks above the
 capacity; where the certificate names evidence that nothing runs at the
 capacity, the floor is the bound. The exit status is nonzero when a report
 raises, the declaration being printed for the ticket. The same-statement
-shape of the model's census (``tests/declarations.py``) is drawn by the
-generator the two share (``random_declarations.py``), so the exclusion
-the ticket first wrote for it is lifted. The test suite runs the census at
-a small size with a fixed seed.
+shape of the model's census is drawn by the generator the two share,
+``random_declarations.py``, so the exclusion the ticket first wrote for
+it is lifted. The test suite runs the census at a small size with a fixed
+seed.
 """
 
 import argparse
