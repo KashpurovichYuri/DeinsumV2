@@ -1,15 +1,17 @@
 """Check residence, ordered value flow, final stores and value versions through replay."""
 
 from dataclasses import replace
+from fractions import Fraction
 from random import Random
 import unittest
 
 from deinsum import (
-    Access, Move, Point, Program, Replay, Statement, Word, emit_moves_for_grouped_updates, fusion, gemm, replay,
+    Access, Move, Point, Program, Replay, Statement, Word, cholesky, emit_moves_for_grouped_updates, example_one, fusion, gemm, lu, replay,
     trace_in_statement_order,
 )
 from tests.declarations import (
-    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, random_bound, rank_one_in_place, read_then_update_in_place,
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, entries, factorization_reference, random_bound, rank_one_in_place,
+    read_then_update_in_place, stencil_reference,
     triangular_product,
 )
 
@@ -702,3 +704,70 @@ class RuledReplayTests(unittest.TestCase):
             with self.subTest(order=order, bounds=bounds, in_place=bool(in_place), readers=len(statements) - 1):
                 run = replay(p, None, p.total_words, trace_in_statement_order(p))
                 self.assertEqual((run.updates, run.traffic >= p.compulsory), (p.work, True))
+
+
+class SameStatementReadTests(unittest.TestCase):
+    def test_statement_order_replays_each_control_with_values_against_plain_loops(self):
+        # Statement order is the canonical order of a statement that reads its own array: each read finds the version its
+        # position names, an earlier update's or the input's, and the outputs equal plain loops over the same nests in exact
+        # rationals. One group holds each word from its first to its last read, so every address read at version 0 is loaded
+        # once and each written address stored once, the floor. Example 1 (5 by 4): A's column of the first step and B[1..3]
+        # read, 8, four addresses stored, the peak of 8 first reached at (1, 3). LU (5): the first row and column and each
+        # written address at its first step read, 24, sixteen stored, the peak of 17 first at the load of A[4,0] before
+        # (0, 4, 1). Cholesky (5): twenty-four read, the upper triangle through A[k,j] included, ten stored, the peak of 11
+        # first at the load of A[0,4] before (0, 4, 4). Value-free replay counts the same, and the trace fits its own peak.
+        A = [[Fraction(value, 2) for value in row] for row in entries((5, 5), 1)]
+        A1 = [[Fraction(value, 2) for value in row] for row in entries((5, 4), 1)]
+        B = entries((5,), 2)
+        for p, inputs, outputs, counted, peak_at in (
+            (example_one(5, 3), {"A": A1, "B": B}, {"A": stencil_reference(A1, B)}, (8, 4, 8), Point("A", (1, 3))),
+            (lu(5), {"A": A}, {"A": factorization_reference(A, True)}, (24, 16, 17), Move("load", Word("A", (4, 0)))),
+            (cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, (24, 10, 11), Move("load", Word("A", (0, 4)))),
+        ):
+            with self.subTest(statements=tuple(p.statements), bounds=p.statements[p.outputs[0]].bounds):
+                run = replay(p, inputs, p.total_words, trace_in_statement_order(p))
+                self.assertEqual((run.outputs, run.updates, (run.reads, run.writes, run.peak), run.peak_at), (outputs, p.work, counted, peak_at))
+                self.assertEqual(run.traffic, p.compulsory)
+                self.assertEqual(replay(p, None, counted[2], trace_in_statement_order(p)), Replay(None, *counted, p.work))
+                self.assertEqual(replay(p, inputs, p.total_words, trace_in_statement_order(p, release=True)).outputs, outputs)
+
+    def test_replay_refuses_a_reader_that_runs_before_the_update_whose_value_it_reads(self):
+        # Example 1 with t innermost, i outer: (1,1), (1,2), (2,2), (1,3). At (2, 2) the read A[3,2] names the update
+        # (1, 3), not yet run, and the refusal names the word and its reader; A[1,2] and A[2,2] were made by (1, 1) and
+        # (1, 2) and pass. LU and Cholesky with k from N-1 down: the first update is (3, 4, 4), the fourth step of
+        # A[4,4]'s chain, whose sources, A[4,4] after (2, 4, 4), A[4,3] and A[3,4], no update has produced; it is refused
+        # as the step it is, with values and without.
+        p = example_one(5, 3)
+        self.assertEqual([q.indices for q in p.points("A", traversal="it")], [(1, 1), (1, 2), (2, 2), (1, 3)])
+        for inputs in (None, {"A": entries((5, 4), 1), "B": entries((5,), 2)}):
+            with self.subTest(values=inputs is not None), self.assertRaisesRegex(
+                    ValueError, r"out-of-order read of unfinished Word\(array='A', indices=\(3, 2\)\): Point\(statement='A', indices=\(2, 2\)\)"):
+                replay(p, inputs, p.total_words, emit_moves_for_grouped_updates(p, [p.points("A", traversal="it")]))
+        for build, upper in ((lu, True), (cholesky, False)):
+            p = build(5)
+            down = [Point("A", (k, i, j)) for k in reversed(range(5)) for i in range(k + 1, 5) for j in range(k + 1, 5 if upper else i + 1)]
+            self.assertEqual((sorted(down, key=lambda q: q.indices), down[0]), (sorted(p.points("A"), key=lambda q: q.indices), Point("A", (3, 4, 4))))
+            for inputs in (None, {"A": entries((5, 5), 1)}):
+                with self.subTest(statement=build.__name__, values=inputs is not None), self.assertRaisesRegex(
+                        ValueError, r"out-of-order or repeated update: Point\(statement='A', indices=\(3, 4, 4\)\)"):
+                    replay(p, inputs, p.total_words, emit_moves_for_grouped_updates(p, [down]))
+
+    def test_a_trace_with_k_innermost_within_each_output_address_is_legal_and_replays_the_reference(self):
+        # k innermost within each (i, j), the pairs in canonical order: each address receives the steps of its chain in
+        # order, and every read's producer lies in a pair before its reader's, A[i,k] made in (i, k) and A[k,j] in (k, j),
+        # or is the input, as Cholesky's A[k,j] above the diagonal is. So the trace is legal where the nest k, i, j is
+        # one legal order among others, and its outputs are the plain loops'. Each address is loaded at the first step of
+        # its chain and stored at its last, so the traffic is the floor again; the peak is 13 for LU, first at the load of
+        # A[3,3] before (0, 3, 3), and 8 for Cholesky, first at the load of A[0,3].
+        A = entries((5, 5), 1)
+        for build, upper, counted, peak_at in ((lu, True, (24, 16, 13), Move("load", Word("A", (3, 3)))),
+                                               (cholesky, False, (24, 10, 8), Move("load", Word("A", (0, 3))))):
+            p = build(5)
+            pairs = list(dict.fromkeys((q.indices[1], q.indices[2]) for q in p.points("A")))  # The pairs as the nest first meets them.
+            inner = [Point("A", (k, i, j)) for i, j in pairs for k in range(min(i, j))]
+            with self.subTest(statement=build.__name__):
+                self.assertEqual(sorted(inner, key=lambda q: q.indices), sorted(p.points("A"), key=lambda q: q.indices))  # Every point once.
+                run = replay(p, {"A": A}, p.total_words, emit_moves_for_grouped_updates(p, [inner]))
+                self.assertEqual((run.outputs, run.updates, (run.reads, run.writes, run.peak), run.peak_at),
+                                 ({"A": factorization_reference(A, upper)}, p.work, counted, peak_at))
+                self.assertEqual(replay(p, None, p.total_words, emit_moves_for_grouped_updates(p, [inner])), Replay(None, *counted, p.work))

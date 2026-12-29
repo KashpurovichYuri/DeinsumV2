@@ -1,5 +1,6 @@
 """Check the public analysis interaction: a report, its candidate and an independent replay."""
 
+from collections import Counter
 from fractions import Fraction
 from itertools import product
 from random import Random
@@ -7,11 +8,13 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
-    candidate_orders, fusion, gemm,
+    candidate_orders, cholesky, example_one, fusion, gemm, lu,
     mttkrp, recompute_x_in_box, replay, trace_in_statement_order,
 )
 from papers.notes.control_declarations import four_axis, ritj
-from tests.declarations import fan_out, rank_one_in_place, read_then_update_in_place
+from tests.declarations import (
+    entries, factorization_reference, floor_by_walk, fan_out, own_array_reader, rank_one_in_place, read_then_update_in_place, stencil_reference,
+)
 
 weighted = Program({"i": 2, "k": 3}, (
     Statement(Access("A", "ik"), Access("v", "k"), Access("h", "i"), "k"),
@@ -1170,3 +1173,102 @@ class InPlaceUpdateTests(unittest.TestCase):
                 self.assertIn("Compulsory floor 14: read the addresses of each input that a read names before any update "
                               "overwrites them once (I 4 words, O 1 of 5 words) and store each written address of each final "
                               "output once (P 5 words, O 4 of 5 words).", report.groups[2].explanation)
+
+
+class SameStatementReadTests(unittest.TestCase):
+    def test_each_control_claims_its_floor_and_names_the_same_statement_read(self):
+        # A statement reading its own array through another access has no derived capacity term, so the report claims the
+        # compulsory floor and names the same-statement read among the features it lacks, in the spec's order after the ruled
+        # domain and the update in place; no count and no tile is derived. Example 1 (5, 3): floor 12; LU (5): 40;
+        # Cholesky (5): 34. soap_reference's work_counts is None on each: the record carries the pin's count only where it
+        # differs from the package's, and at these extents the two agree, 4, 30 and 20 (Example 1's window closes at T = N,
+        # where a test above records the difference).
+        A = entries((5, 5), 1)
+        A1, B = entries((5, 4), 1), entries((5,), 2)
+        factorization = "several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)"
+        for p, inputs, outputs, floor, words, features in (
+            (example_one(5, 3), {"A": A1, "B": B}, {"A": stencil_reference(A1, B)}, 12, (8, 4),
+             "an access with offsets (A), several operands (A), a ruled domain (A), an update in place (A) and a same-statement read (A)"),
+            (lu(5), {"A": A}, {"A": factorization_reference(A, True)}, 40, (24, 16), factorization),
+            (cholesky(5), {"A": A}, {"A": factorization_reference(A, False)}, 34, (24, 10), factorization),
+        ):
+            with self.subTest(statements=tuple(p.statements), bounds=p.statements[p.outputs[0]].bounds):
+                report = analyze_io(p, p.total_words)
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (floor, "compulsory floor", floor))
+                self.assertEqual((report.certificate.input_words, report.certificate.output_words), words)
+                self.assertIn(f"No capacity term is derived for {features}, so no phase count is taken of A.", report.certificate.explanation)
+                self.assertIn("regime: compulsory traffic", report.certificate.explanation)
+                (group,) = report.groups
+                self.assertEqual((group.statements, group.bound, group.tile), (("A",), None, None))
+                self.assertIn(f"Compulsory traffic only for A: {features}, whose capacity term is not derived, so no phase count is taken.", group.explanation)
+                self.assertIsNone(report.soap_reference[0].work_counts)
+                self.assertEqual(report.candidate().order.label, "statement order, store and release")
+                self.assertEqual(report.candidate().counted.traffic, floor)
+                run = replay(p, inputs, p.total_words, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.outputs, run.traffic), (outputs, floor))
+
+    def test_the_floor_never_exceeds_a_replayed_trace_of_lu_or_cholesky_at_any_capacity(self):
+        # LU and Cholesky at N = 5 at every capacity to the array's twenty-five words: the report claims the floor, 40 and
+        # 34, throughout, with no count and no box. At one and two words the update (0, 1, 1) cannot hold its three words
+        # and the candidate is Infeasible; from three to sixteen, and from three to ten, no order of the family fits and the
+        # fallback and the candidate are misses of peak 17 and 11; from seventeen, and from eleven, the fallback is the
+        # candidate, statement order at the floor, and its fresh trace replays to the reference at that capacity.
+        A = entries((5, 5), 1)
+        for build, upper, floor, fitting in ((lu, True, 40, 17), (cholesky, False, 34, 11)):
+            p = build(5)
+            for capacity in range(1, p.total_words + 1):
+                with self.subTest(statement=build.__name__, capacity=capacity):
+                    report = analyze_io(p, capacity)
+                    self.assertEqual((report.lower_bound, report.certificate.claimed), (floor, "compulsory floor"))
+                    self.assertEqual([(group.bound, group.tile) for group in report.groups], [(None, None)])
+                    fallback, chosen = report.fallback, report.candidate()
+                    self.assertLessEqual(floor, fallback.counted.traffic if isinstance(fallback, Candidate) else floor)
+                    if capacity <= 2:
+                        self.assertEqual((isinstance(fallback, Miss), isinstance(chosen, Infeasible), chosen.point), (True, True, Point("A", (0, 1, 1))))
+                    elif capacity < fitting:
+                        self.assertEqual((isinstance(fallback, Miss), fallback.counted.peak, isinstance(chosen, NoFit), [miss.counted.peak for miss in chosen.misses]),
+                                         (True, fitting, True, [fitting, fitting]))
+                    else:
+                        self.assertEqual((fallback.order.label, fallback.counted.traffic, chosen.order.label, chosen.counted.traffic),
+                                         ("statement order, store and release", floor, "statement order, store and release", floor))
+                        run = replay(p, {"A": A}, capacity, report.candidate_trace(), report.recomputation)
+                        self.assertEqual((run.outputs, run.traffic, run.peak), ({"A": factorization_reference(A, upper)}, floor, fitting))
+
+    def test_the_report_answers_on_every_accepted_declaration_that_reads_its_own_array(self):
+        # A census over the random declarations of the model's census, at three capacities each: the fewest words an update
+        # needs, half the array's words and all of them. Before the reads named their producers the report raised on about a
+        # tenth of such programs, at the fallback or at a candidate's out-of-order read. Now every report claims the floor,
+        # which is the walk of the updates, names the same-statement read, and answers at both seams: a Candidate whose
+        # traffic is at least the floor and whose order replays to its counts, a Miss whose peak exceeds the capacity, a
+        # NoFit of misses or an Infeasible update. Nothing is claimed of a refused declaration.
+        random = Random(37)
+        accepted = 0
+        outcomes = Counter()
+        while accepted < 150:
+            try:
+                p, read, order, extents, bounds = own_array_reader(random)
+            except ValueError:
+                continue
+            accepted += 1
+            fewest = len(p.update_with_most_words("s")[1])
+            for capacity in sorted({fewest, p.total_words, max(fewest, p.total_words // 2)}):
+                with self.subTest(output=p.statements["s"].output, read=read, order=order, extents=extents, bounds=bounds, capacity=capacity):
+                    report = analyze_io(p, capacity)
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (p.compulsory, "compulsory floor", p.compulsory))
+                    self.assertEqual(report.lower_bound, floor_by_walk(p))
+                    self.assertIn("a same-statement read (s)", report.certificate.explanation)
+                    fallback, chosen = report.fallback, report.candidate()
+                    outcomes["fallback", type(fallback).__name__] += 1
+                    outcomes["candidate", type(chosen).__name__] += 1
+                    if isinstance(fallback, Candidate):
+                        self.assertLessEqual(report.lower_bound, fallback.counted.traffic)
+                        self.assertEqual(replay(p, None, capacity, fallback.order.trace(p), report.strategies[0].certificate.rule), fallback.counted)
+                    else:
+                        self.assertGreater(fallback.counted.peak, capacity)
+                    if isinstance(chosen, Candidate):
+                        self.assertLessEqual(report.lower_bound, chosen.counted.traffic)
+                        self.assertEqual(replay(p, None, capacity, report.candidate_trace(), report.recomputation), chosen.counted)
+                    elif isinstance(chosen, NoFit):
+                        self.assertTrue(all(miss.counted.peak > capacity for miss in chosen.misses))
+        self.assertEqual(accepted, 150)
+        self.assertGreater(outcomes["fallback", "Candidate"], 0)
