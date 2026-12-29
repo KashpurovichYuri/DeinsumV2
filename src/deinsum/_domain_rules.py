@@ -310,6 +310,40 @@ def holding(rule: Rule, lower: Sequence[tuple[int, Bound]], upper: Sequence[tupl
     return Rule(rule.name, rule.loop_order, rule.extents, tuple(tuple(b) for b in lows), tuple(tuple(b) for b in highs), intervals(lows, highs, rule.extents), rule.declared)
 
 
+def held_at(rule: Rule, position: int, value: Affine) -> Rule:
+    """Give the rule with the axis at ``position`` held at ``value``, a function of the axes outside it: every bound naming the axis is rewritten over ``value``, and the axis's own bounds give way to the hold.
+
+    The caller has settled the axis's own bounds against ``value``
+    already, as the first point of a section does case by case; the rule
+    that remains decides the axes inside it.
+
+    >>> rule = parse_rule("A", "kij", "kij", {"i": 3, "j": 3, "k": 3}, (("i", ("k+1", "I")), ("j", ("k+1", "J"))))
+    >>> held = held_at(rule, 0, Affine(0, (0, 0, 0)))  # k held at 0: i and j run from 1.
+    >>> [[bound.value.spell("kij") for bound in bounds] for bounds in held.lower], held.intervals
+    ([['0'], ['0', '1'], ['0', '1']], ((0, 0), (1, 2), (1, 2)))
+    >>> held_at(rule, 0, Affine(1, (1, 0, 0)))  # A value naming the held axis itself is refused.
+    Traceback (most recent call last):
+      ...
+    ValueError: k is held at a function naming k
+    """
+    if value.terms[position]:
+        raise ValueError(f"{rule.loop_order[position]} is held at a function naming {rule.loop_order[position]}")
+
+    def rewritten(bound: Bound) -> Bound:
+        coefficient = bound.value.terms[position]
+        if not coefficient:
+            return bound
+        terms = tuple(c + coefficient * v for c, v in zip(bound.value.terms, value.terms, strict=True))
+        value_here = Affine(bound.value.constant + coefficient * value.constant, (*terms[:position], 0, *terms[position + 1:]))
+        return Bound(value_here, bound.text)
+
+    lower = [tuple(rewritten(bound) for bound in bounds) for bounds in rule.lower]
+    upper = [tuple(rewritten(bound) for bound in bounds) for bounds in rule.upper]
+    hold = Bound(value, f"{rule.loop_order[position]} = {value.spell(rule.loop_order)}")
+    lower[position] = upper[position] = (hold,)
+    return Rule(rule.name, rule.loop_order, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), rule.declared)
+
+
 def intervals(
     lower: Sequence[Sequence[Bound]], upper: Sequence[Sequence[Bound]], extents: Sequence[int],
 ) -> tuple[tuple[int, int], ...]:

@@ -153,32 +153,75 @@ def floor_by_walk(program):
     return len(reads) + len(stores)
 
 
-def own_array_reader(random):
-    """Declare at random a statement that reads the array it writes through another access than its listed output, s[...] = s[...] + s[...]·b over one to three axes, s updated in place.
+def own_array_declaration(random, assign=False):
+    """Declare at random a statement that reads the array it writes through another access than its listed output, and return its pieces for a test to enumerate before it constructs: s[...] += s[...]·b, or s[...] = s[...] + b where ``assign`` holds.
 
-    The output's axes are a subset of the axes, with random offsets in -1..1 and a random loop order and bounds; the other access maps the
-    output's axes in another order with its own offsets, so it is a shifted access or one naming another axis where the output names
-    one; the array's shape gives each axis two addresses beyond its extent, which keeps every offset access inside it. Raises
-    ``ValueError`` where the declaration is refused: a bound that cannot be ordered, or a read whose producer follows its reader.
+    The output's axes are a subset of the axes, all of them where the
+    statement assigns, since an assignment has no reduction axis, with
+    random offsets in 0..1 and a random loop order and bounds; the other
+    access maps the output's axes in another order, each axis keeping its
+    offset, so it is a transposed access, or a shifted one where the
+    permutation is the identity. The array's shape gives each dimension
+    two addresses beyond the larger of the two extents that reach it
+    through the two accesses, which keeps every offset access inside it at
+    both ends. A transposed read meets the address its update writes on a
+    near-diagonal of the nest, the shape whose charge no image carries and
+    the floor visits the array's addresses for. Returns the statement, the
+    extents, the read access, the loop order, the bounds and the array's
+    shape.
     """
     axes = "ijk"[:random.randint(1, 3)]
-    free = "".join(axis for axis in axes if random.random() < 0.6) or axes[0]
+    free = axes if assign else "".join(axis for axis in axes if random.random() < 0.6) or axes[0]
     reduction = "".join(axis for axis in axes if axis not in free)
     order = list(axes)
     random.shuffle(order)
     order = "".join(order)
     extents = {axis: random.randint(2, 4) for axis in axes}
     bounds = {axis: tuple(random_bound(random, order[:position], order) for _ in range(2)) for position, axis in enumerate(order) if random.random() < 0.5}
-    output = Access("s", free, offsets=tuple(random.choice((-1, 0, 1)) for _ in free))
+    output = Access("s", free, offsets=(1,) + tuple(random.choice((0, 1)) for _ in free[1:]))  # Some access offsets the array, whose shape is then stated.
     read = output
     while read == output:  # The other access is another one: the listed output's own access reads the previous step, not the array through another access.
         mapped = list(free)
         random.shuffle(mapped)
-        read = Access("s", "".join(mapped), offsets=tuple(random.choice((-1, 0, 1)) for _ in free))
-    statement = Statement(output=output, operands=(output, read, Access("b", "")), reduction=reduction,
-                          function=lambda previous, other, scalar: previous + other * scalar, order=order, bounds=bounds)
-    program = Program(extents, [statement], ("s",), in_place=("s",), shapes={"s": tuple(extents[axis] + 2 for axis in free)})
+        offsets = tuple(output.offsets[free.index(axis)] for axis in mapped)  # Each axis keeps its offset, so a permuting read meets the address it writes on a near-diagonal.
+        read = Access("s", "".join(mapped), offsets=tuple(1 - offset for offset in offsets) if "".join(mapped) == free else offsets)  # The identity permutes nothing: a shift instead.
+
+    if assign:
+        statement = Statement(output=output, operands=(read, Access("b", "")), reduction="", function=lambda other, scalar: other + scalar, order=order, bounds=bounds)
+    else:
+        statement = Statement(output=output, operands=(output, read, Access("b", "")), reduction=reduction, function=lambda previous, other, scalar: previous + other * scalar,
+                              order=order, bounds=bounds)
+    shape = tuple(max(extents[axis], extents[other]) + 2 for axis, other in zip(output.axes, read.axes, strict=True))
+    return statement, extents, read, order, bounds, shape
+
+
+def own_array_reader(random, assign=False):
+    """Construct the declaration ``own_array_declaration`` describes, s updated in place and the only output; raise ``ValueError`` where it is refused: a bound that cannot be ordered, or a read whose first reader precedes its address's first update."""
+    statement, extents, read, order, bounds, shape = own_array_declaration(random, assign)
+    program = Program(extents, [statement], ("s",), in_place=("s",), shapes={"s": shape})
     return program, read, order, extents, bounds
+
+
+def forward_reader(order, extents, bounds, output, read):
+    """Tell by enumeration whether some point of a nest reads, through ``read``, an address whose first update follows it, and give the first such reader with that update in loop order, or ``None``.
+
+    The points are the nest's by plain loops in ``order``. An address's
+    updates are the points whose output access writes it, in that order; a
+    reader is forward where the address has updates and it precedes their
+    first, so it sees the input where the statement writes the address
+    later. A reader that is itself the address's first update, as a listed
+    output is at its first step, reads version 0 as a listed output does
+    and is not forward.
+    """
+    points = nest_points(order, extents, bounds)
+    updates = {}
+    for position, coordinates in enumerate(points):
+        updates.setdefault(selected(output.axes, output.offsets, dict(zip(order, coordinates, strict=True))), []).append(position)
+    for position, coordinates in enumerate(points):
+        written = updates.get(selected(read.axes, read.offsets, dict(zip(order, coordinates, strict=True))), ())
+        if written and position < min(written):
+            return coordinates, points[written[0]]
+    return None
 
 
 def selected(word_axes, offsets, coordinates):

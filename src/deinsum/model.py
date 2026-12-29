@@ -35,9 +35,9 @@ from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from ._domain_count import NoFormula, Condition, count, pinned, reaches
+from ._domain_count import NoFormula, Condition, as_bound, count, pinned, reaches
 from ._domain_image import concatenate, projection, range_of
-from ._domain_rules import Affine, Bound, Rule, clipped, constant, fix, fixing, holding, nested_points, parse_rule, unclipped
+from ._domain_rules import Affine, Bound, Rule, clipped, constant, fix, fixing, held_at, holding, nested_points, parse_rule, unclipped, undecided
 
 
 @dataclass(frozen=True)
@@ -598,7 +598,6 @@ class Program:
                 # statement's own array through another access is checked below against the loop order.
                 if a.name in writers and a.name not in tensors and a.name != name and a != s.output and not self.updates_in_place(a.name):
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
-            self._require_preceding_producer(name, s, rules[name])
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
                         or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
@@ -631,6 +630,10 @@ class Program:
                         leaving += f", where {axis} runs over {least}..{greatest} in the domain of {name}"
                     raise ValueError(f"access {_spelled(a)} leaves {a.name}: {leaving}, outside the shape {shape}" + (
                         "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
+            if works[name]:
+                # A read of the statement's own array through another access names the address's first update against its first reader over the array's shape.
+                shape = tensors[s.output.name].shape if s.output.name in tensors else stated.get(s.output.name, tuple(self.extents[axis] for axis in s.output.axes))
+                self._require_preceding_producer(name, s, rules[name], shape)
         # Each address of such an array is selected at as many points as any other: no access offsets it and no ruled statement reads it.
         varying = shifted | {a.name for s in statements if s.bounds for a in s.operands}
         uses = {}
@@ -704,73 +707,177 @@ class Program:
             return False
         return rule.has_point({rule.loop_order.index(axis): value for axis, value in fixed.items()})
 
-    def _require_preceding_producer(self, name: str, statement: Statement, rule: Rule) -> None:
-        """Refuse a read of the statement's own array, through another access than its listed output, whose producer follows its reader in the loop order, naming the two.
+    def _require_preceding_producer(self, name: str, statement: Statement, rule: Rule, shape: tuple[int, ...]) -> None:
+        """Refuse a read of the statement's own array, through another access than its listed output, whose address has a first reader before its first update, naming the two; ``shape`` is the array's.
 
-        The producer of such a read is the chain of the address it names,
-        the statement's domain with the output's coordinates held. In loop
-        order, the first axis at which a chain point's coordinate differs
-        from the reader's settles whether the producer precedes. On an
-        output axis the chain's coordinate is the read's address less the
-        output's offset, so its difference from the reader's is a constant
-        where the access maps the axis as the output does, and the
-        difference of two axes otherwise, whose sign over the domain two
-        counts settle; a chain axis is free and settles nothing. A greater
-        coordinate there is a forward read, refused with the reader's and
-        the producer's coordinates; a lesser one accepts the access; where
-        the difference vanishes on part of the domain the walk goes on over
-        that part, and an access whose difference never leaves zero selects
-        the address the update writes, as a listed output does. Decided on
-        the affine structure and the bounds, no update is visited.
+        A read is refused exactly where, at some point of the domain, the
+        address it names has an update after that point and none before it:
+        the read would see the input where the statement writes the address
+        later (Rule A, settled with the user on 2026-12-29). Every other
+        such read is accepted: one whose address has an earlier update sees
+        the last one before its reader (``_earlier_update``), an address no
+        update writes stays the input word, and a reader that is itself the
+        address's first update reads version 0 there as a listed output
+        does. In form, some address of the array has a nonempty chain,
+        whose first update is the least point in loop order of the domain
+        with the output's coordinates held, and a reader of its fibre
+        through the read access before that point. Decided by counts on the
+        affine structure, no update is visited: the first update is followed
+        axis by axis in loop order (``_first_update_cases``), and for each
+        case and each axis of the loop order the pairs of an address and a
+        reader of it are counted whose reader agrees with the first update
+        on the axes before and is lower there; a positive count refuses.
+        Where a projection or a count cannot order the bounds, the read is
+        refused by name with them.
+        """
+        for access in self.same_statement_reads(name):
+            try:
+                self._require_first_reader_after_first_update(name, statement, rule, access, shape)
+            except NoFormula as refused:
+                raise ValueError(self._unorderable_read(name, statement, access, refused)) from None
+
+    def _require_first_reader_after_first_update(self, name: str, statement: Statement, rule: Rule, access: Access, shape: tuple[int, ...]) -> None:
+        """Refuse a read once, for some case of an address's first update and some axis of the loop order, a reader of the address through ``access`` comes before that update; raise ``NoFormula`` where the bounds cannot be ordered to count the readers. ``shape`` is the array's.
+
+        The chain and the fibre are each the statement's domain with an
+        access's coordinates held, built over the array's coordinates by
+        ``concatenate``. A reader's coordinate is the coordinate less the
+        read's offset on an axis the read selects, and a free axis of the
+        fibre otherwise; the first update's is the coordinate less the
+        output's offset on an output axis, and the case's function of the
+        coordinates on a chain axis. The reader agrees on an axis where the
+        two are equal, and is lower at the next where the update's
+        coordinate exceeds its by one at least.
         """
         output = statement.output
-        order = rule.loop_order
-        for access in statement.operands:
-            if access.name != output.name or access == output:
-                continue
-            lower: list[tuple[int, Bound]] = []
-            upper: list[tuple[int, Bound]] = []
-            for position, axis in enumerate(order):
-                if axis not in output.axes:
-                    continue
-                d = output.axes.index(axis)
-                terms = [0] * len(order)
-                terms[position] = -1
-                terms[order.index(access.axes[d])] += 1  # Zero where the access maps the axis as the output does: the difference is then the offsets'.
-                difference = Affine(access.offsets[d] - output.offsets[d], tuple(terms))
-                if not any(terms):
-                    if difference.constant > 0:
-                        raise ValueError(self._forward_read(name, statement, access, order))
-                    if difference.constant < 0:
-                        break
-                    continue
-                after = difference - Affine(1, (0,) * len(order))
-                if count(rule, lower, upper, [Condition(after)]):
-                    raise ValueError(self._forward_read(name, statement, access, order))
-                if not count(rule, lower, upper, [Condition(difference)]):
-                    break
-                # The difference is zero on part of the domain and negative on the rest, which precedes: the walk goes on over the part where it is zero,
-                # the later of the two axes held equal to the earlier one, shifted.
-                q = order.index(access.axes[d])
-                later, value = ((axis, Affine(difference.constant, tuple(int(p == q) for p in range(len(order))))) if q < position
-                                else (access.axes[d], Affine(-difference.constant, tuple(int(p == position) for p in range(len(order))))))
-                equal = (max(position, q), Bound(value, f"{later} = {value.spell(order)}"))
-                lower.append(equal)
-                upper.append(equal)
+        rank, order = len(shape), rule.loop_order
+        chain, conditions = concatenate((rule,), ([order.index(axis) for axis in output.axes],), (output.offsets,), shape, output.name)
+        fibre, fibre_conditions = concatenate((rule,), ([order.index(axis) for axis in access.axes],), (access.offsets,), shape, output.name)
+        width = len(fibre.loop_order)
+        selected = {order.index(axis): dimension for dimension, axis in enumerate(access.axes)}
+        axes = [position for position in range(len(order)) if order[position] not in output.axes]
+        free = [position for position in range(len(order)) if position not in selected]
 
-    def _forward_read(self, name: str, statement: Statement, access: Access, order: tuple[str, ...]) -> str:
-        """Spell the refusal of a same-statement read whose producer follows its reader: the reader's coordinates and the producer's, in loop order."""
+        def unit(position: int) -> tuple[int, ...]:
+            return tuple(int(p == position) for p in range(width))
+
+        def over_fibre(value: Affine) -> Affine:
+            """Write a function of the array's coordinates over the fibre system's axes."""
+            return Affine(value.constant, (*value.terms, *(0 for _ in range(width - rank))))
+
+        reader = {position: Affine(-access.offsets[selected[position]], unit(selected[position])) if position in selected else Affine(0, unit(rank + free.index(position)))
+                  for position in range(len(order))}
+        for case, first in self._first_update_cases(self._folded(chain, conditions), rank):
+            produced = {}
+            for position, axis in enumerate(order):
+                if position in axes:
+                    produced[position] = first[rank + axes.index(position)]
+                else:
+                    dimension = output.axes.index(axis)
+                    produced[position] = Affine(-output.offsets[dimension], tuple(int(p == dimension) for p in range(rank)))
+            for k in range(len(order)):
+                earlier = [over_fibre(produced[position]) for position in range(len(order))]
+                gs = [*fibre_conditions, *(over_fibre(g) for g in case)]
+                gs += [g for position in range(k) for g in (reader[position] - earlier[position], earlier[position] - reader[position])]
+                gs.append(earlier[k] - reader[k] - Affine(1, (0,) * width))
+                if count(fibre, conditions=[Condition(g) for g in gs]):
+                    raise ValueError(self._forward_read(name, statement, access, produced, rule))
+
+    def _folded(self, system: Rule, conditions: Sequence[Affine]) -> Rule | None:
+        """Give the system with each condition read as a bound on the latest axis it names, as ``count`` reads one; ``None`` where one holds nowhere; raise ``NoFormula`` where one orders no bound."""
+        lower: list[tuple[int, Bound]] = []
+        upper: list[tuple[int, Bound]] = []
+        for g in conditions:
+            latest = max((position for position, coefficient in enumerate(g.terms) if coefficient), default=-1)
+            if latest < 0:
+                if g.constant < 0:
+                    return None
+                continue
+            read = as_bound(g, latest, system.loop_order)
+            if read is None:
+                raise NoFormula(f"cannot order the bounds of {system.name}: {undecided(g, system.loop_order)}, and no bound on one axis orders it")
+            (lower if read[0] else upper).append((latest, read[1]))
+        return holding(system, lower, upper) if lower or upper else system
+
+    def _first_update_cases(self, system: Rule, rank: int) -> list[tuple[tuple[Affine, ...], dict[int, Affine]]]:
+        """List the cases of the first point, in loop order, of every nonempty section of a system over an array's coordinates and free axes: the conditions on the coordinates under which the section is nonempty, and the first point's coordinate on each free axis as a function of them.
+
+        The first point is found axis by axis in loop order: a free axis
+        takes the least value at which the axes inside it are nonempty,
+        which is the greatest lower bound of the section projected onto the
+        coordinates and that axis, exact by elimination; each lower bound
+        is a case, the axis is held at it for the axes inside it
+        (``held_at``), and the conditions that it is the greatest and that
+        the range is not empty are kept, with the conditions the
+        projections put on the coordinates. Where two bounds tie the cases
+        overlap, which a decision by a positive count admits. A condition
+        the projection cannot read as a bound raises ``NoFormula``.
+
+        >>> from deinsum._domain_image import concatenate
+        >>> from deinsum import lu
+        >>> p = lu(5)
+        >>> rule, output = p._rules["A"], p.statements["A"].output
+        >>> chain, conditions = concatenate((rule,), ([rule.loop_order.index(axis) for axis in output.axes],), (output.offsets,), p.tensors["A"].shape, "A")
+        >>> [(len(case), {position: value.spell("ij") for position, value in first.items()}) for case, first in p._first_update_cases(p._folded(chain, conditions), 2)]
+        [(2, {2: '0'})]
+        """
+        def on_coordinates(bound: Bound) -> Affine:
+            return Affine(bound.value.constant, bound.value.terms[:rank])
+
+        def clip(bound: Bound, axis: int, side: int, rule: Rule) -> bool:
+            return not any(bound.value.terms) and bound.value.constant == (0 if side == 0 else rule.extents[axis] - 1)
+
+        def carried(rule: Rule) -> list[Affine]:
+            """Read back, as the conditions they were, the bounds a system or its projection puts on the coordinates beyond the clip."""
+            conditions = []
+            for axis in range(rank):
+                coordinate = Affine(0, tuple(int(p == axis) for p in range(rank)))
+                conditions += [coordinate - on_coordinates(bound) for bound in rule.lower[axis] if not clip(bound, axis, 0, rule)]
+                conditions += [on_coordinates(bound) - coordinate for bound in rule.upper[axis] if not clip(bound, axis, 1, rule)]
+            return conditions
+
+        def holding_upright(conditions: Sequence[Affine]) -> tuple[Affine, ...]:
+            return tuple(g for g in conditions if any(g.terms) or g.constant < 0)  # A constant that holds, as a clip gives, decides nothing.
+
+        cases: list[tuple[tuple[Affine, ...], dict[int, Affine], Rule]] = [(holding_upright(carried(system)), {}, system)]
+        for position in range(rank, len(system.loop_order)):
+            following = []
+            for kept, first, current in cases:
+                projected = projection(current, (*range(rank), position))
+                if projected is None:
+                    continue  # No section in this case: nothing to read through it.
+                lows = list(dict.fromkeys(on_coordinates(bound) for bound in projected.lower[rank]))  # The free axis follows the coordinates in the projection.
+                highs = [on_coordinates(bound) for bound in projected.upper[rank]]
+                for low in lows:
+                    value = Affine(low.constant, (*low.terms, *(0 for _ in range(len(current.loop_order) - rank))))
+                    kept_here = holding_upright((*kept, *carried(projected), *(low - other for other in lows if other != low), *(high - low for high in highs)))
+                    following.append((kept_here, {**first, position: low}, held_at(current, position, value)))
+            cases = following
+        return [(kept, first) for kept, first, _ in cases]
+
+    def _forward_read(self, name: str, statement: Statement, access: Access, first: Mapping[int, Affine], rule: Rule) -> str:
+        """Spell the refusal of a same-statement read whose first reader precedes its address's first update: the reader's coordinates and the update's, in loop order, as functions of the output's axes naming the address; an axis the read leaves free, on which the reader takes any coordinate, is a question mark."""
         output = statement.output
-        producer = []
-        for axis in order:
-            if axis in output.axes:
-                d = output.axes.index(axis)
-                producer.append(Affine(access.offsets[d] - output.offsets[d], tuple(int(p == order.index(access.axes[d])) for p in range(len(order)))).spell(order))
-            else:
-                producer.append(axis)
-        return (f"{name} reads {output.name} through {_spelled(access)} before its producer: the read at ({', '.join(order)}) is "
-                f"produced by ({', '.join(producer)}), which follows it in the loop order {''.join(order)}; a same-statement read's producer "
-                "must precede its reader")
+        order = rule.loop_order
+
+        def spelt(value: Affine) -> str:
+            """Spell a function of the address's coordinates in the output's axes, the output's offsets taken off them."""
+            constant = value.constant + sum(coefficient * offset for coefficient, offset in zip(value.terms, output.offsets, strict=True))
+            return Affine(constant, value.terms).spell(output.axes)
+
+        produced = [spelt(first[position]) for position in range(len(order))]
+        reader = ["?" if axis not in access.axes else spelt(Affine(-access.offsets[access.axes.index(axis)], tuple(int(other == access.axes.index(axis)) for other in range(len(output.axes)))))
+                  for axis in order]
+        return (f"{name} reads {output.name} through {_spelled(access)} before its producer: in the loop order {''.join(order)} a reader at "
+                f"({', '.join(reader)}) can come before the first update ({', '.join(produced)}) of the address it reads, which the statement "
+                "writes later; a same-statement read's first reader must not precede the address's first update")
+
+    def _unorderable_read(self, name: str, statement: Statement, access: Access, refused: NoFormula) -> str:
+        """Spell the refusal of a same-statement read whose address's first update cannot be placed against its first reader: the bounds a projection or a count could not order."""
+        output = statement.output
+        return (f"{name} reads {output.name} through {_spelled(access)}, and the bounds of {name} cannot be ordered to place the first reader of "
+                f"the address it reads against the address's first update: {refused}; a same-statement read's first reader must not precede "
+                "the address's first update")
 
     @property
     def compulsory(self) -> int:
@@ -1621,6 +1728,13 @@ class Program:
         takes from the address, ends the count where it differs from the
         reader's. The sum is a position in the chain, which ``producer``
         reads back. Each count is in closed form and visits no update.
+        Where no update precedes the reader, the input word is named: an
+        address no update writes, or the address the reader's own update
+        writes at the first step of its chain, as a listed output reads
+        version 0. A reader before every update of a written address is
+        refused at construction (``_require_preceding_producer``), so one
+        reaching this is a hole and is raised, naming the reader and the
+        address.
 
         >>> from deinsum import cholesky, lu
         >>> lu(5)._earlier_update(Word("A", (2, 1)), Point("A", (1, 2, 3)))  # A[i,k] read at k = 1: the update (0, 2, 1).
@@ -1643,6 +1757,10 @@ class Program:
             else:
                 before += count(rule, lower, [*upper, (position, constant(rule, axis, value - 1))])
                 fix(lower, upper, rule, axis, value)
+        if not before and self.chain_length(word) and self.producer(word, 0) != reader:
+            raise ValueError(f"{name} reads {_address(word)} at {reader} before the first update of that address, "
+                             f"{self.producer(word, 0)}: construction refuses a same-statement read whose first reader precedes the "
+                             "address's first update, so no reader without an earlier update reaches here")
         return self.producer(word, before - 1) if before else word
 
     def _reads(self, name: str, access: Access, word: Word) -> int:

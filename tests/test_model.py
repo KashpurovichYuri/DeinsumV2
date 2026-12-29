@@ -15,8 +15,9 @@ from deinsum import (
 )
 from deinsum.kernels.controls import stencil_average
 from tests.declarations import (
-    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, floor_by_walk, nest_points,
-    own_array_reader, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place, three_tap_window, trailing_square_product,
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, floor_by_walk, forward_reader,
+    nest_points, own_array_declaration, own_array_reader, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place,
+    three_tap_window, trailing_square_product,
 )
 
 
@@ -466,20 +467,21 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual([reader for reader in in_place.readers_of(Word("C", (0, 0))) if in_place.precedes(reader, "C")], [])
         self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
 
-    def test_a_statement_that_reads_its_own_output_through_another_access_is_refused_unless_its_producer_precedes_its_reader(self):
-        # A statement that reads its own output array through another access, a shape like LU's update, names the update
-        # that produced the version at each read; where that producer follows its reader in the loop order the read is
-        # forward, and the declaration is refused, fresh or updated in place, naming the two. Over the square, in the
-        # loop order i, j, k, the read A[i,k] at (i, j, k) is produced by (i, k, k), after the reader wherever k > j:
-        # refused. Over LU's own domain, k < i and k < j in the nest k, i, j, every producer precedes its reader, and the
-        # declaration is accepted in place; fresh, the first row and column are addresses no update writes, refused as such.
-        lu = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k",
-                       function=lambda previous, left, right: previous - left * right)
+    def test_a_statement_that_reads_its_own_output_through_another_access_is_refused_where_a_reader_precedes_the_addresss_first_update(self):
+        # A statement that reads its own output array through another access, a shape like LU's update, names the update that produced
+        # the version at each read. A read is refused exactly where some reader precedes the first update of the address it reads, fresh
+        # or updated in place, and the refusal names the two in the output's axes, a question mark standing for an axis the read leaves
+        # free: over the square, in the loop order i, j, k, the read A[i,k] at (i, j, k) reads the address the output names (i, k), whose
+        # first update is (i, k, 0), after the reader wherever j < k, so a reader at (i, ?, j) precedes the first update (i, j, 0).
+        # Over LU's own domain, k < i and k < j in the nest k, i, j, every reader follows its address's first update, and the declaration
+        # is accepted in place; fresh, the first row and column are addresses no update writes, refused as such.
+        update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k",
+                           function=lambda previous, left, right: previous - left * right)
         for in_place in ((), ("A",)):
-            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,k\] before its producer: the read at \(i, j, k\) is produced by "
-                                                    r"\(i, k, k\), which follows it in the loop order ijk"):
-                Program(dict(i=2, j=2, k=2), [lu], ("A",), in_place=in_place)
-        nest = replace(lu, order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,k\] before its producer: in the loop order ijk a reader at \(i, \?, j\) "
+                                                    r"can come before the first update \(i, j, 0\) of the address it reads, which the statement writes later"):
+                Program(dict(i=2, j=2, k=2), [update], ("A",), in_place=in_place)
+        nest = replace(update, order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
         self.assertEqual(Program(dict(i=2, j=2, k=2), [nest], ("A",), in_place=("A",)).same_statement_reads("A"), (Access("A", "ik"), Access("A", "kj")))
         with self.assertRaisesRegex(ValueError, r"no update of A writes A\[0,0\]"):
             Program(dict(i=2, j=2, k=2), [nest], ("A",))
@@ -505,21 +507,22 @@ class SameStatementReadTests(unittest.TestCase):
         p = cholesky(5)
         self.assertEqual((len(list(p.points("A"))), p.sources(Point("A", (1, 3, 2)))), (20, (Point("A", (0, 3, 2)), Point("A", (0, 3, 1)), Word("A", (1, 2)))))
 
-    def test_a_read_whose_producer_follows_its_reader_in_the_loop_order_is_refused_naming_the_two(self):
-        # The control: a stencil reading A[i,t+2] while it writes A[i,t+1]. Its read at (t, i) is produced by (t+1, i), after
-        # the reader in the loop order ti, and the declaration is refused, fresh or in place, naming the two. The reads
-        # A[i-1,t] and A[i+1,t] are produced at t-1 and are accepted. A read mapping another axis, A[j,i] written at A[i,j],
-        # is settled by the bounds: over j < i every producer precedes its reader and the declaration is accepted; over
-        # j > i and over the square it is refused; on the diagonal the read selects the address the update writes and sees
-        # the previous step, as a listed output does.
+    def test_a_read_whose_first_reader_precedes_its_addresss_first_update_is_refused_naming_the_two(self):
+        # The control: a stencil reading A[i,t+2] while it writes A[i,t+1]. The address A[i,t+1] has its first update at (t, i) and a
+        # reader at (t-1, i), before it, so the declaration is refused, fresh or in place, naming the two; the reads A[i-1,t] and
+        # A[i+1,t] name addresses whose first update is at (t-1, i-1) and (t-1, i+1) and are accepted. A read mapping another axis,
+        # A[j,i] written at A[i,j], is refused exactly where a reader precedes its address's first update (j, i, 0): over the square
+        # the reader (j, i, k) precedes it wherever i < j, refused; over j > i it reads the lower triangle, which no update writes,
+        # and is accepted with the input at every point, where the inherited check, comparing the output's axes alone, refused it; over
+        # j < i it reads the upper triangle, as before; on the diagonal the reader is the address's update and sees the previous step.
         def stencil(read, in_place):
             step = Statement(output=Access("A", "it", offsets=(0, 1)), operands=(read, Access("B", "i")), reduction="",
                              function=stencil_average, order="ti", bounds={"t": (1, "T"), "i": ("t", "I-t")})
             return Program({"i": 5, "t": 3}, [step], ("A",), in_place=in_place, shapes={"A": (5, 5)})
 
         for in_place in ((), ("A",)):
-            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,t\+2\] before its producer: the read at \(t, i\) is produced by "
-                                                    r"\(t\+1, i\), which follows it in the loop order ti"):
+            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,t\+2\] before its producer: in the loop order ti a reader at \(t-1, i\) "
+                                                    r"can come before the first update \(t, i\) of the address it reads, which the statement writes later"):
                 stencil(Access("A", "it", offsets=(0, 2)), in_place)
         self.assertEqual([sum(1 for _ in stencil(Access("A", "it", offsets=shift), ("A",)).points("A")) for shift in ((-1, 0), (1, 0))], [4, 4])
 
@@ -528,16 +531,67 @@ class SameStatementReadTests(unittest.TestCase):
                                function=lambda previous, other, scalar: previous + other * scalar, order="ijk", bounds=bounds)
             return Program({"i": 3, "j": 3, "k": 2}, [update], ("A",), in_place=("A",))
 
-        for bounds in ({"j": ("i+1", "J")}, {}):
-            with self.assertRaisesRegex(ValueError, r"A reads A through A\[j,i\] before its producer: the read at \(i, j, k\) is produced by "
-                                                    r"\(j, i, k\), which follows it in the loop order ijk"):
-                transposed(bounds)
-        # Over j < i the read A[j,i] lies above the diagonal, which no update writes, and sees the input at every point.
-        accepted = transposed({"j": (0, "i")})
-        self.assertEqual([(q.indices, accepted.sources(q)[1]) for q in accepted.points("A")][:3],
+        with self.assertRaisesRegex(ValueError, r"A reads A through A\[j,i\] before its producer: in the loop order ijk a reader at \(j, i, \?\) "
+                                                r"can come before the first update \(i, j, 0\) of the address it reads"):
+            transposed({})
+        # Over j > i the read A[j,i] lies below the diagonal, which no update writes, and sees the input at every point.
+        above = transposed({"j": ("i+1", "J")})
+        self.assertEqual([(q.indices, above.sources(q)[1]) for q in above.points("A")][:2], [((0, 1, 0), Word("A", (1, 0))), ((0, 1, 1), Word("A", (1, 0)))])
+        # Over j < i it lies above the diagonal, likewise unwritten.
+        below = transposed({"j": (0, "i")})
+        self.assertEqual([(q.indices, below.sources(q)[1]) for q in below.points("A")][:3],
                          [((1, 0, 0), Word("A", (0, 1))), ((1, 0, 1), Word("A", (0, 1))), ((2, 0, 0), Word("A", (0, 2)))])
         diagonal = transposed({"j": ("i", "i+1")})
         self.assertEqual([diagonal.sources(q)[1] for q in diagonal.points("A")][:2], [Word("A", (0, 0)), Point("A", (0, 0, 0))])
+
+    def test_a_reader_before_its_addresss_only_update_is_refused_where_the_output_axes_alone_settle_nothing(self):
+        # s[i] -= s[i-1]·b in the loop order j, i, with i from 2-j at the extents i: 3, j: 2, has the points (0, 2), (1, 1), (1, 2). The
+        # read of s[1] at (0, 2) has its only update at (1, 1), after it, and the declaration is refused, naming a reader (j, i+1) and
+        # the first update (-i+2, i) of the address i; by enumeration the first forward reader is (0, 2) with the update (1, 1). The
+        # inherited check compared the output's axes alone, found i-1 before i, and accepted the declaration, `sources` then naming the
+        # input at a reader whose address the statement writes later.
+        step = Statement(output=Access("s", "i"), operands=(Access("s", "i"), Access("s", "i", offsets=(-1,)), Access("b", "")), reduction="j",
+                         function=lambda previous, other, scalar: previous + other * scalar, order="ji", bounds={"i": ("2-j", "I")})
+        self.assertEqual(forward_reader("ji", {"i": 3, "j": 2}, {"i": ("2-j", "I")}, step.output, step.operands[1]), ((0, 2), (1, 1)))
+        for in_place in ((), ("s",)):
+            with self.assertRaisesRegex(ValueError, r"s reads s through s\[i-1\] before its producer: in the loop order ji a reader at \(\?, i\+1\) "
+                                                    r"can come before the first update \(-i\+2, i\) of the address it reads"):
+                Program({"i": 3, "j": 2}, [step], ("s",), in_place=in_place, shapes={"s": (3,)})
+
+    def test_a_read_whose_chain_spans_its_reader_and_one_selecting_the_address_its_update_writes_are_accepted(self):
+        # s[i+1] -= s[i]·b over j and k in the nest k, i, j: the chain of s[1] is (k, 0, j) for every k and j, and the readers are (k, 1, j).
+        # At (0, 1, j) two updates of s[1] precede the reader, (0, 0, 0) and (0, 0, 1), and two follow it, at k = 1: the read names the
+        # last before it, (0, 0, 1), and at (1, 1, j) it names (1, 0, 1). A read selecting the address its own update writes over a chain
+        # of several steps, s[i-1,j] -= s[j,i-1]·b over k with i fixed at 2: at (2, 1, 0) the reader is the address's first update and
+        # reads version 0, as a listed output does at its first step; at (2, 1, k) it reads the step before. Both are accepted.
+        spanning = Statement(output=Access("s", "i", offsets=(1,)), operands=(Access("s", "i", offsets=(1,)), Access("s", "i"), Access("b", "")), reduction="jk",
+                             order="kij", function=lambda previous, other, scalar: previous + other * scalar)
+        p = Program({"i": 3, "j": 2, "k": 2}, [spanning], ("s",), in_place=("s",), shapes={"s": (4,)})
+        self.assertEqual([(q.indices, p.sources(q)[1]) for q in p.points("s") if q.indices[1:] == (1, 0)],
+                         [((0, 1, 0), Point("s", (0, 0, 1))), ((1, 1, 0), Point("s", (1, 0, 1)))])
+        self.assertIsNone(forward_reader("kij", {"i": 3, "j": 2, "k": 2}, {}, spanning.output, spanning.operands[1]))
+        own = Statement(output=Access("s", "ij", offsets=(-1, 0)), operands=(Access("s", "ij", offsets=(-1, 0)), Access("s", "ji", offsets=(0, -1)), Access("b", "")),
+                        reduction="k", order="ijk", function=lambda previous, other, scalar: previous + other * scalar, bounds={"i": ("2", "4")})
+        p = Program({"i": 3, "j": 2, "k": 4}, [own], ("s",), in_place=("s",), shapes={"s": (5, 5)})
+        self.assertEqual([(q.indices, p.sources(q)[1]) for q in p.points("s") if q.indices[:2] == (2, 1)],
+                         [((2, 1, 0), Word("s", (1, 1))), ((2, 1, 1), Point("s", (2, 1, 0))), ((2, 1, 2), Point("s", (2, 1, 1))), ((2, 1, 3), Point("s", (2, 1, 2)))])
+        self.assertIsNone(forward_reader("ijk", {"i": 3, "j": 2, "k": 4}, {"i": ("2", "4")}, own.output, own.operands[1]))
+
+    def test_a_read_whose_bounds_cannot_be_ordered_against_its_addresss_first_update_is_refused_naming_them(self):
+        # s[j+1] -= s[j]·b over i and k in the nest k, i, j with j from 0 to -k+i+5: forty points and, by enumeration, no reader before
+        # its address's first update. Placing that first update against the read needs a projection a condition of which, -s0-2k+9 >= 0,
+        # names the address's coordinate and k with a coefficient other than one on k, which no bound on one axis orders; the refusal
+        # names the read and quotes the bounds, where a count inside the inherited check raised NoFormula naming the domain's rule.
+        step = Statement(output=Access("s", "j", offsets=(1,)), operands=(Access("s", "j", offsets=(1,)), Access("s", "j"), Access("b", "")), reduction="ik", order="kij",
+                         function=lambda previous, other, scalar: previous + other * scalar,
+                         bounds={"i": ("-1", "-k+5"), "j": ("0", "-k+i+5"), "k": ("-1", "5")})
+        extents = {"i": 3, "j": 4, "k": 4}
+        self.assertEqual((len(nest_points("kij", extents, {"i": ("-1", "-k+5"), "j": ("0", "-k+i+5"), "k": ("-1", "5")})),
+                          forward_reader("kij", extents, {"i": ("-1", "-k+5"), "j": ("0", "-k+i+5"), "k": ("-1", "5")}, step.output, step.operands[1])), (40, None))
+        with self.assertRaisesRegex(ValueError, r"s reads s through s\[j\], and the bounds of s cannot be ordered to place the first reader of the address it "
+                                                r"reads against the address's first update: cannot project s onto its selected axes: -s0-2k\+9 >= 0 holds at some points of the "
+                                                r"bounding box and fails at others, and is no bound on one axis; a same-statement read's first reader must not precede the address's first update"):
+            Program(extents, [step], ("s",), in_place=("s",), shapes={"s": (6,)})
 
     def test_an_unwritten_address_of_an_output_updated_in_place_keeps_its_input_value_and_a_fresh_output_needs_every_address_written(self):
         # Example 1 updated in place: A's column 0, column 1 and the rows outside the window are addresses no update writes;
@@ -577,44 +631,67 @@ class SameStatementReadTests(unittest.TestCase):
                           ("A",), in_place=("A",))
         self.assertEqual((shifted.compulsory, floor_by_walk(shifted), shifted.enumerated_images), (16, 16, ()))
 
-    def test_on_random_declarations_that_read_their_own_array_every_read_names_the_last_update_before_it_as_enumeration_does(self):
-        # A census over random tiny declarations: one statement over one to three axes writing s through a shifted access and
-        # reading s through another access of its axes in another order with its own offsets, its loop order and bounds random,
-        # s updated in place. Where the declaration is accepted, each read of s at each point names what an enumeration of the
-        # nest says: the last point in loop order before the reader whose update writes the address the read selects, or the input
-        # word where none precedes the reader. And every source that is an update precedes its reader in the declared loop order,
-        # their coordinates compared in that order: the construction check refuses a producer after its reader on the affine
-        # structure, and the sources it lets through are shown right here on the same declarations. A refused declaration, by a
-        # bound that cannot be ordered or a producer following its reader, is not claimed.
+    def test_on_random_declarations_a_read_is_refused_exactly_where_a_reader_precedes_its_addresss_first_update(self):
+        # A census over random non-empty tiny declarations that read their own array through another access, half accumulating and half
+        # assigning, each enumerated before it is constructed: a forward reader is a point reading, through the other access, an address
+        # whose first update follows it. The construction refuses the read exactly where the enumeration finds a forward reader, in both
+        # directions, and never blames the read where it finds none; a declaration refused for another reason, an access leaving s, is
+        # skipped as before, and one refused because the read's check cannot order its bounds is counted apart. On every accepted
+        # declaration each read names what the enumeration says, the last update before the reader or the input word where none precedes
+        # it; every source that is an update precedes its reader in the declared loop order; the floor equals the walk of the updates,
+        # whether the statement accumulates or assigns, and the statement order replays at it. The declarations whose chains span before
+        # and after a reader, and those whose floor visits the array's addresses for the address an assigning update reads as it writes
+        # it, are counted, so that both are shown to be exercised.
         random = Random(37)
-        checked = refused = 0
-        while checked < 150:
-            try:
-                p, read, order, extents, bounds = own_array_reader(random)
-            except ValueError:
-                refused += 1
-                continue
-            checked += 1
-            output = p.statements["s"].output
+        accepted = forward = unorderable = skipped = spanning = visited = 0
+        while accepted + forward < 600:
+            assign = random.random() < 0.5
+            statement, extents, read, order, bounds, shape = own_array_declaration(random, assign)
             points = nest_points(order, extents, bounds)
+            if not points:
+                continue  # An empty nest reads nothing.
+            expected = forward_reader(order, extents, bounds, statement.output, read)
+            try:
+                p = Program(extents, [statement], ("s",), in_place=("s",), shapes={"s": shape})
+            except ValueError as refused:
+                message = str(refused)
+                if "same-statement read" not in message:
+                    skipped += 1  # An access leaving s: refused by name, and the read is not blamed.
+                elif "cannot" in message:
+                    unorderable += 1
+                else:
+                    forward += 1
+                    self.assertIsNotNone(expected, (order, extents, bounds, read, statement))  # No refusal without a forward reader.
+                continue
+            self.assertIsNone(expected, (order, extents, bounds, read, statement))  # No forward reader is accepted.
+            accepted += 1
             self.assertEqual(p.same_statement_reads("s"), (read,))
+            output = statement.output
+            chains = False
             for q in p.points("s"):
                 coordinates = dict(zip(order, q.indices, strict=True))
                 address = selected(read.axes, read.offsets, coordinates)
                 with self.subTest(output=output, read=read, order=order, extents=extents, bounds=bounds, point=q.indices):
                     sources = p.sources(q)
-                    self.assertEqual(sources[1], producing_update(order, points, output, address, q.indices) or Word("s", address))
+                    self.assertEqual(sources[0 if assign else 1], producing_update(order, points, output, address, q.indices) or Word("s", address))
                     for source in sources:
                         if isinstance(source, Point):
                             self.assertLess(in_loop_order(p, source), in_loop_order(p, q))
-        self.assertGreater(refused, 0)
+                    written = [position for position, c in enumerate(points) if selected(output.axes, output.offsets, dict(zip(order, c))) == address]
+                    chains |= any(position < points.index(q.indices) for position in written) and any(position > points.index(q.indices) for position in written)
+            spanning += chains
+            self.assertEqual(p.compulsory, floor_by_walk(p))
+            visited += bool(p.enumerated_images)
+            self.assertGreaterEqual(replay(p, None, p.total_words, trace_in_statement_order(p)).traffic, p.compulsory)
+        self.assertGreater(accepted, 0)
+        self.assertGreater(forward, 0)
+        self.assertGreater(spanning, 10)
+        self.assertGreater(visited, 10)
 
-    def test_the_preceding_producer_check_costs_what_the_bounds_are_worth_and_not_the_extents(self):
-        # The check walks the loop order over the output's axes and settles each axis by the offsets or by counts of the
-        # domain, so its cost is the bounds' and never the extents': each control at a thousand constructs in the time
-        # TRMM does at its own extent, and the check itself costs what it costs at four. Measured: construction 25 ms for
-        # TRMM at a thousand by a thousand, 34 for LU, 74 for Cholesky and 16 for Example 1 at a thousand by five hundred;
-        # the check alone 1, 3 and 0.005 ms, the same at four. The bound of a second leaves more than ten times.
+    def test_each_control_constructs_under_a_second_at_a_thousand_with_its_work_in_closed_form(self):
+        # Each control at a thousand constructs beside TRMM at its own extent, and its work is the closed form of its nest. Measured:
+        # construction 25 ms for TRMM at a thousand by a thousand, 34 for LU, 71 for Cholesky and 17 for Example 1 at a thousand by
+        # five hundred. The bound of a second leaves more than ten times.
         for build, extents, work in ((lu, (1000,), 1000 * 999 * 1999 // 6), (cholesky, (1000,), (1000**3 - 1000) // 6),
                                      (example_one, (1000, 500), (500 - 1) * (1000 - 500))):
             started = perf_counter()
@@ -624,6 +701,19 @@ class SameStatementReadTests(unittest.TestCase):
                 self.assertLess(constructed, 1.0)
                 self.assertEqual(p.work, work)
 
+    def test_the_first_reader_check_costs_what_the_bounds_are_worth_and_not_the_extents(self):
+        # The check follows the address's first update through projections of the chain and counts readers of the fibre, so its cost is
+        # the bounds' and never the extents': LU, Cholesky and Example 1 at a thousand cost what they cost at four, about one, two
+        # and one milliseconds. The bound of fifty milliseconds leaves more than twenty times.
+        for build, small, large in ((lu, (4,), (1000,)), (cholesky, (4,), (1000,)), (example_one, (5, 3), (1000, 500))):
+            for extents in (small, large):
+                p = build(*extents)
+                name, statement = next(iter(p.statements.items()))
+                started = perf_counter()
+                p._require_preceding_producer(name, statement, p._rules[name], p.tensors[name].shape)
+                taken = perf_counter() - started
+                with self.subTest(statements=(name,), extents=p.extents):
+                    self.assertLess(taken, 0.05)
 
 def in_loop_order(program, point):
     """Read an update's coordinates in its statement's loop order, so two updates compare as tuples of them."""
@@ -1003,7 +1093,7 @@ class RuledWorkTests(unittest.TestCase):
         # Work is the number of points of the ruled domain, counted in closed form: each shape against its closed form,
         # the pin's count_V among them, and against plain loops written from the nest.
         m, n, w = 6, 7, 3
-        cholesky = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
+        triangle = Statement(Access("a", "ijk"), Access("b", "ijk"), Access("u", ""), "ijk", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})  # Cholesky's nest as a sum.
         for name, p, closed, loops in [
             ("C", Program({"i": m, "j": n, "k": m}, [TRMM], ("C",)), n * m * (m + 1) // 2, sum(1 for i in range(m) for j in range(n) for k in range(i + 1))),
             ("s", Program({"i": n, "j": n}, [TRIANGULAR_SUM], ("s",)), n * (n + 1) // 2, sum(1 for i in range(n) for j in range(i + 1))),
@@ -1013,7 +1103,7 @@ class RuledWorkTests(unittest.TestCase):
             ("A", example_one(8, 4), (4 - 1) * (8 - 4), sum(1 for t in range(1, 4) for i in range(t, 8 - t))),  # The window never closes: (T-1)(N-T).
             ("U", trailing_square_product(n), n * (n - 1) * (2 * n - 1) // 6,
              sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, n))),
-            ("u", Program({"i": n, "j": n, "k": n}, [cholesky], ("u",)), (n ** 3 - n) // 6, sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, i + 1))),
+            ("u", Program({"i": n, "j": n, "k": n}, [triangle], ("u",)), (n ** 3 - n) // 6, sum(1 for k in range(n) for i in range(k + 1, n) for j in range(k + 1, i + 1))),
         ]:
             with self.subTest(statement=name, bounds=p.statements[name].bounds):
                 self.assertEqual((p.work_of(name), p.work, len(list(p.points(name)))), (closed, closed, loops))
