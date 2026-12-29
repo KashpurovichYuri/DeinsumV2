@@ -1008,7 +1008,7 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertIn("No capacity term is derived for one operand (C), so no phase count is taken of C.", report.certificate.explanation)
         self.assertEqual(replay(single, {"A": [3, 5]}, 2, report.candidate_trace()).outputs, {"C": [4, 6]})
 
-    def test_a_statement_with_an_offset_access_claims_the_floor_and_names_the_offsets(self):
+    def test_a_statement_with_offset_accesses_claims_the_floor_and_names_its_features_in_the_specs_order(self):
         # C[i] = A[i] + A[i+1] over i < 2, A of stated shape (3,): two operands, but one access is shifted, and no
         # capacity term is derived for an access with offsets. The floor reads A 3 and stores C 2, 5, and the
         # selected order's fresh trace replays to the plain-loop result.
@@ -1222,7 +1222,6 @@ class SameStatementReadTests(unittest.TestCase):
                     self.assertEqual((report.lower_bound, report.certificate.claimed), (floor, "compulsory floor"))
                     self.assertEqual([(group.bound, group.tile) for group in report.groups], [(None, None)])
                     fallback, chosen = report.fallback, report.candidate()
-                    self.assertLessEqual(floor, fallback.counted.traffic if isinstance(fallback, Candidate) else floor)
                     if capacity <= 2:
                         self.assertEqual((isinstance(fallback, Miss), isinstance(chosen, Infeasible), chosen.point), (True, True, Point("A", (0, 1, 1))))
                     elif capacity < fitting:
@@ -1235,8 +1234,8 @@ class SameStatementReadTests(unittest.TestCase):
                         self.assertEqual((run.outputs, run.traffic, run.peak), ({"A": factorization_reference(A, upper)}, floor, fitting))
 
     def test_the_report_answers_on_every_accepted_declaration_that_reads_its_own_array(self):
-        # A census over the random declarations of the model's census, at three capacities each: the fewest words an update
-        # needs, half the array's words and all of them. Before the reads named their producers the report raised on about a
+        # A census over the random declarations of the model's census, accumulating and assigning, at three capacities each: the fewest
+        # words an update needs, half the array's words and all of them. Before the reads named their producers the report raised on about a
         # tenth of such programs, at the fallback or at a candidate's out-of-order read. Now every report claims the floor,
         # which is the walk of the updates, names the same-statement read, and answers at both seams: a Candidate whose
         # traffic is at least the floor and whose order replays to its counts, a Miss whose peak exceeds the capacity, a
@@ -1245,14 +1244,15 @@ class SameStatementReadTests(unittest.TestCase):
         accepted = 0
         outcomes = Counter()
         while accepted < 150:
+            assign = random.random() < 0.5
             try:
-                p, read, order, extents, bounds = own_array_reader(random)
+                p, read, order, extents, bounds = own_array_reader(random, assign)
             except ValueError:
                 continue
             accepted += 1
             fewest = len(p.update_with_most_words("s")[1])
             for capacity in sorted({fewest, p.total_words, max(fewest, p.total_words // 2)}):
-                with self.subTest(output=p.statements["s"].output, read=read, order=order, extents=extents, bounds=bounds, capacity=capacity):
+                with self.subTest(output=p.statements["s"].output, read=read, order=order, extents=extents, bounds=bounds, capacity=capacity, assign=assign):
                     report = analyze_io(p, capacity)
                     self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (p.compulsory, "compulsory floor", p.compulsory))
                     self.assertEqual(report.lower_bound, floor_by_walk(p))

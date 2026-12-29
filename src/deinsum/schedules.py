@@ -752,11 +752,22 @@ def _beside(*tried: Mapping[str, tuple[int, ...]]) -> dict[str, tuple[int, ...]]
     return {axis: tuple(sorted({side for table in tried for side in table[axis]})) for axis in tried[0]}
 
 
+def _boxable(program: Program, name: str) -> bool:
+    """Tell whether a statement's updates are offered in boxes: it reduces, so a box has a reduction to stream, and it does not read its own array through another access than its listed output, whose every read's producer a box cannot be shown to hold.
+
+    Such a box is not refused; it is not offered, alone or in a sequence.
+
+    >>> from deinsum import lu, mttkrp
+    >>> _boxable(lu(5), "A"), _boxable(mttkrp(2, 2, 2, 2), "u")
+    (False, True)
+    """
+    return bool(program.statement(name).reduction) and not program.same_statement_reads(name)
+
+
 def _sequences(program: Program, own: Mapping[str, Mapping[str, int]]) -> Iterator[BoxSequence]:
     """Yield each sequence of plain boxes over a connected group whose every member reduces, one per combination of their sides."""
     for group in candidate_groups(program):
-        sides = {name: box_sides(program, name, own.get(name)) for name in group
-                 if program.statement(name).reduction and not program.same_statement_reads(name)}  # A box of a statement reading its own array is refused above, and in a sequence too.
+        sides = {name: box_sides(program, name, own.get(name)) for name in group if _boxable(program, name)}
         if len(sides) == len(group) > 1 and all(sides.values()):  # Each member reduces and has a free axis to tile.
             boxes = {name: [dict(zip(sides[name], lengths, strict=True)) for lengths in product(*sides[name].values())]
                      for name in group}
@@ -844,7 +855,7 @@ def candidate_orders(
     fused = {(tile.statement, tile.supply): tile.sides for tile in tiles if tile.supply is not None}
     orders: list[Order] = list(STATEMENT_ORDERS)
     for name, statement in program.statements.items():
-        sides = box_sides(program, name, own.get(name)) if statement.reduction and not program.same_statement_reads(name) else {}
+        sides = box_sides(program, name, own.get(name)) if _boxable(program, name) else {}
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             supplies = box_supplies(program, name)
             lined = tuple((supply, axis) for supply in supplies for axis in _line_axes(program, supply))

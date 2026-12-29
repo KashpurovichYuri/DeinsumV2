@@ -441,8 +441,13 @@ def lu(n: int) -> Program:
     >>> p.sources(Point("A", (1, 2, 3))), p.sources(Point("A", (0, 1, 2)))
     ((Point(statement='A', indices=(0, 2, 3)), Point(statement='A', indices=(0, 2, 1)), Point(statement='A', indices=(0, 1, 3))), (Word(array='A', indices=(1, 2)), Word(array='A', indices=(1, 0)), Word(array='A', indices=(0, 2))))
     """
+    return _factorization_update(("k+1", "J"), n)
+
+
+def _factorization_update(j: tuple[str, str], n: int) -> Program:
+    """Declare the update statement of the LU and Cholesky rows, `A[i,j] -= A[i,k]·A[k,j]` in LU's nest k, i, j over `i > k` and the rule ``j`` on j, in place on the input A of n by n."""
     update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k", function=lu_step,
-                       order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+                       order="kij", bounds={"i": ("k+1", "I"), "j": j})
     return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",))
 
 
@@ -467,6 +472,4 @@ def cholesky(n: int) -> Program:
     >>> p.sources(Point("A", (1, 3, 2)))
     (Point(statement='A', indices=(0, 3, 2)), Point(statement='A', indices=(0, 3, 1)), Word(array='A', indices=(1, 2)))
     """
-    update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k", function=lu_step,
-                       order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
-    return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",))
+    return _factorization_update(("k+1", "i+1"), n)
