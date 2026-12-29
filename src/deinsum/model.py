@@ -843,7 +843,8 @@ class Program:
             return conditions
 
         def holding_upright(conditions: Sequence[Affine]) -> tuple[Affine, ...]:
-            return tuple(g for g in conditions if any(g.terms) or g.constant < 0)  # A constant that holds, as a clip gives, decides nothing.
+            """Keep the conditions that can decide a case, those naming an axis or a negative constant; one that holds, as a clip gives, decides nothing."""
+            return tuple(g for g in conditions if any(g.terms) or g.constant < 0)
 
         cases: list[tuple[tuple[Affine, ...], dict[int, Affine], Rule]] = [(holding_upright(carried(system)), {}, system)]
         for position in range(rank, len(system.loop_order)):
