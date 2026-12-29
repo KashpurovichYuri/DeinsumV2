@@ -1024,12 +1024,22 @@ class GeneralStatementTests(unittest.TestCase):
                 run = replay(p, {"A": [3, 5, 7]}, capacity, report.candidate_trace(), report.recomputation)
                 self.assertEqual(run.outputs, {"C": [8, 12]})
         self.assertEqual(analyze_io(p, 2).candidate(), Infeasible(Point("C", (0,)), (Word("A", (0,)), Word("A", (1,)), Word("C", (0,)))))
-        # Several features of one statement are named in the spec's order: offsets, then the operands, then an update in place.
-        both = Program({"i": 2}, [Statement(output=Access("A", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(1,)), Access("A", "i")),
-                                        reduction="", function=lambda a, b, c: a + b + c)], ("A",), in_place=("A",), shapes={"A": (3,)})
-        report = analyze_io(both, 2)
-        self.assertIn("No capacity term is derived for an access with offsets (A), several operands (A) and an update in place (A), "
-                      "so no phase count is taken of A.", report.certificate.explanation)
+        # Several features of one statement are named in the spec's order: offsets, several operands, a ruled domain, an update in
+        # place, a same-statement read. A[i] = A[i] + A[i-1] + A[i] over 1 <= i < 2, in place on the input A of three words: the
+        # read A[i-1] names the input word A[0], which no update writes, and the floor reads A[0] and A[1] and stores A[1], 3.
+        # A read of A[i+1] instead, as this test once declared, is produced by the update at i+1, after its reader, and is refused.
+        every = Program({"i": 2}, [Statement(output=Access("A", "i"), operands=(Access("A", "i"), Access("A", "i", offsets=(-1,)), Access("A", "i")),
+                                         reduction="", function=lambda a, b, c: a + b + c, bounds={"i": (1, "I")})],
+                        ("A",), in_place=("A",), shapes={"A": (3,)})
+        report = analyze_io(every, 2)
+        self.assertEqual((report.lower_bound, report.certificate.claimed), (3, "compulsory floor"))
+        self.assertIn("No capacity term is derived for an access with offsets (A), several operands (A), a ruled domain (A), an "
+                      "update in place (A) and a same-statement read (A), so no phase count is taken of A.", report.certificate.explanation)
+        (group,) = report.groups
+        self.assertIn("Compulsory traffic only for A: an access with offsets (A), several operands (A), a ruled domain (A), an update "
+                      "in place (A) and a same-statement read (A), whose capacity term is not derived, so no phase count is taken.",
+                      group.explanation)
+        self.assertEqual(replay(every, {"A": [3, 5, 7]}, 2, report.candidate_trace(), report.recomputation).outputs, {"A": [3, 13, 7]})
 
     def test_a_function_that_accumulates_lists_its_output_and_is_named_several_operands(self):
         # C[i,j] = C[i,j] + A[i,k]·B[k,j] through a function: it lists its output, which makes a third operand, so

@@ -755,7 +755,8 @@ def _beside(*tried: Mapping[str, tuple[int, ...]]) -> dict[str, tuple[int, ...]]
 def _sequences(program: Program, own: Mapping[str, Mapping[str, int]]) -> Iterator[BoxSequence]:
     """Yield each sequence of plain boxes over a connected group whose every member reduces, one per combination of their sides."""
     for group in candidate_groups(program):
-        sides = {name: box_sides(program, name, own.get(name)) for name in group if program.statement(name).reduction}
+        sides = {name: box_sides(program, name, own.get(name)) for name in group
+                 if program.statement(name).reduction and not program.same_statement_reads(name)}  # A box of a statement reading its own array is refused above, and in a sequence too.
         if len(sides) == len(group) > 1 and all(sides.values()):  # Each member reduces and has a free axis to tile.
             boxes = {name: [dict(zip(sides[name], lengths, strict=True)) for lengths in product(*sides[name].values())]
                      for name in group}
@@ -775,7 +776,11 @@ def candidate_orders(
     ``BOX_SIDE`` and, near each reference tile ``tiles`` gives for the box,
     that tile's side on an axis and its two neighbours, in ascending sides
     and declared statement order. A statement without a reduction, or
-    without a free axis, has nothing to stream inside a box and gets none.
+    without a free axis, has nothing to stream inside a box and gets none,
+    and so does a statement that reads its own array through another access
+    than its listed output: a box cannot be shown to hold the producer of
+    every read it makes, as a box of LU's update over part of j does not
+    hold the update of A[i,k] that a read at another j names.
     A reference names the box it is for by its statement and its supply: a
     stored box takes the sides near the statement's own tile, and a
     supplied box, making ``supply`` again, those near the statement's own
@@ -839,7 +844,7 @@ def candidate_orders(
     fused = {(tile.statement, tile.supply): tile.sides for tile in tiles if tile.supply is not None}
     orders: list[Order] = list(STATEMENT_ORDERS)
     for name, statement in program.statements.items():
-        sides = box_sides(program, name, own.get(name)) if statement.reduction else {}
+        sides = box_sides(program, name, own.get(name)) if statement.reduction and not program.same_statement_reads(name) else {}
         if sides:  # A statement needs both a reduction to stream and a free axis to tile.
             supplies = box_supplies(program, name)
             lined = tuple((supply, axis) for supply in supplies for axis in _line_axes(program, supply))

@@ -1,8 +1,9 @@
 """Supply the declarations and the plain-loop references the tests share."""
 
+from fractions import Fraction
 import re
 
-from deinsum import Access, Program, Statement
+from deinsum import Access, Point, Program, Statement
 
 
 def entries(shape, salt):
@@ -103,3 +104,99 @@ def read_then_update_in_place():
     reader = Statement(Access("A", "ij"), Access("w", "j"), Access("y", "i"), "j")
     update, = rank_one_in_place().statements.values()
     return Program({"i": 2, "j": 2}, [reader, update], ("y", "A"), in_place=("A",))
+
+
+def factorization_reference(A, upper):
+    """Subtract the products of LU's nest from A by plain loops, k outermost and i, j trailing it: A[i,j] -= A[i,k]·A[k,j] for k < i and k < j, or over Cholesky's triangle k < j <= i where ``upper`` is false."""
+    A = [row[:] for row in A]
+    n = len(A)
+    for k in range(n):
+        for i in range(k + 1, n):
+            for j in range(k + 1, n if upper else i + 1):
+                A[i][j] -= A[i][k] * A[k][j]
+    return A
+
+
+def stencil_reference(A, B):
+    """Run the paper's Example 1 by plain loops, t outermost and i inside it, in exact rationals: A[i,t+1] = (A[i-1,t] + A[i,t] + A[i+1,t])/3 + B[i] for 1 <= t < T and t <= i < N-t."""
+    A = [row[:] for row in A]
+    n, t = len(A), len(A[0]) - 1
+    for time in range(1, t):
+        for i in range(time, n - time):
+            A[i][time + 1] = Fraction(A[i - 1][time] + A[i][time] + A[i + 1][time], 3) + B[i]
+    return A
+
+
+def floor_by_walk(program):
+    """Count the compulsory floor by walking the updates in loop order and tracking each address's version: an input address a read finds at version 0 is charged one read, and each address of a final output that an update writes one store.
+
+    The walk is the floor's rule itself: every read of an update, the
+    accumulator's implicit one included, is charged where the address is
+    still at version 0, an input's value, whichever statement or access
+    reads it; a written address is charged once more where its array is a
+    final output. It visits the updates, so it is a reference for tiny
+    declarations, not the floor's own count.
+    """
+    version = {}
+    reads, stores = set(), set()
+    for name in program.statements:
+        statement = program.statements[name]
+        for q in program.points(name):
+            words = program.words(q)
+            touched = list(words[:-1])
+            if statement.accumulates and not statement.lists_output:
+                touched.append(words[-1])  # The accumulator a statement reads implicitly.
+            reads.update(word for word in touched if word.array in program.inputs and version.get(word, 0) == 0)
+            version[words[-1]] = version.get(words[-1], 0) + 1
+            if words[-1].array in program.outputs:
+                stores.add(words[-1])
+    return len(reads) + len(stores)
+
+
+def own_array_reader(random):
+    """Declare at random a statement that reads the array it writes through another access than its listed output, s[...] = s[...] + s[...]·b over one to three axes, s updated in place.
+
+    The output's axes are a subset of the axes, with random offsets in -1..1 and a random loop order and bounds; the other access maps the
+    output's axes in another order with its own offsets, so it is a shifted access or one naming another axis where the output names
+    one; the array's shape gives each axis two addresses beyond its extent, which keeps every offset access inside it. Raises
+    ``ValueError`` where the declaration is refused: a bound that cannot be ordered, or a read whose producer follows its reader.
+    """
+    axes = "ijk"[:random.randint(1, 3)]
+    free = "".join(axis for axis in axes if random.random() < 0.6) or axes[0]
+    reduction = "".join(axis for axis in axes if axis not in free)
+    order = list(axes)
+    random.shuffle(order)
+    order = "".join(order)
+    extents = {axis: random.randint(2, 4) for axis in axes}
+    bounds = {axis: tuple(random_bound(random, order[:position], order) for _ in range(2)) for position, axis in enumerate(order) if random.random() < 0.5}
+    output = Access("s", free, offsets=tuple(random.choice((-1, 0, 1)) for _ in free))
+    read = output
+    while read == output:  # The other access is another one: the listed output's own access reads the previous step, not the array through another access.
+        mapped = list(free)
+        random.shuffle(mapped)
+        read = Access("s", "".join(mapped), offsets=tuple(random.choice((-1, 0, 1)) for _ in free))
+    statement = Statement(output=output, operands=(output, read, Access("b", "")), reduction=reduction,
+                          function=lambda previous, other, scalar: previous + other * scalar, order=order, bounds=bounds)
+    program = Program(extents, [statement], ("s",), in_place=("s",), shapes={"s": tuple(extents[axis] + 2 for axis in free)})
+    return program, read, order, extents, bounds
+
+
+def selected(word_axes, offsets, coordinates):
+    """Give the address an access selects at coordinates given per axis: each selected coordinate with its offset added."""
+    return tuple(coordinates[axis] + offset for axis, offset in zip(word_axes, offsets, strict=True))
+
+
+def producing_update(order, points, output, address, reader):
+    """Give the last point of a nest, in its order, before the reader's whose output access writes an address, or ``None`` where none precedes it: the update whose version a read of the address at the reader sees.
+
+    The nest is walked in its order and the walk stops at ``reader``, the
+    reader's own coordinates in that order: an update after the reader
+    writes a version the read cannot see.
+    """
+    producer = None
+    for coordinates in points:
+        if coordinates == reader:
+            break
+        if selected(output.axes, output.offsets, dict(zip(order, coordinates, strict=True))) == address:
+            producer = coordinates
+    return None if producer is None else Point("s", producer)

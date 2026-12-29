@@ -9,13 +9,14 @@ from random import Random
 import unittest
 
 from deinsum import (
-    Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
-    fixed_tap_filter, fusion, gemm, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
+    Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, cholesky, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
+    example_one, fixed_tap_filter, fusion, gemm, lu, mttkrp, replay, ri_tk, short_inner, st1, symm, symmetrized_product, syrk, three_mm,
     three_tap_filter, trace_in_statement_order, triangular_sum, trmm, two_mm, uneven_split,
 )
+from deinsum.kernels.controls import stencil_average
 from tests.declarations import (
-    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, nest_points, random_bound,
-    rank_one_in_place, read_then_update_in_place, three_tap_window, trailing_square_product,
+    BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, floor_by_walk, nest_points,
+    own_array_reader, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place, three_tap_window, trailing_square_product,
 )
 
 
@@ -465,15 +466,168 @@ class GeneralStatementTests(unittest.TestCase):
         self.assertEqual([reader for reader in in_place.readers_of(Word("C", (0, 0))) if in_place.precedes(reader, "C")], [])
         self.assertEqual(in_place.sources(Point("C", (0, 1, 0)))[-1], Word("C", (0, 1)))
 
-    def test_a_statement_needs_a_preceding_producer_of_the_array_it_reads_through_another_access(self):
-        # A statement that reads its own output array through another access, a shape like LU's update, is still
-        # a forward read unless the array is updated in place; only the listed output's own access reads the
-        # statement's previous version.
+    def test_a_statement_that_reads_its_own_output_through_another_access_is_refused_unless_its_producer_precedes_its_reader(self):
+        # A statement that reads its own output array through another access, a shape like LU's update, names the update
+        # that produced the version at each read; where that producer follows its reader in the loop order the read is
+        # forward, and the declaration is refused, fresh or updated in place, naming the two. Over the square, in the
+        # loop order i, j, k, the read A[i,k] at (i, j, k) is produced by (i, k, k), after the reader wherever k > j:
+        # refused. Over LU's own domain, k < i and k < j in the nest k, i, j, every producer precedes its reader, and the
+        # declaration is accepted in place; fresh, the first row and column are addresses no update writes, refused as such.
         lu = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k",
                        function=lambda previous, left, right: previous - left * right)
-        with self.assertRaisesRegex(ValueError, "A needs a preceding producer of A"):
-            Program(dict(i=2, j=2, k=2), [lu], ("A",))
-        Program(dict(i=2, j=2, k=2), [lu], ("A",), in_place=("A",))
+        for in_place in ((), ("A",)):
+            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,k\] before its producer: the read at \(i, j, k\) is produced by "
+                                                    r"\(i, k, k\), which follows it in the loop order ijk"):
+                Program(dict(i=2, j=2, k=2), [lu], ("A",), in_place=in_place)
+        nest = replace(lu, order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        self.assertEqual(Program(dict(i=2, j=2, k=2), [nest], ("A",), in_place=("A",)).same_statement_reads("A"), (Access("A", "ik"), Access("A", "kj")))
+        with self.assertRaisesRegex(ValueError, r"no update of A writes A\[0,0\]"):
+            Program(dict(i=2, j=2, k=2), [nest], ("A",))
+
+
+class SameStatementReadTests(unittest.TestCase):
+    def test_a_read_of_the_statements_own_array_names_the_update_that_produced_the_version_at_its_position(self):
+        # The paper's Example 1 at N = 5, T = 3 has the points (1,1), (1,2), (1,3), (2,2), as its nest gives them, and each
+        # read of A names the update (t-1, i-1), (t-1, i) or (t-1, i+1), the input word at t = 1 and along the boundary,
+        # where no update precedes. LU's update at N = 5, in the nest k, i, j: the read of A[i,k] at (k, i, j) names
+        # (k-1, i, k) for k >= 1 and the input word for k = 0, and the read of A[k,j] names (k-1, k, j). Cholesky's reads
+        # A[k,j] in the upper triangle, which no update writes, at its input value at every point.
+        p = example_one(5, 3)
+        self.assertEqual([q.indices for q in p.points("A")], [(1, 1), (1, 2), (1, 3), (2, 2)])
+        self.assertEqual(p.sources(Point("A", (2, 2))), (Point("A", (1, 1)), Point("A", (1, 2)), Point("A", (1, 3)), Word("B", (2,))))
+        self.assertEqual(p.sources(Point("A", (1, 3))), (Word("A", (2, 1)), Word("A", (3, 1)), Word("A", (4, 1)), Word("B", (3,))))
+        self.assertEqual(p.same_statement_reads("A"), (Access("A", "it", offsets=(-1, 0)), Access("A", "it"), Access("A", "it", offsets=(1, 0))))
+        p = lu(5)
+        self.assertEqual([p.sources(q) for q in (Point("A", (0, 1, 2)), Point("A", (1, 2, 3)), Point("A", (3, 4, 4)))], [
+            (Word("A", (1, 2)), Word("A", (1, 0)), Word("A", (0, 2))),
+            (Point("A", (0, 2, 3)), Point("A", (0, 2, 1)), Point("A", (0, 1, 3))),
+            (Point("A", (2, 4, 4)), Point("A", (2, 4, 3)), Point("A", (2, 3, 4)))])
+        p = cholesky(5)
+        self.assertEqual((len(list(p.points("A"))), p.sources(Point("A", (1, 3, 2)))), (20, (Point("A", (0, 3, 2)), Point("A", (0, 3, 1)), Word("A", (1, 2)))))
+
+    def test_a_read_whose_producer_follows_its_reader_in_the_loop_order_is_refused_naming_the_two(self):
+        # The control: a stencil reading A[i,t+2] while it writes A[i,t+1]. Its read at (t, i) is produced by (t+1, i), after
+        # the reader in the loop order ti, and the declaration is refused, fresh or in place, naming the two. The reads
+        # A[i-1,t] and A[i+1,t] are produced at t-1 and are accepted. A read mapping another axis, A[j,i] written at A[i,j],
+        # is settled by the bounds: over j < i every producer precedes its reader and the declaration is accepted; over
+        # j > i and over the square it is refused; on the diagonal the read selects the address the update writes and sees
+        # the previous step, as a listed output does.
+        def stencil(read, in_place):
+            step = Statement(output=Access("A", "it", offsets=(0, 1)), operands=(read, Access("B", "i")), reduction="",
+                             function=stencil_average, order="ti", bounds={"t": (1, "T"), "i": ("t", "I-t")})
+            return Program({"i": 5, "t": 3}, [step], ("A",), in_place=in_place, shapes={"A": (5, 5)})
+
+        for in_place in ((), ("A",)):
+            with self.assertRaisesRegex(ValueError, r"A reads A through A\[i,t\+2\] before its producer: the read at \(t, i\) is produced by "
+                                                    r"\(t\+1, i\), which follows it in the loop order ti"):
+                stencil(Access("A", "it", offsets=(0, 2)), in_place)
+        self.assertEqual([sum(1 for _ in stencil(Access("A", "it", offsets=shift), ("A",)).points("A")) for shift in ((-1, 0), (1, 0))], [4, 4])
+
+        def transposed(bounds):
+            update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ji"), Access("b", "k")), reduction="k",
+                               function=lambda previous, other, scalar: previous + other * scalar, order="ijk", bounds=bounds)
+            return Program({"i": 3, "j": 3, "k": 2}, [update], ("A",), in_place=("A",))
+
+        for bounds in ({"j": ("i+1", "J")}, {}):
+            with self.assertRaisesRegex(ValueError, r"A reads A through A\[j,i\] before its producer: the read at \(i, j, k\) is produced by "
+                                                    r"\(j, i, k\), which follows it in the loop order ijk"):
+                transposed(bounds)
+        # Over j < i the read A[j,i] lies above the diagonal, which no update writes, and sees the input at every point.
+        accepted = transposed({"j": (0, "i")})
+        self.assertEqual([(q.indices, accepted.sources(q)[1]) for q in accepted.points("A")][:3],
+                         [((1, 0, 0), Word("A", (0, 1))), ((1, 0, 1), Word("A", (0, 1))), ((2, 0, 0), Word("A", (0, 2)))])
+        diagonal = transposed({"j": ("i", "i+1")})
+        self.assertEqual([diagonal.sources(q)[1] for q in diagonal.points("A")][:2], [Word("A", (0, 0)), Point("A", (0, 0, 0))])
+
+    def test_an_unwritten_address_of_an_output_updated_in_place_keeps_its_input_value_and_a_fresh_output_needs_every_address_written(self):
+        # Example 1 updated in place: A's column 0, column 1 and the rows outside the window are addresses no update writes;
+        # they keep their input value, remain outputs and are never stored, and the floor reads the addresses a read names
+        # before any update writes them, A[0..4,1] and B[1..3], and stores the four written ones: twelve. The same
+        # declaration fresh is refused: A[0,0] is the first address no update writes, walked in index order.
+        p = example_one(5, 3)
+        self.assertEqual((p.written("A"), p.compulsory, p.updates_in_place("A")), ((range(1, 4), range(2, 4)), 12, True))
+        with self.assertRaisesRegex(ValueError, r"no update of A writes A\[0,0\]: no point of the ruled domain selects it through A\[i,t\+1\]"):
+            Program({"i": 5, "t": 3}, [p.statements["A"]], ("A",), shapes={"A": (5, 4)})
+
+    def test_the_floor_of_each_control_is_a_walk_of_its_updates_tracking_each_addresss_version(self):
+        # The floor's rule walked over the updates in loop order: an input address a read finds at version 0 is charged one read,
+        # and each address of a final output that an update writes one store. A statement reading its own array through another
+        # access is charged as any read is, by the version it finds. At N = 5 LU reads twenty-four addresses at version 0, the
+        # first row and column through its other accesses and each written one at its first step, and stores sixteen: forty;
+        # Cholesky reads twenty-four and stores ten: thirty-four; Example 1 reads eight and stores four: twelve.
+        for p, charged in ((lu(5), (24, 16)), (cholesky(5), (24, 10)), (example_one(5, 3), (8, 4))):
+            with self.subTest(statements=tuple(p.statements)):
+                self.assertEqual((p.compulsory, p.enumerated_images), (sum(charged), ()))
+                self.assertEqual([sum(counts.values()) for counts in p._compulsory_addresses()], list(charged))
+                self.assertEqual(floor_by_walk(p), p.compulsory)
+
+    def test_the_floor_charges_the_address_an_assigning_update_reads_through_another_access_as_it_writes_it(self):
+        # A[i,j] = A[j,i] + 1 over j <= i, in place on the input A of four by four: below the diagonal the read sees the input,
+        # on the diagonal the address the update itself writes, at version 0. The floor is the walk of the updates, ten
+        # addresses read at version 0 and ten stored, twenty, which the statement order attains; the reads no update writes
+        # alone gave sixteen. No image carries the diagonal, so the array's addresses are visited and the visit is said. A
+        # shifted read that never selects the written address is settled at once and nothing is visited.
+        transposed = Statement(output=Access("A", "ij"), operands=(Access("A", "ji"),), reduction="", function=lambda a: a + 1, order="ij",
+                               bounds={"j": (0, "i+1")})
+        p = Program({"i": 4, "j": 4}, [transposed], ("A",), in_place=("A",))
+        self.assertEqual((p.compulsory, floor_by_walk(p), p.enumerated_images),
+                         (20, 20, (("A", Access("A", "ji")), ("A", Access("A", "ij")))))
+        self.assertEqual(replay(p, {"A": [[1] * 4] * 4}, p.total_words, trace_in_statement_order(p)).traffic, 20)
+        shifted = Program({"i": 4, "j": 4}, [replace(transposed, operands=(Access("A", "ij", offsets=(-1, 0)),), bounds={"i": (1, "I")})],
+                          ("A",), in_place=("A",))
+        self.assertEqual((shifted.compulsory, floor_by_walk(shifted), shifted.enumerated_images), (16, 16, ()))
+
+    def test_on_random_declarations_that_read_their_own_array_every_read_names_the_last_update_before_it_as_enumeration_does(self):
+        # A census over random tiny declarations: one statement over one to three axes writing s through a shifted access and
+        # reading s through another access of its axes in another order with its own offsets, its loop order and bounds random,
+        # s updated in place. Where the declaration is accepted, each read of s at each point names what an enumeration of the
+        # nest says: the last point in loop order before the reader whose update writes the address the read selects, or the input
+        # word where none precedes the reader. And every source that is an update precedes its reader in the declared loop order,
+        # their coordinates compared in that order: the construction check refuses a producer after its reader on the affine
+        # structure, and the sources it lets through are shown right here on the same declarations. A refused declaration, by a
+        # bound that cannot be ordered or a producer following its reader, is not claimed.
+        random = Random(37)
+        checked = refused = 0
+        while checked < 150:
+            try:
+                p, read, order, extents, bounds = own_array_reader(random)
+            except ValueError:
+                refused += 1
+                continue
+            checked += 1
+            output = p.statements["s"].output
+            points = nest_points(order, extents, bounds)
+            self.assertEqual(p.same_statement_reads("s"), (read,))
+            for q in p.points("s"):
+                coordinates = dict(zip(order, q.indices, strict=True))
+                address = selected(read.axes, read.offsets, coordinates)
+                with self.subTest(output=output, read=read, order=order, extents=extents, bounds=bounds, point=q.indices):
+                    sources = p.sources(q)
+                    self.assertEqual(sources[1], producing_update(order, points, output, address, q.indices) or Word("s", address))
+                    for source in sources:
+                        if isinstance(source, Point):
+                            self.assertLess(in_loop_order(p, source), in_loop_order(p, q))
+        self.assertGreater(refused, 0)
+
+    def test_the_preceding_producer_check_costs_what_the_bounds_are_worth_and_not_the_extents(self):
+        # The check walks the loop order over the output's axes and settles each axis by the offsets or by counts of the
+        # domain, so its cost is the bounds' and never the extents': each control at a thousand constructs in the time
+        # TRMM does at its own extent, and the check itself costs what it costs at four. Measured: construction 25 ms for
+        # TRMM at a thousand by a thousand, 34 for LU, 74 for Cholesky and 16 for Example 1 at a thousand by five hundred;
+        # the check alone 1, 3 and 0.005 ms, the same at four. The bound of a second leaves more than ten times.
+        for build, extents, work in ((lu, (1000,), 1000 * 999 * 1999 // 6), (cholesky, (1000,), (1000**3 - 1000) // 6),
+                                     (example_one, (1000, 500), (500 - 1) * (1000 - 500))):
+            started = perf_counter()
+            p = build(*extents)
+            constructed = perf_counter() - started
+            with self.subTest(statements=tuple(p.statements), extents=p.extents):
+                self.assertLess(constructed, 1.0)
+                self.assertEqual(p.work, work)
+
+
+def in_loop_order(program, point):
+    """Read an update's coordinates in its statement's loop order, so two updates compare as tuples of them."""
+    return tuple(point.indices[program.axes[point.statement].index(axis)] for axis in program.loop_order(point.statement))
 
 
 def shifted_sum(previous, left, right):
@@ -645,19 +799,6 @@ class OffsetTests(unittest.TestCase):
         self.assertFalse(three.same_as(four))
         self.assertFalse(four.same_as(three))
         self.assertTrue(three.same_as(Program({"i": 2}, [tap], ("O",), shapes={"I": (3,)})))
-
-
-def stencil_sum(left, centre, right, forcing):
-    """Average three neighbours in time and add the forcing, the function of the paper's Example 1."""
-    return (left + centre + right) // 3 + forcing
-
-
-def example_one(n, t):
-    """Declare the paper's Example 1 over its own domain: A[i,t+1] = (A[i-1,t] + A[i,t] + A[i+1,t])/3 + B[i], t >= 1 and t <= i < N - t."""
-    step = Statement(output=Access("A", "it", offsets=(0, 1)),
-                     operands=(Access("A", "it", offsets=(-1, 0)), Access("A", "it"), Access("A", "it", offsets=(1, 0)), Access("B", "i")),
-                     reduction="", function=stencil_sum, order="ti", bounds={"t": ("1", "T"), "i": ("t", "I-t")})
-    return Program({"i": n, "t": t}, [step], ("A",), in_place=("A",), shapes={"A": (n, t + 1)})
 
 
 class DomainRuleTests(unittest.TestCase):
@@ -1295,19 +1436,20 @@ class RuledImageTests(unittest.TestCase):
         self.assertLess(max(constructed, stated), 0.1)
 
     def test_a_floor_beyond_the_budget_of_terms_is_still_exact_by_visiting_the_addresses(self):
-        # a[i,j] += Σₖ a[i,j+k] over nine shifted accesses, in place over i < I-1: the later reads' images with the written
-        # one make ten groups, whose union splits into more terms than the budget allows, so the array's addresses are
-        # visited instead and the same rule decides each: exact, and quick at this size where the counts would not be.
-        # The visit is said: enumerated_images lists every access of the array and each image reads formula=False, counted
-        # by visiting, where each alone a count would size. Nothing is claimed about a large array of this shape.
-        # Measured at 2 ms; the bound of a second leaves five hundred times.
-        shifted = tuple(Access("a", "ij", offsets=(0, k)) for k in range(9))
+        # a[i,j] += Σₖ a[i,j-k] over nine shifted accesses, in place over i < I-1 and 9 <= j < J: the reads' images with
+        # the written one make ten groups, whose union splits into more terms than the budget allows, so the array's
+        # addresses are visited instead and the same rule decides each: exact, and quick at this size where the counts
+        # would not be. The shifts run back along j, so each read's producer precedes its reader in the loop order,
+        # as a same-statement read must. The visit is said: enumerated_images lists every access of the array and each
+        # image reads formula=False, counted by visiting, where each alone a count would size. Nothing is claimed about a
+        # large array of this shape. Measured at 2 ms; the bound of a second leaves five hundred times.
+        shifted = tuple(Access("a", "ij", offsets=(0, -k)) for k in range(9))
         statement = Statement(output=Access("a", "ij"), operands=(*shifted, Access("a", "ij")), reduction="",
-                              function=lambda *values: sum(values), bounds={"i": (0, "I-1")})
-        extents = {"i": 3, "j": 3}
-        p = Program(extents, [statement], ("a",), in_place=("a",), shapes={"a": (3, 11)})
+                              function=lambda *values: sum(values), bounds={"i": (0, "I-1"), "j": (9, "J")})
+        extents = {"i": 3, "j": 12}
+        p = Program(extents, [statement], ("a",), in_place=("a",), shapes={"a": (3, 12)})
         started = perf_counter()
-        self.assertEqual(p.compulsory, floor_by_rule({"a": statement}, extents, ("a",), ("a",), {"a": (3, 11)}))
+        self.assertEqual(p.compulsory, floor_by_rule({"a": statement}, extents, ("a",), ("a",), {"a": (3, 12)}))
         self.assertLess(perf_counter() - started, 1.0)
         accesses = tuple(dict.fromkeys(statement.accesses))  # The unshifted read, the shift by zero and the output are one access.
         self.assertEqual((len(accesses), p.enumerated_images), (9, tuple(("a", access) for access in accesses)))

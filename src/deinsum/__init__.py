@@ -17,8 +17,8 @@ from .graphs import (
     symbolic_graph,
 )
 from .kernels.controls import (
-    deinsum_chain, fixed_tap_filter, ri_tk, short_inner, st1, symmetrized_product, symm, syrk, three_mm, three_tap_filter, triangular_sum,
-    trmm, two_mm, uneven_split,
+    cholesky, deinsum_chain, example_one, fixed_tap_filter, lu, ri_tk, short_inner, st1, symmetrized_product, symm, syrk, three_mm, three_tap_filter,
+    triangular_sum, trmm, two_mm, uneven_split,
 )
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
 from .kernels.gemm import gemm, tile_gemm_output
@@ -41,10 +41,11 @@ __all__ = [
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
     "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
-    "consume_each_h",
+    "cholesky", "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer", "deinsum_chain",
     "dependency_excerpt",
-    "emit_moves_for_grouped_updates", "fixed_tap_filter", "fusion", "gemm", "group_counts", "least_cost", "legal_orders", "live_counts", "makes_once",
+    "emit_moves_for_grouped_updates", "example_one", "fixed_tap_filter", "fusion", "gemm", "group_counts", "least_cost", "legal_orders", "live_counts", "lu",
+    "makes_once",
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
     "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows", "ri_tk",

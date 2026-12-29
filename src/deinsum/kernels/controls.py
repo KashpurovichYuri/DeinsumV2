@@ -1,4 +1,4 @@
-"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, the symmetrized product, Figure 2's St1, a fixed-tap filter, the ruled controls and RI-TK.
+"""Declare the controls: 2MM, 3MM, the §II chain, SYRK, SYMM, the symmetrized product, Figure 2's St1, a fixed-tap filter, the ruled controls, RI-TK and the controls of a same-statement read.
 
 2MM, the §II chain and RI-TK are declared on the paths the pinned reproduction's
 harness requested for them; the records under ``repro/upstream-soap/observed``
@@ -26,7 +26,17 @@ split and the short inner domain, the boundaries of a ruled domain, an uneven
 split and an empty inner domain; and the three-tap interior filter, whose
 window is what keeps its shifted reads inside the signal. The report names
 "a ruled domain" as the feature whose capacity term it does not derive.
+
+The controls of a same-statement read declare a statement that reads the
+array it writes through another access than its listed output: the paper's
+Example 1, a stencil in time whose reads name the step before, and the update
+statements of SOAP's Table 2 rows lu and cholesky, in-place factorization
+steps whose reads name the step before in the nest k, i, j. Each read names
+the update that produced the version at its position, and the report names
+"a same-statement read" as a feature whose capacity term it does not derive.
 """
+
+from fractions import Fraction
 
 from ..model import Access, Program, Statement
 
@@ -369,3 +379,94 @@ def three_tap_filter(n: int) -> Program:
                        operands=(Access("km", ""), Access("I", "i", offsets=(-1,)), Access("k0", ""), Access("I", "i"), Access("kp", ""), Access("I", "i", offsets=(1,))),
                        reduction="", function=three_taps, bounds={"i": (1, "I-1")})
     return Program({"i": n}, [window], outputs=("O",), shapes={"I": (n,), "O": (n - 2,)})
+
+
+def stencil_average(left, centre, right, forcing):
+    """Average three neighbours in time and add the forcing, the function of the paper's Example 1."""
+    return Fraction(left + centre + right, 3) + forcing
+
+
+def example_one(n: int, t: int) -> Program:
+    """Declare the paper's Example 1, `A[i,t+1] = (A[i-1,t] + A[i,t] + A[i+1,t])/3 + B[i]` for `t >= 1` and `t <= i < N-t`, A updated in place.
+
+    The statement reads the array it writes through three shifted accesses,
+    each read naming the update of the step before, `(t-1, i-1)`, `(t-1, i)`
+    or `(t-1, i+1)`, and the input word where no update precedes it, at
+    `t = 1` and along the boundary. A is N by T+1, an input whose column 0,
+    never named, and the rows outside the window keep their values, and the
+    only output; B is an input of N words. The floor reads each address a
+    read names before any update writes it, column 1, the step the reads
+    start from, and B once, and stores each written address: at N = 5,
+    T = 3 the four points `(1,1), (1,2), (1,3), (2,2)` store four addresses
+    and read A[0..4,1] and B[1..3], twelve words. The paper states no term
+    for the example.
+
+    >>> from deinsum import Point, Word
+    >>> p = example_one(5, 3)
+    >>> [q.indices for q in p.points("A")], p.work, p.compulsory
+    ([(1, 1), (1, 2), (1, 3), (2, 2)], 4, 12)
+    >>> p.sources(Point("A", (2, 2))), p.sources(Point("A", (1, 2)))
+    ((Point(statement='A', indices=(1, 1)), Point(statement='A', indices=(1, 2)), Point(statement='A', indices=(1, 3)), Word(array='B', indices=(2,))), (Word(array='A', indices=(1, 1)), Word(array='A', indices=(2, 1)), Word(array='A', indices=(3, 1)), Word(array='B', indices=(2,))))
+    """
+    step = Statement(output=Access("A", "it", offsets=(0, 1)),
+                     operands=(Access("A", "it", offsets=(-1, 0)), Access("A", "it"), Access("A", "it", offsets=(1, 0)), Access("B", "i")),
+                     reduction="", function=stencil_average, order="ti", bounds={"t": (1, "T"), "i": ("t", "I-t")})
+    return Program({"i": n, "t": t}, [step], ("A",), in_place=("A",), shapes={"A": (n, t + 1)})
+
+
+def lu_step(previous, left, right):
+    """Subtract a product from the accumulator, the update of the LU and Cholesky rows."""
+    return previous - left * right
+
+
+def lu(n: int) -> Program:
+    """Declare SOAP's Table 2 row lu by its leading-order statement, `A[i,j] -= A[i,k]·A[k,j]` for `k < i` and `k < j`, in place on the input A.
+
+    The row's divisions, compulsory-traffic order, wait for several
+    statements writing one array in statement order. The statement lists
+    its output and reads A through two other accesses: the read of A[i,k]
+    at `(k, i, j)` names the update `(k-1, i, k)` and the read of A[k,j]
+    the update `(k-1, k, j)`, the input word at `k = 0`. The nest is the
+    paper's, k outermost; the work is N(N-1)(2N-1)/6, thirty points at
+    N = 5. The floor reads every address at version 0, A[0,0] excepted,
+    the first row and column through the other accesses and each written
+    address at its first step, and stores each written address:
+    N² - 1 + (N-1)², forty at N = 5. SOAP's Table 2 gives the leading
+    term as 2N³/(3√S).
+
+    >>> from deinsum import Point, Word
+    >>> p = lu(5)
+    >>> p.loop_order("A"), p.work, p.compulsory
+    ('kij', 30, 40)
+    >>> p.sources(Point("A", (1, 2, 3))), p.sources(Point("A", (0, 1, 2)))
+    ((Point(statement='A', indices=(0, 2, 3)), Point(statement='A', indices=(0, 2, 1)), Point(statement='A', indices=(0, 1, 3))), (Word(array='A', indices=(1, 2)), Word(array='A', indices=(1, 0)), Word(array='A', indices=(0, 2))))
+    """
+    update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k", function=lu_step,
+                       order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+    return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",))
+
+
+def cholesky(n: int) -> Program:
+    """Declare SOAP's Table 2 row cholesky by its leading-order statement, `A[i,j] -= A[i,k]·A[k,j]` for `k < j <= i`, in place on the input A.
+
+    The row's divisions wait as LU's do. The statement is LU's over the
+    lower triangle, `j <= i`, twenty points at N = 5. The read of A[i,k]
+    names the update `(k-1, i, k)`, as in LU; the read of A[k,j], with
+    `k < j`, lies in the upper triangle, which no update writes, and
+    names the input word at every point. The floor reads the ten
+    addresses of the upper triangle through A[k,j], the four of the
+    first column below the diagonal through A[i,k], and each written
+    address at its first step, twenty-four, and stores the ten written
+    addresses: thirty-four at N = 5. SOAP's Table 2 gives the leading
+    term as N³/(3√S), which it improves twofold.
+
+    >>> from deinsum import Point, Word
+    >>> p = cholesky(5)
+    >>> p.loop_order("A"), p.work, p.compulsory
+    ('kij', 20, 34)
+    >>> p.sources(Point("A", (1, 3, 2)))
+    (Point(statement='A', indices=(0, 3, 2)), Point(statement='A', indices=(0, 3, 1)), Word(array='A', indices=(1, 2)))
+    """
+    update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k", function=lu_step,
+                       order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "i+1")})
+    return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",))

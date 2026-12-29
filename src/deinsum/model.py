@@ -9,8 +9,11 @@ reduction axes together define its domain: rectangular over the extents,
 unless a rule per axis (``Statement``'s ``bounds``) bounds an axis between
 affine functions of the loops around it, in the loop order (``order``). A
 statement reads any number of operand components through a function, or is
-the n-ary multiply–accumulate of its operands. Statements read external inputs or
-*completed elements* of earlier results. Only designated outputs require a
+the n-ary multiply–accumulate of its operands. Statements read external inputs,
+*completed elements* of earlier results, or, through another access than the
+output's, the earlier updates of the array they write themselves, as a stencil
+in time or an update in place does; a read whose producer follows it in the
+loop order is refused. Only designated outputs require a
 final store. The compulsory floor counts addresses: those an input's read
 names before any update overwrites them, and those of the final outputs an
 update writes.
@@ -32,9 +35,9 @@ from math import prod
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from ._domain_count import NoFormula, count, pinned, reaches
+from ._domain_count import NoFormula, Condition, count, pinned, reaches
 from ._domain_image import concatenate, projection, range_of
-from ._domain_rules import clipped, constant, fix, fixing, holding, nested_points, parse_rule, unclipped
+from ._domain_rules import Affine, Bound, Rule, clipped, constant, fix, fixing, holding, nested_points, parse_rule, unclipped
 
 
 @dataclass(frozen=True)
@@ -82,8 +85,9 @@ class ImageSize:
     one the projection of the domain onto the selected axes by elimination,
     summed in closed form. It is ``False`` where the compulsory floor takes
     the access's image by visiting the array's addresses instead, each kept
-    when a point of the domain selects it: its projection refused, or a
-    union of images the access enters exceeding the budget of terms.
+    when a point of the domain selects it: its projection refused, a
+    union of images the access enters exceeding the budget of terms, or
+    a writer that assigns reading through it the address it writes.
     ``Program.enumerated_images`` lists those accesses.
 
     >>> ImageSize(addresses=10, formula=True).addresses, ImageSize(addresses=10, formula=False).formula
@@ -218,19 +222,24 @@ class _FirstReads(NamedTuple):
     update accumulates, and a later read names it only where no update
     writes the address. So the addresses charged are those in some image of
     ``first``, and those in some image of ``later`` and in none of
-    ``outside``.
+    ``outside``. A writer that assigns reads version 0 of the address it
+    writes wherever one of its own accesses (``own``) selects it at the
+    same point, as a transposed read does on the diagonal; no image of the
+    access alone carries those addresses, so where there are any the array
+    is visited address by address.
 
     >>> short = Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i-2")})
     >>> later = Statement(Access("s", "i"), Access("c", "i"), Access("t", "i"), "")
     >>> p = Program({"i": 6, "j": 6}, [short, later], ("t", "s"), in_place=("s",))
     >>> reads = p._first_reads(p._reads_of("s"), p.statement("s"))
     >>> [[(reader, access.axes) for reader, access in images] for images in reads]
-    [[('s', 'i')], [('t', 'i')], [('s', 'i')]]
+    [[('s', 'i')], [('t', 'i')], [('s', 'i')], []]
     """
 
     first: tuple[tuple[str, Access], ...]  # The images whose addresses are read at version 0 outright: the earlier reads', and the written one where the writer accumulates.
     later: tuple[tuple[str, Access], ...]  # The images of the reads declared after the writer, charged outside ``outside``.
     outside: tuple[tuple[str, Access], ...]  # What a later read must lie outside to name version 0: the earlier reads' images and the written image.
+    own: tuple[tuple[str, Access], ...]  # The accesses through which a writer that assigns reads the address it writes at the same point: version 0, carried by no image.
 
 
 def _box_size(shape: tuple[int, ...], kept: Sequence[tuple[range, ...]], removed: Sequence[tuple[range, ...]] = ()) -> int:
@@ -467,8 +476,16 @@ class Program:
     asked for them. Two counts fall back to visiting addresses, each exact
     and said where it concerns an access: an image whose projection is
     refused is taken address by address (``enumerated_images``), and so is
-    the floor of an array where a count is refused or a union of its images
-    exceeds the budget of terms.
+    the floor of an array where a count is refused, a union of its images
+    exceeds the budget of terms, or a statement that assigns reads, through
+    another access, the address it writes.
+
+    A statement may read the array it writes through another access than
+    its listed output, as a stencil in time or an update in place does:
+    each such read names the last update of its address before it in the
+    loop order, or the input word where none precedes it (``sources``), and
+    a read whose producer follows its reader is refused at construction
+    (``same_statement_reads``).
 
     A fresh output must have every address written, which is checked
     without a visit where it can be: the output's image is counted once,
@@ -577,9 +594,11 @@ class Program:
             for a in s.operands:
                 # A reader before its producer is a forward read, unless the producer updates an input in
                 # place: the reader then reads the array's first version. The listed output reads the
-                # statement's own previous version, which needs no producer before it.
-                if a.name in writers and a.name not in tensors and a != s.output and not self.updates_in_place(a.name):
+                # statement's own previous version, which needs no producer before it, and a read of the
+                # statement's own array through another access is checked below against the loop order.
+                if a.name in writers and a.name not in tensors and a.name != name and a != s.output and not self.updates_in_place(a.name):
                     raise ValueError(f"{name} needs a preceding producer of {a.name}")
+            self._require_preceding_producer(name, s, rules[name])
             for a in s.accesses:
                 if (not isinstance(a.name, str) or not a.name or not isinstance(a.axes, str)
                         or not set(a.axes) <= set(axes) or len(a.axes) != len(set(a.axes))):
@@ -685,6 +704,74 @@ class Program:
             return False
         return rule.has_point({rule.loop_order.index(axis): value for axis, value in fixed.items()})
 
+    def _require_preceding_producer(self, name: str, statement: Statement, rule: Rule) -> None:
+        """Refuse a read of the statement's own array, through another access than its listed output, whose producer follows its reader in the loop order, naming the two.
+
+        The producer of such a read is the chain of the address it names,
+        the statement's domain with the output's coordinates held. In loop
+        order, the first axis at which a chain point's coordinate differs
+        from the reader's settles whether the producer precedes. On an
+        output axis the chain's coordinate is the read's address less the
+        output's offset, so its difference from the reader's is a constant
+        where the access maps the axis as the output does, and the
+        difference of two axes otherwise, whose sign over the domain two
+        counts settle; a chain axis is free and settles nothing. A greater
+        coordinate there is a forward read, refused with the reader's and
+        the producer's coordinates; a lesser one accepts the access; where
+        the difference vanishes on part of the domain the walk goes on over
+        that part, and an access whose difference never leaves zero selects
+        the address the update writes, as a listed output does. Decided on
+        the affine structure and the bounds, no update is visited.
+        """
+        output = statement.output
+        order = rule.loop_order
+        for access in statement.operands:
+            if access.name != output.name or access == output:
+                continue
+            lower: list[tuple[int, Bound]] = []
+            upper: list[tuple[int, Bound]] = []
+            for position, axis in enumerate(order):
+                if axis not in output.axes:
+                    continue
+                d = output.axes.index(axis)
+                terms = [0] * len(order)
+                terms[position] = -1
+                terms[order.index(access.axes[d])] += 1  # Zero where the access maps the axis as the output does: the difference is then the offsets'.
+                difference = Affine(access.offsets[d] - output.offsets[d], tuple(terms))
+                if not any(terms):
+                    if difference.constant > 0:
+                        raise ValueError(self._forward_read(name, statement, access, order))
+                    if difference.constant < 0:
+                        break
+                    continue
+                after = difference - Affine(1, (0,) * len(order))
+                if count(rule, lower, upper, [Condition(after)]):
+                    raise ValueError(self._forward_read(name, statement, access, order))
+                if not count(rule, lower, upper, [Condition(difference)]):
+                    break
+                # The difference is zero on part of the domain and negative on the rest, which precedes: the walk goes on over the part where it is zero,
+                # the later of the two axes held equal to the earlier one, shifted.
+                q = order.index(access.axes[d])
+                later, value = ((axis, Affine(difference.constant, tuple(int(p == q) for p in range(len(order))))) if q < position
+                                else (access.axes[d], Affine(-difference.constant, tuple(int(p == position) for p in range(len(order))))))
+                equal = (max(position, q), Bound(value, f"{later} = {value.spell(order)}"))
+                lower.append(equal)
+                upper.append(equal)
+
+    def _forward_read(self, name: str, statement: Statement, access: Access, order: tuple[str, ...]) -> str:
+        """Spell the refusal of a same-statement read whose producer follows its reader: the reader's coordinates and the producer's, in loop order."""
+        output = statement.output
+        producer = []
+        for axis in order:
+            if axis in output.axes:
+                d = output.axes.index(axis)
+                producer.append(Affine(access.offsets[d] - output.offsets[d], tuple(int(p == order.index(access.axes[d])) for p in range(len(order)))).spell(order))
+            else:
+                producer.append(axis)
+        return (f"{name} reads {output.name} through {_spelled(access)} before its producer: the read at ({', '.join(order)}) is "
+                f"produced by ({', '.join(producer)}), which follows it in the loop order {''.join(order)}; a same-statement read's producer "
+                "must precede its reader")
+
     @property
     def compulsory(self) -> int:
         """Return the compulsory traffic in scalar words: input addresses a read names at version 0 plus output addresses an update writes.
@@ -704,10 +791,20 @@ class Program:
         each image is the projection of its domain (``image_size``), their
         unions and differences inclusion and exclusion over intersections
         counted on copies of the domains; only where one of these counts is
-        refused, or a union's terms exceed the budget, are the array's
+        refused, a union's terms exceed the budget, or a writer that assigns
+        reads through another access the address it writes, are the array's
         addresses visited, which ``enumerated_images`` records. Where arrays
         are read and written whole it is the sum of the inputs' and outputs'
         sizes.
+
+        A statement reading its own array through another access than its
+        listed output is charged as any read is, by the version it finds: an
+        unwritten address at every point, and the address the reader's own
+        update writes where no earlier update of it precedes the reader,
+        both at version 0. A writer that accumulates is charged that address
+        by its first step already; one that assigns reads it through the
+        other access, and since no image of that access carries those
+        addresses alone, the array is visited where there are any.
 
         >>> shifted = Statement(output=Access("O", "i", offsets=(1,)), operands=(Access("I", "i"),), reduction="", function=lambda a: a)
         >>> p = Program({"i": 4}, [shifted], ("O",), in_place=("O",), shapes={"O": (5,)})
@@ -787,11 +884,12 @@ class Program:
         """List the accesses whose image the compulsory floor takes by visiting the array's addresses, each ``(statement, access)`` in declaration order.
 
         An image is taken by visiting where its projection is refused, a
-        condition naming two axes that no bound on one of them gives, or
-        where a union of images it enters splits into more terms than the
-        budget; the size is exact either way, and ``image_size`` says
-        ``formula=False`` for each. The floor is taken first, so the list
-        is complete.
+        condition naming two axes that no bound on one of them gives, where
+        a union of images it enters splits into more terms than the
+        budget, or where a statement that assigns reads, through it, the
+        address it writes; the size is exact either way, and ``image_size``
+        says ``formula=False`` for each. The floor is taken first, so the
+        list is complete.
 
         >>> trmm = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})
         >>> Program({"i": 4, "j": 3, "k": 4}, [trmm], ("C",)).enumerated_images
@@ -817,11 +915,14 @@ class Program:
     def _first_reads(self, images: Sequence[tuple[str, Access]], writer: Statement | None) -> _FirstReads:
         """Sort an array's read images by the floor's rule for the first version of its addresses (``_FirstReads``), the writer updating the array in place or ``None`` where no statement writes it."""
         if writer is None:
-            return _FirstReads(tuple(images), (), ())
+            return _FirstReads(tuple(images), (), (), ())
         written = (writer.output.name, writer.output)
         before = tuple(image for image in images if self.precedes(image[0], writer.output.name))
         later = tuple(image for image in images if not self.precedes(image[0], writer.output.name))
-        return _FirstReads((*before, written) if writer.accumulates else before, later, (*before, written))
+        # A writer that accumulates is charged each address it writes by its first step. One that assigns reads version 0
+        # only where one of its own accesses selects the address at the same point.
+        own = () if writer.accumulates else tuple((writer.output.name, access) for access in self.same_statement_reads(writer.output.name))
+        return _FirstReads((*before, written) if writer.accumulates else before, later, (*before, written), own)
 
     def _read_addresses(self, name: str) -> int:
         """Count the addresses of an input array that some read names at version 0, exactly and without visiting an update.
@@ -832,16 +933,21 @@ class Program:
         Otherwise each union is inclusion and exclusion over the images,
         each intersection one count over a copy of each access's domain per
         access, the copies made to agree in array coordinates (``_shared``).
-        Where any of these counts is refused, or a union's terms exceed the
-        budget, the array's addresses are visited instead and each is
-        decided by the same rule through each read's fibre, exact either
-        way; ``_visited`` then records the accesses, which
+        Where any of these counts is refused, a union's terms exceed the
+        budget, or a writer that assigns selects through another access the
+        address it writes, which no image carries, the array's addresses are
+        visited instead and each is decided by the same rule through each
+        read's fibre and the writer's own point, exact either way;
+        ``_visited`` then records the accesses, which
         ``enumerated_images`` lists. Answered once per array.
         """
         if name not in self._read:
             reads = self._first_reads(self._reads_of(name), self.statements.get(name))
             writer = self.statements.get(name)
-            if (writer is None or not writer.bounds) and all(not self.statements[reader].bounds for reader, _ in reads.first + reads.later):
+            if reads.own and self._selects_own(name, reads.own):
+                self._visited[name] = frozenset([*reads.first, *reads.later, *reads.outside])
+                read = self._visited_reads(name, reads)
+            elif (writer is None or not writer.bounds) and all(not self.statements[reader].bounds for reader, _ in reads.first + reads.later):
                 def boxes(images):
                     """Give the box of each image's access over the rectangular domain of its statement."""
                     return [self._image(access) for _, access in images]
@@ -885,14 +991,58 @@ class Program:
         projected = projection(system, range(len(shape)), conditions, copies[0][1].name)
         return 0 if projected is None else count(projected)
 
+    def _selects_own(self, name: str, own: Sequence[tuple[str, Access]]) -> bool:
+        """Tell whether to visit an array because a writer that assigns may read version 0 of the address it writes through one of ``own``, its own accesses: so where one selects that address at some point, and where the bounds leave that undecided."""
+        for _, access in own:
+            try:
+                if self._own_selection(name, access):
+                    return True
+            except NoFormula:
+                return True
+        return False
+
+    def _own_selection(self, name: str, access: Access) -> bool:
+        """Tell whether some point of an assigning statement's domain selects, through ``access``, the address its output writes there; raise ``NoFormula`` where the bounds leave it undecided.
+
+        On a dimension the access maps as the output does the two
+        coordinates agree everywhere or nowhere, by their offsets. On any
+        other they are equal on a diagonal of the domain, and the points of
+        the domain on every diagonal are counted in closed form: a
+        statement that assigns has no reduction axis, so each of its
+        addresses names one point and the count is of addresses.
+        """
+        rule, output = self._rules[name], self.statements[name].output
+        conditions = []
+        for axis, offset, other, shift in zip(output.axes, output.offsets, access.axes, access.offsets, strict=True):
+            if axis == other:
+                if offset != shift:
+                    return False
+                continue
+            terms = [0] * len(rule.loop_order)
+            terms[rule.loop_order.index(axis)] += 1
+            terms[rule.loop_order.index(other)] -= 1
+            equal = Affine(offset - shift, tuple(terms))
+            conditions += [Condition(equal), Condition(-equal)]
+        return not conditions or bool(count(rule, conditions=conditions))
+
+    def _writes_and_selects(self, name: str, access: Access, address: tuple[int, ...]) -> bool:
+        """Tell whether the point of an assigning statement that writes an address lies in its domain and selects the address too through ``access``, so that its update reads version 0 there."""
+        rule, output = self._rules[name], self.statements[name].output
+        held = self._output_coordinates(output, Word(output.name, address))
+        if any(not 0 <= value < self.extents[axis] for axis, value in held.items()):
+            return False
+        return (rule.contains(tuple(held[axis] for axis in rule.loop_order))
+                and access.coordinates(tuple(held[axis] for axis in self.axes[name]), self.axes[name]) == address)
+
     def _visited_reads(self, name: str, reads: _FirstReads) -> int:
-        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule (``_FirstReads``), through each read's fibre."""
+        """Count an array's addresses read at version 0 by visiting each and deciding it by the rule (``_FirstReads``), through each read's fibre and the writer's own point."""
         selects = self._selects
         read = 0
         for address in product(*(range(n) for n in self.tensors[name].shape)):
-            read += any(selects(self._rules[reader], access, address) for reader, access in reads.first) or (
-                any(selects(self._rules[reader], access, address) for reader, access in reads.later)
-                and not any(selects(self._rules[reader], access, address) for reader, access in reads.outside))
+            read += (any(selects(self._rules[reader], access, address) for reader, access in reads.first)
+                     or any(self._writes_and_selects(reader, access, address) for reader, access in reads.own)
+                     or (any(selects(self._rules[reader], access, address) for reader, access in reads.later)
+                         and not any(selects(self._rules[reader], access, address) for reader, access in reads.outside)))
         return read
 
     @property
@@ -1431,28 +1581,69 @@ class Program:
         words = self.words(point)
         statement = self.statements[point.statement]
         if not statement.accumulates:
-            return tuple(self._read_source(word, point.statement) for word in words[:-1])
+            return tuple(self._read_source(word, point) for word in words[:-1])
         dest = words[-1]
         step = self.reduction_step(point)
         previous = self.producer(dest, step - 1) if step else dest
-        operands = tuple(previous if access == statement.output else self._read_source(word, point.statement)
+        operands = tuple(previous if access == statement.output else self._read_source(word, point)
                          for access, word in zip(statement.operands, words[:-1], strict=True))
         return (*operands, previous) if not statement.lists_output else operands
 
-    def _read_source(self, word: Word, reader: str) -> Word | Point:
-        """Name the value a read sees: an input's word, or the update that completed a produced tensor's element.
+    def _read_source(self, word: Word, reader: Point) -> Word | Point:
+        """Name the value a read sees: an input's word, or the update that produced the version at the reader's position.
 
+        A statement reading the array it writes through another access than
+        its listed output sees the last update of the address before it in
+        loop order, or version 0 where none precedes it (``_earlier_update``).
         A statement declared before a statement updating an array in place
         reads the array's first version, the input, since the in-place updates
         come later in canonical order; an address of such an array that no
-        update writes keeps that value for every reader.
+        update writes keeps that value for every reader. Any other read sees
+        the completed value.
         """
         if word.array not in self.statements:
             return word
+        if reader.statement == word.array:
+            return self._earlier_update(word, reader)
         updated = self.updates_in_place(word.array)
-        if updated and (self.precedes(reader, word.array) or not self.chain_length(word)):
+        if updated and (self.precedes(reader.statement, word.array) or not self.chain_length(word)):
             return word
         return self.producer(word)
+
+    def _earlier_update(self, word: Word, reader: Point) -> Word | Point:
+        """Name the value a statement's read of its own array sees: the last update of the address before the reader in loop order, or the input word where none precedes it.
+
+        The producing updates are the address's chain, the statement's
+        domain with the output's coordinates held, as ``producer`` reads it.
+        In loop order the chain's points before the reader are counted axis
+        by axis: a chain axis contributes its points below the reader's
+        coordinate, and an output axis, whose coordinate every chain point
+        takes from the address, ends the count where it differs from the
+        reader's. The sum is a position in the chain, which ``producer``
+        reads back. Each count is in closed form and visits no update.
+
+        >>> from deinsum import cholesky, lu
+        >>> lu(5)._earlier_update(Word("A", (2, 1)), Point("A", (1, 2, 3)))  # A[i,k] read at k = 1: the update (0, 2, 1).
+        Point(statement='A', indices=(0, 2, 1))
+        >>> cholesky(5)._earlier_update(Word("A", (1, 2)), Point("A", (0, 1, 2)))  # At k = 0 the read sees the input.
+        Word(array='A', indices=(1, 2))
+        """
+        name = reader.statement
+        rule = self._rules[name]
+        held = self._output_coordinates(self.statements[name].output, word)
+        coordinates = dict(zip(self.axes[name], reader.indices, strict=True))
+        lower, upper = fixing(rule, held)
+        before = 0
+        for position, axis in enumerate(rule.loop_order):
+            value = coordinates[axis]
+            if axis in held:
+                if held[axis] != value:
+                    before += count(rule, lower, upper) if held[axis] < value else 0
+                    break
+            else:
+                before += count(rule, lower, [*upper, (position, constant(rule, axis, value - 1))])
+                fix(lower, upper, rule, axis, value)
+        return self.producer(word, before - 1) if before else word
 
     def _reads(self, name: str, access: Access, word: Word) -> int:
         """Count the points of one statement at which an access selects an address, without visiting them.
@@ -1471,6 +1662,20 @@ class Program:
             return prod(self.extents[axis] for axis in rule.loop_order if axis not in access.axes)
         lower, upper = fixing(rule, fixed)
         return count(rule, lower, upper)
+
+    def same_statement_reads(self, name: str) -> tuple[Access, ...]:
+        """List a statement's reads of the array it writes through another access than its listed output, in declared order.
+
+        Each such read names the update that produced the version at its
+        position (``sources``), and the report names it as a feature whose
+        capacity term it does not derive.
+
+        >>> from deinsum import cholesky, example_one, lu
+        >>> lu(5).same_statement_reads("A") == cholesky(5).same_statement_reads("A"), [a.offsets for a in example_one(5, 3).same_statement_reads("A")]
+        (True, [(-1, 0), (0, 0), (1, 0)])
+        """
+        statement = self.statement(name)
+        return tuple(a for a in statement.operands if a.name == statement.output.name and a != statement.output)
 
     def readers_of(self, word: Word) -> Mapping[str, int]:
         """Map each statement reading an address to how many prescribed operand slots read it, over all the statement's points.

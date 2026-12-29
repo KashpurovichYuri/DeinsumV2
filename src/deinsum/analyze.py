@@ -41,6 +41,7 @@ SEVERAL_OPERANDS = "several operands"
 ONE_OPERAND = "one operand"
 RULED_DOMAIN = "a ruled domain"
 UPDATE_IN_PLACE = "an update in place"
+SAME_STATEMENT_READ = "a same-statement read"
 COMBINED = ("Each group's count bounds the whole program for any interleaving in its scope, since every legal trace runs "
             "that group's points; counts are combined by maximum, never summed, because groups can share transfers.")
 TIGHTER_CAP = ("Each member gets the full budget. A tighter joint cap must allow every split of the budget and account "
@@ -560,8 +561,12 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
     work is counted and its floor exact, but no phase count is derived for
     a domain that is not a box. A statement that updates its array in place
     is a fourth: its first step reads a word instead of creating one, and no
-    phase count has been derived for that. Every group holding the statement
-    has its features, alone or with other statements.
+    phase count has been derived for that. A statement reading the array it
+    writes through another access than its listed output, a stencil in time
+    or an update in place like LU's, is a fifth: its reads depend on its own
+    earlier updates, and no phase count has been derived for that. Every
+    group holding the statement has its features, alone or with other
+    statements.
     """
     features = []
     for name in group:
@@ -576,6 +581,8 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
             features.append(_Feature(RULED_DOMAIN, name))
         if program.updates_in_place(name):
             features.append(_Feature(UPDATE_IN_PLACE, name))
+        if program.same_statement_reads(name):
+            features.append(_Feature(SAME_STATEMENT_READ, name))
     return tuple(features)
 
 
