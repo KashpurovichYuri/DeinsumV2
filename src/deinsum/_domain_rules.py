@@ -217,7 +217,7 @@ def unclipped(rule: Rule) -> Rule:
     """
     lower = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.lower]
     upper = [bounds[1:] if len(bounds) > 1 else bounds for bounds in rule.upper]
-    return Rule(rule.name, rule.loop_order, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), True)
+    return _with_bounds(rule, lower, upper, True)
 
 
 def clipped(rule: Rule, position: int, coordinates: Sequence[int]) -> tuple[int, int]:
@@ -307,7 +307,12 @@ def holding(rule: Rule, lower: Sequence[tuple[int, Bound]], upper: Sequence[tupl
         lows[position].append(bound)
     for position, bound in upper:
         highs[position].append(bound)
-    return Rule(rule.name, rule.loop_order, rule.extents, tuple(tuple(b) for b in lows), tuple(tuple(b) for b in highs), intervals(lows, highs, rule.extents), rule.declared)
+    return _with_bounds(rule, lows, highs, rule.declared)
+
+
+def _with_bounds(rule: Rule, lower: Sequence[Sequence[Bound]], upper: Sequence[Sequence[Bound]], declared: bool) -> Rule:
+    """Give the rule over the same axes and extents with other bounds on them, its bounding intervals recomputed."""
+    return Rule(rule.name, rule.loop_order, rule.extents, tuple(tuple(b) for b in lower), tuple(tuple(b) for b in upper), intervals(lower, upper, rule.extents), declared)
 
 
 def held_at(rule: Rule, position: int, value: Affine) -> Rule:
@@ -330,6 +335,7 @@ def held_at(rule: Rule, position: int, value: Affine) -> Rule:
         raise ValueError(f"{rule.loop_order[position]} is held at a function naming {rule.loop_order[position]}")
 
     def rewritten(bound: Bound) -> Bound:
+        """Rewrite one bound with the held axis's coordinate put in for it."""
         coefficient = bound.value.terms[position]
         if not coefficient:
             return bound
@@ -341,7 +347,7 @@ def held_at(rule: Rule, position: int, value: Affine) -> Rule:
     upper = [tuple(rewritten(bound) for bound in bounds) for bounds in rule.upper]
     hold = Bound(value, f"{rule.loop_order[position]} = {value.spell(rule.loop_order)}")
     lower[position] = upper[position] = (hold,)
-    return Rule(rule.name, rule.loop_order, rule.extents, tuple(lower), tuple(upper), intervals(lower, upper, rule.extents), rule.declared)
+    return _with_bounds(rule, lower, upper, rule.declared)
 
 
 def intervals(

@@ -632,8 +632,7 @@ class Program:
                         "" if a.name in stated else f", which the extents of its axes give; state the shape of {a.name} with shapes"))
             if works[name]:
                 # A read of the statement's own array through another access names the address's first update against its first reader over the array's shape.
-                shape = tensors[s.output.name].shape if s.output.name in tensors else stated.get(s.output.name, tuple(self.extents[axis] for axis in s.output.axes))
-                self._require_preceding_producer(name, s, rules[name], shape)
+                self._refuse_a_reader_before_the_first_update(name, s, rules[name], tensors[s.output.name].shape)
         # Each address of such an array is selected at as many points as any other: no access offsets it and no ruled statement reads it.
         varying = shifted | {a.name for s in statements if s.bounds for a in s.operands}
         uses = {}
@@ -707,26 +706,27 @@ class Program:
             return False
         return rule.has_point({rule.loop_order.index(axis): value for axis, value in fixed.items()})
 
-    def _require_preceding_producer(self, name: str, statement: Statement, rule: Rule, shape: tuple[int, ...]) -> None:
-        """Refuse a read of the statement's own array, through another access than its listed output, whose address has a first reader before its first update, naming the two; ``shape`` is the array's.
+    def _refuse_a_reader_before_the_first_update(self, name: str, statement: Statement, rule: Rule, shape: tuple[int, ...]) -> None:
+        """Refuse a read of the statement's own array, through another access than its listed output, where some address's first reader through that access precedes the address's first producer, naming the two; ``shape`` is the array's.
 
-        A read is refused exactly where, at some point of the domain, the
-        address it names has an update after that point and none before it:
-        the read would see the input where the statement writes the address
-        later (Rule A, settled with the user on 2026-12-29). Every other
-        such read is accepted: one whose address has an earlier update sees
-        the last one before its reader (``_earlier_update``), an address no
-        update writes stays the input word, and a reader that is itself the
-        address's first update reads version 0 there as a listed output
-        does. In form, some address of the array has a nonempty chain,
-        whose first update is the least point in loop order of the domain
-        with the output's coordinates held, and a reader of its fibre
-        through the read access before that point. Decided by counts on the
-        affine structure, no update is visited: the first update is followed
+        Rule A, in its strict address-space form: an address x of the
+        array has a first producer, the least update of x in the loop
+        order, the least point of the statement's domain with the output's
+        coordinates held at x, and a first reader, the least point of the
+        domain with the read's coordinates held at x; the read is refused
+        exactly where both exist and the reader comes strictly before the
+        producer, since it would then see the input where the statement
+        writes the address later. Every other such read is accepted: one
+        whose address has an update before its reader sees the last one
+        (``_earlier_update``), an address no update writes stays the input
+        word, and a reader that is itself the address's first update,
+        over a chain of one step or many, reads version 0 there as a listed
+        output does at its first step. Decided by counts on the affine
+        structure, no update is visited: the first producer is followed
         axis by axis in loop order (``_first_update_cases``), and for each
         case and each axis of the loop order the pairs of an address and a
-        reader of it are counted whose reader agrees with the first update
-        on the axes before and is lower there; a positive count refuses.
+        reader of it are counted whose reader agrees with the producer on
+        the axes before and is lower there; a positive count refuses.
         Where a projection or a count cannot order the bounds, the read is
         refused by name with them.
         """
@@ -759,6 +759,7 @@ class Program:
         free = [position for position in range(len(order)) if position not in selected]
 
         def unit(position: int) -> tuple[int, ...]:
+            """Give the coefficient vector of the fibre system's axis at ``position``, a function of that axis alone."""
             return tuple(int(p == position) for p in range(width))
 
         def over_fibre(value: Affine) -> Affine:
@@ -783,15 +784,18 @@ class Program:
                 if count(fibre, conditions=[Condition(g) for g in gs]):
                     raise ValueError(self._forward_read(name, statement, access, produced, rule))
 
-    def _folded(self, system: Rule, conditions: Sequence[Affine]) -> Rule | None:
-        """Give the system with each condition read as a bound on the latest axis it names, as ``count`` reads one; ``None`` where one holds nowhere; raise ``NoFormula`` where one orders no bound."""
+    def _folded(self, system: Rule, conditions: Sequence[Affine]) -> Rule:
+        """Give the system with each condition of ``concatenate`` read as a bound on the latest axis it names, as ``count`` reads one; raise ``NoFormula`` where one orders no bound.
+
+        Every such condition keeps a selected coordinate inside a bound of
+        its axis and so names that coordinate, hence an axis of the system;
+        a constant condition cannot arise.
+        """
         lower: list[tuple[int, Bound]] = []
         upper: list[tuple[int, Bound]] = []
         for g in conditions:
             latest = max((position for position, coefficient in enumerate(g.terms) if coefficient), default=-1)
             if latest < 0:
-                if g.constant < 0:
-                    return None
                 continue
             read = as_bound(g, latest, system.loop_order)
             if read is None:
@@ -822,9 +826,11 @@ class Program:
         [(2, {2: '0'})]
         """
         def on_coordinates(bound: Bound) -> Affine:
+            """Read a bound on the coordinates or on the free axis as a function of the coordinates alone, which a bound names with it."""
             return Affine(bound.value.constant, bound.value.terms[:rank])
 
         def clip(bound: Bound, axis: int, side: int, rule: Rule) -> bool:
+            """Tell whether a bound is the clip on the coordinate ``axis``, zero below or the extent less one above, which the shape box carries anyway."""
             return not any(bound.value.terms) and bound.value.constant == (0 if side == 0 else rule.extents[axis] - 1)
 
         def carried(rule: Rule) -> list[Affine]:
@@ -1732,7 +1738,7 @@ class Program:
         address no update writes, or the address the reader's own update
         writes at the first step of its chain, as a listed output reads
         version 0. A reader before every update of a written address is
-        refused at construction (``_require_preceding_producer``), so one
+        refused at construction (``_refuse_a_reader_before_the_first_update``), so one
         reaching this is a hole and is raised, naming the reader and the
         address.
 

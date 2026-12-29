@@ -16,7 +16,7 @@ from deinsum import (
 from deinsum.kernels.controls import stencil_average
 from tests.declarations import (
     BAND, INSIDE_OUT_TRIANGLE, SHORT_INNER, TRAILING_SQUARE_SUM, TRMM, TRIANGULAR_SUM, UNEVEN_SPLIT, UNORDERABLE_BOUNDS, floor_by_walk, forward_reader,
-    nest_points, own_array_declaration, own_array_reader, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place,
+    nest_points, own_array_declaration, producing_update, random_bound, selected, rank_one_in_place, read_then_update_in_place,
     three_tap_window, trailing_square_product,
 )
 
@@ -635,8 +635,9 @@ class SameStatementReadTests(unittest.TestCase):
         # A census over random non-empty tiny declarations that read their own array through another access, half accumulating and half
         # assigning, each enumerated before it is constructed: a forward reader is a point reading, through the other access, an address
         # whose first update follows it. The construction refuses the read exactly where the enumeration finds a forward reader, in both
-        # directions, and never blames the read where it finds none; a declaration refused for another reason, an access leaving s, is
-        # skipped as before, and one refused because the read's check cannot order its bounds is counted apart. On every accepted
+        # directions, and never blames the read where it finds none; a declaration refused for another reason, here bounds the
+        # construction's own count cannot order, is skipped, and one refused because the read's check cannot order its bounds is counted
+        # apart. On every accepted
         # declaration each read names what the enumeration says, the last update before the reader or the input word where none precedes
         # it; every source that is an update precedes its reader in the declared loop order; the floor equals the walk of the updates,
         # whether the statement accumulates or assigns, and the statement order replays at it. The declarations whose chains span before
@@ -656,7 +657,7 @@ class SameStatementReadTests(unittest.TestCase):
             except ValueError as refused:
                 message = str(refused)
                 if "same-statement read" not in message:
-                    skipped += 1  # An access leaving s: refused by name, and the read is not blamed.
+                    skipped += 1  # The construction's own count cannot order the bounds: refused by name before the read is checked.
                 elif "cannot" in message:
                     unorderable += 1
                 else:
@@ -710,7 +711,7 @@ class SameStatementReadTests(unittest.TestCase):
                 p = build(*extents)
                 name, statement = next(iter(p.statements.items()))
                 started = perf_counter()
-                p._require_preceding_producer(name, statement, p._rules[name], p.tensors[name].shape)
+                p._refuse_a_reader_before_the_first_update(name, statement, p._rules[name], p.tensors[name].shape)
                 taken = perf_counter() - started
                 with self.subTest(statements=(name,), extents=p.extents):
                     self.assertLess(taken, 0.05)
