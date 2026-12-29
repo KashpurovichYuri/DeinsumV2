@@ -251,9 +251,9 @@ class Strategy:
 
     The ``reuse`` family makes each intermediate once, so its certificate is
     read under the strict rule and its ``hypotheses`` say what carries that
-    bound to the report's rule. The ``recompute`` family's certificate is the
-    report's own, read under the report's rule and covering every trace, so
-    it needs no hypothesis.
+    bound to the report's rule. The ``recompute`` family's certificate is
+    the report's ``bounds``, read under the report's rule and covering
+    every trace, so it needs no hypothesis.
 
     >>> from deinsum import fusion, mttkrp
     >>> (reuse,) = analyze_io(fusion(2, 3, 5), capacity=4, recomputation=False).strategies
@@ -379,17 +379,19 @@ class Report:
     compulsory floor or the strongest phase count that holds for every
     trace the rule permits, whichever is larger, a bound for the
     capacities where a trace exists. ``certificate`` and ``lower_bound``
-    move. They are ``bounds`` where a trace may fit at this capacity, and
-    the compulsory floor's certificate where nothing runs, naming the
-    evidence in ``no_trace``. Two kinds of evidence, met in this order:
-    from construction, an update whose distinct words exceed the capacity,
-    which the declaration alone shows and which leaves no legal trace; and
-    only once ``candidate()`` has been counted over every strategy and no
-    order of the family fits, the miss of least peak, which proves nothing
-    of a trace outside the family. Before that counting the number is the
-    counts', which may stand above the floor; after it, it falls to the
-    floor. A named strategy's ``candidate("reuse")`` answers for that
-    family alone and leaves the evidence unset. ``groups`` explain each
+    move. They are the counts' until the counting has shown that nothing
+    fits at this capacity, and the compulsory floor's certificate once it
+    has, naming the evidence in ``no_trace``. Two kinds of evidence, met
+    in this order: from construction, an update whose distinct words
+    exceed the capacity, which the declaration alone shows and which
+    leaves no legal trace, the floor's certificate being the report's from
+    then; and only once ``candidate()`` has been counted over every
+    strategy and no order of the family fits, the miss of least peak,
+    which proves nothing of a trace outside the family. Before that
+    counting the number is the counts', which may stand above the floor;
+    after it, it falls to the floor. A named strategy's
+    ``candidate("reuse")`` answers for that family alone and leaves the
+    evidence unset. ``groups`` explain each
     candidate group's counts, the certified covers they used and the
     continuous ``soap_reference`` derived from the declaration, one per
     group in the same order. ``fallback`` is the fallback order's own
@@ -438,7 +440,7 @@ class Report:
 
     @property
     def certificate(self) -> Certificate:
-        """Return the certificate claimed, which moves: ``bounds`` where a trace may fit at this capacity, else the compulsory floor's certificate naming the evidence in ``no_trace``.
+        """Return the certificate claimed, which moves: the counts' until the counting has shown that nothing fits at this capacity, then the compulsory floor's certificate naming the evidence in ``no_trace``; or the floor's from construction where the declaration alone shows it.
 
         From construction the floor is claimed where the declaration alone
         shows that no legal trace exists, an update that cannot fit. The
@@ -871,13 +873,13 @@ def _certificate(
         said.append(f"No capacity term is derived for {_joined(tuple(str(feature) for feature in features))}, "
                     f"so no phase count is taken of {_names(tuple(dict.fromkeys(group for _, group in lacking)))}.")
     comparison = " ".join(said)
-    regime = "capacity-limited" if value > compulsory else "compulsory traffic"
+    traffic_regime = "capacity-limited" if value > compulsory else "compulsory traffic"
     rule = describe_rule(program, permitted)
     repeats = [name for name, allowed in rule.items() if allowed]
     premise = f"This rule permits {_joined(repeats)} to repeat." if repeats else "Every point must execute once."
     clips = "".join(_work_text(entry.reference) for entry in analyzed)
     explanation = " ".join(piece for piece in (
-        f"Selected lower bound: {value} transfers ({claimed}); regime: {regime} at this capacity (S={capacity}).", premise, floor_text,
+        f"Selected lower bound: {value} transfers ({claimed}); regime: {traffic_regime} at this capacity (S={capacity}).", premise, floor_text,
         evidence, comparison, COMBINED, considered + clips, FALLBACK) if piece)
     return Certificate(inputs, outputs, sum(read_by.values()), sum(stored_by.values()), compulsory, capacity, rule,
                        value, claimed, groups, explanation, named)
