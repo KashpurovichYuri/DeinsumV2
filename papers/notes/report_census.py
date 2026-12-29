@@ -1,8 +1,8 @@
-"""Census declarations the model accepts and check that ``analyze_io`` answers on each.
+"""Count declarations the model accepts and check that ``analyze_io`` answers on each.
 
 Run ``PYTHONPATH=src python papers/notes/report_census.py [--size N]
-[--seed S]``; the default census of three hundred accepted declarations
-takes a minute or two. The declarations on which the report once raised are
+[--seed S]``; by default three hundred accepted declarations are drawn of
+seed 2026, which takes a minute or two. The declarations on which the report once raised are
 run first as named examples: an output updated in place through a shifted
 access, a program with no input, a group whose every access is its own
 intermediate and a ruled consumer that leaves part of its intermediate
@@ -20,8 +20,8 @@ replays again to its counts under the report's rule; a miss peaks above the
 capacity; where the certificate names evidence that nothing runs at the
 capacity, the floor is the bound. The exit status is nonzero when a report
 raises, the declaration being printed for the ticket. The same-statement
-shape of the model's census (``tests/declarations.py``) is drawn by a
-generator of this program that follows the same recipe, so the exclusion
+shape of the model's census (``tests/declarations.py``) is drawn by the
+generator the two share (``random_declarations.py``), so the exclusion
 the ticket first wrote for it is lifted. The test suite runs the census at
 a small size with a fixed seed.
 """
@@ -33,6 +33,11 @@ from random import Random
 import traceback
 
 from deinsum import Access, Candidate, Miss, NoFit, Program, Statement, Word, analyze_io, gemm, replay
+
+if __package__:
+    from .random_declarations import own_array_declaration, random_bound
+else:  # Running the file directly puts the notes directory on the import path.
+    from random_declarations import own_array_declaration, random_bound
 
 AXES = "ijkl"
 WORK_CAP = 400  # The census is of shapes: a declaration of more prescribed updates than this is set aside, its orders being slow to replay.
@@ -54,66 +59,26 @@ EXAMPLES = (
 )
 
 
+def spelled_access(access):
+    """Spell an access with its offsets as the model spells it, ``O[j+1]`` or ``A[i-1,t+1]``, an axis without one bare."""
+    return f"{access.name}[{','.join(axis + (f'{offset:+d}' if offset else '') for axis, offset in zip(access.axes, access.offsets, strict=True))}]"
+
+
 def spelled(program):
     """Spell a declaration as the census prints it: extents, each statement's accesses and form, the arrays in place, the shapes and the outputs."""
     statements = []
     for statement in program.statements.values():
-        operands = ", ".join(f"{a.name}[{','.join(a.axes)}]" for a in statement.operands)
-        statements.append(f"{statement.output.name}[{','.join(statement.output.axes)}]{'+=' if statement.accumulates else '='}({operands}) over {statement.reduction!r}"
+        operands = ", ".join(spelled_access(a) for a in statement.operands)
+        statements.append(f"{spelled_access(statement.output)}{'+=' if statement.accumulates else '='}({operands}) over {statement.reduction!r}"
                           + (f" order {statement.order}" if statement.order else "") + (f" bounds {dict(statement.bounds)}" if statement.bounds else ""))
     updated = tuple(name for name in program.statements if program.updates_in_place(name))
     shapes = {name: tensor.shape for name, tensor in program.tensors.items() if any(a.has_offsets for s in program.statements.values() for a in s.accesses if a.name == name)}
     return f"extents {dict(program.extents)}; {'; '.join(statements)}; in_place {updated}; shapes {shapes}; outputs {program.outputs}"
 
 
-def random_bound(random, outer, axes):
-    """Spell a random bound: signed outer axes, an extent of any axis and a constant that often falls outside the extent's range."""
-    parts = [sign + axis for axis in outer if random.random() < 0.4 and (sign := random.choice("+-"))]
-    if random.random() < 0.3:
-        parts.append(random.choice("+-") + random.choice(axes).upper())
-    constant = random.randint(-3, 5)
-    if constant or not parts:
-        parts.append("+" + str(constant) if constant >= 0 else str(constant))
-    return "".join(parts).lstrip("+")
-
-
-def own_array_declaration(random, assign):
-    """Declare at random a statement that reads the array it writes through another access than its listed output, by the model's census's recipe; return the statement, the extents, the bounds and the array's shape.
-
-    The output's axes are a subset of the axes, all of them where the
-    statement assigns, with offsets in 0..1, a random loop order and
-    bounds; the other access maps the output's axes in another order, each
-    axis keeping its offset, a transposed access, or a shifted one where the
-    permutation is the identity. The shape gives each dimension two
-    addresses beyond the larger extent that reaches it, which keeps every
-    offset access inside the array at both ends.
-    """
-    axes = AXES[:random.randint(1, 3)]
-    free = axes if assign else "".join(axis for axis in axes if random.random() < 0.6) or axes[0]
-    reduction = "".join(axis for axis in axes if axis not in free)
-    order = list(axes)
-    random.shuffle(order)
-    order = "".join(order)
-    extents = {axis: random.randint(2, 4) for axis in axes}
-    bounds = {axis: tuple(random_bound(random, order[:position], order) for _ in range(2)) for position, axis in enumerate(order) if random.random() < 0.5}
-    output = Access("s", free, offsets=(1,) + tuple(random.choice((0, 1)) for _ in free[1:]))
-    read = output
-    while read == output:
-        mapped = list(free)
-        random.shuffle(mapped)
-        offsets = tuple(output.offsets[free.index(axis)] for axis in mapped)
-        read = Access("s", "".join(mapped), offsets=tuple(1 - offset for offset in offsets) if "".join(mapped) == free else offsets)
-    if assign:
-        statement = Statement(output=output, operands=(read, Access("b", "")), reduction="", function=lambda other, scalar: other + scalar, order=order, bounds=bounds)
-    else:
-        statement = Statement(output=output, operands=(output, read, Access("b", "")), reduction=reduction, function=lambda previous, other, scalar: previous + other * scalar,
-                              order=order, bounds=bounds)
-    return statement, extents, bounds, tuple(max(extents[axis], extents[other]) + 2 for axis, other in zip(output.axes, read.axes, strict=True))
-
-
 def own_array_program(random):
-    """Declare a statement reading its own array, updated in place and the only output; the model's refusal propagates."""
-    statement, extents, _, shape = own_array_declaration(random, random.random() < 0.5)
+    """Declare a statement reading its own array, updated in place and the only output, by the generator the tests share; the model's refusal propagates."""
+    statement, extents, _, _, _, shape = own_array_declaration(random, random.random() < 0.5)
     return Program(extents, [statement], ("s",), in_place=("s",), shapes={"s": shape})
 
 
@@ -196,7 +161,12 @@ def capacities(program):
 
 
 def refusal(error):
-    """Name the rule a refusal cites: the first of its words the list below meets, else the start of its message."""
+    """Name the rule a refusal cites, by the first word of the list below its message contains, else by the start of its message.
+
+    The refusals carry no code, so the classification is by substrings of
+    their texts: a reworded message is a known hazard, counted under
+    another rule or by its start, and the tally is a guide, not a proof.
+    """
     text = str(error)
     rules = ("cannot order the bounds", "not a loop nest", "leaves", "no update of", "same-statement read", "needs a preceding producer", "lists", "loop order", "dimension",
              "shape", "reduction", "in_place", "outputs", "access", "statement", "axis", "bounds", "extent")
