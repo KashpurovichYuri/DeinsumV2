@@ -608,10 +608,10 @@ def _underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
     a domain that is not a box. A statement that updates its array in place
     is a fourth: where the statement accumulates, its first step reads a
     word instead of creating one, and no phase count has been derived for
-    that. A statement reading the array it
-    writes through another access than its listed output, a stencil in time
-    or an update in place like LU's, is a fifth: its reads depend on its own
-    earlier updates, and no phase count has been derived for that. Every
+    that. A statement reading the array it writes through another access
+    than its listed output, a stencil in time or an update in place like
+    LU's, is a fifth: its reads depend on its own earlier updates, and no
+    phase count has been derived for that. Every
     group holding the statement has its features, alone or with other
     statements.
     """

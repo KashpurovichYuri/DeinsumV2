@@ -74,9 +74,9 @@ def emit_moves_for_grouped_updates(
     where the statement accumulates, the first step of a statement that
     updates its array in place reads its accumulator, the array's input
     value, so the emitter loads it there unless an earlier read of the
-    group left it resident. The free zero a
-    fresh result starts at is never loaded, whether the statement creates it
-    or reads it through a listed output.
+    group left it resident. The free zero a fresh result starts at is
+    never loaded, whether the statement creates it or reads it through a
+    listed output.
 
     ``hold`` narrows residency inside a group with one span per tensor: a
     word of a named tensor is released after a use once its next use in the
@@ -352,9 +352,8 @@ class BoxOrder:
     no other statement reads, as a ruled consumer leaves part of an
     intermediate unread, or a reader without a point leaves all of it, is
     made once in the statement's own place before the boxes, in one
-    group, and dropped unstored, where no box would make it.
-    Within a step the
-    free axes nest in ``within_step``, the declared order by default;
+    group, and dropped unstored, where no box would make it. Within a step
+    the free axes nest in ``within_step``, the declared order by default;
     ``candidate_orders`` puts the axes indexing the first supply read
     outermost. Unless ``makes_once`` holds, the rule must permit this
     supply to repeat.
