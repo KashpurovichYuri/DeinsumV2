@@ -18,10 +18,114 @@ through the same `Program` as a GEMM.
 - [x] Control, Example 1: `A[i,t+1] = (A[i−1,t] + A[i,t] + A[i+1,t])/3 + B[i]` for `t ≥ 1` and `t ≤ i < N − t`, in exact rationals. `sources` names the update `(t−1, i±1)` and `(t−1, i)` for each read and the input word for `t = 1`; at `N = 5`, `T = 3` the points are `(1,1),(1,2),(1,3),(2,2)`, compared with the paper's nest. Statement order replays with values against a plain-loop reference, counts stated in the test. A trace with `t` innermost, `(1,1),(1,2),(2,2),(1,3)`, is refused at `(2, 2)`, whose read `A[3,2]` is produced by `(1, 3)`.
 - [x] Control, in place: the LU row's update `A[i,j] -= A[i,k]·A[k,j]` for `k < i` and `k < j`, in place with `A` an input, thirty points at `N = 5`; the read of `A[i,k]` at `(k,i,j)` names the update `(k−1,i,k)` for `k ≥ 1` and the input word for `k = 0`; and the Cholesky row's, `k < j ≤ i`, twenty points at `N = 5`. Each replays in statement order against a plain-loop reference of exactly that computation, counts stated in the test. A trace that visits `k` from `N−1` down is refused at its first update, whose sources are not yet produced; a trace with `k` innermost within each `(i, j)` is legal, since it keeps every chain in order and every read's producer before it.
 - [x] `analyze_io` on each returns the compulsory floor and a reason naming the same-statement dependence for the capacity term.
-- [x] The ticket records that the paper's LU and Cholesky rows are their update statements: the factorizations with their divisions interleaved between steps need a joint order of two statements and are the multi-statement milestone's controls.
+- [x] The ticket records that the paper's LU and Cholesky rows are their update statements: the factorizations with their divisions interleaved between steps need a joint order of two statements and are the multi-statement milestone's controls. [Corrected on 2026-12-29 by the reading below: the paper analysed the whole kernels at leading order, and the rows' terms are the update statements' because the divisions vanish there; the decisions say how the record reads the rows.]
 - [x] An output access with offsets may leave addresses no point writes, as Example 1's boundary does: for an array updated in place they keep their input value and remain outputs, never stored; for a fresh array decide between refusing the declaration and counting such an address as written once, and test it. (Left by 03, which accepts the declaration and whose replay refuses at the end.)
 - [x] A statement that reads its own in-place array through another access, LU's shape, is accepted today and charged version 0 only at its unwritten addresses, its other reads being taken as completed versions. Settle with the reads what such a statement reads at version 0 and re-check `compulsory` on LU's and Cholesky's declarations against replay. On such a declaration `analyze_io` raises today (`fallback` and `candidate()` with an out-of-order read) where the spec says never an exception; make it answer the floor with a reason until the reads make the statement order legal.
 - [x] Every existing test passes unchanged; the three module commands print the same numbers.
+
+## Reading of the pin before implementation, 2026-12-29
+
+Two fresh read-only reviewers read the pinned estimator's SSA dimensions and versions, one against
+the paper's §3, §4.2–4.3, §5.1–5.2 and §7, one against the smell baseline alone; the probes they ran
+are named where a fact is executed. The full reports went to the main agent; this holds what the
+decisions cite. **It was taken beside the completion of the implementation, not before its start:**
+the first implementation round began on the night of 2026-12-28 without it recorded, and the
+interface it found follows the spec's decisions and 04's reading, which nothing below changed.
+
+**Scope.** `soap.py:36-60, 104, 140-142, 470-531, 534-674, 680-729, 838-886`; `sdg.py:329-455,
+588-635, 726-788, 793-916, 923-960`; `utils.py:188-217, 375-400, 430-441`; the pin's own
+`tests/transformations/soap/polybench_results_test.py`. The probes built each statement as one
+tasklet with `add_mapped_tasklet`, the helper `sdfg_gen` uses (`einsum_to_sdfg.py:220`), from a
+directory outside the repository, since `SDG.from_SDFG` writes `tmp.sdfg` (`sdg.py:145`) and
+`plot_SDG` writes `SDG.dot` (`:976-978`).
+
+**SSA dimensions as data.**
+
+- *Keep:* the per-access slot and `reductionRanges` (`soap.py:140`), the streaming axis, for B1 as
+  in 04.
+- *Replace* the slot's content, as 04 replaced its inference: `ssa_dim` is a list of loop-range
+  triples copied by reference (`sdg.py:951`, `soap.py:877`, `:886`), where the paper's version
+  dimension is an array axis offset by one between the read and the write (§5.2, Example 5, p. 8).
+  `OutputArrayParams` declares `ssa_dim` twice and `offsets` as a tuple and then as a set
+  (`soap.py:57-60`); both classes are unhashable.
+- *Adapt by adding what it omits:* the paper's offset is between the read and the write; the pin
+  stores the write's `offsets=(0,1)` and never merges it (`:624-632`, commented out). Executed on
+  Example 1 as one map over `t, i`: the pin's data is `i + 2t`; by property (7) the translations of
+  `ϕ0 ∪ ϕA` are `[0,1], [-1,0], [0,0], [1,0]`, Definition 3 gives `|t̂ⁱ| = 2` and `|t̂ᵗ| = 1`, (4) is
+  `ab + a + 2b − 2` and Corollary 1's (6) is `a + 2b − 2`, so with B's `a` the paper's data is
+  `2i + 2t − 2`. This is 04's finding, located in (7) and §4.3.
+
+**A statement that reads the array it writes.**
+
+- *Replace* `_get_SSA_dim` (04), adding: `preliminary_check` is never passed (`sdg.py:391-395`,
+  `:417`), so two of its disjuncts are dead; `hasattr(sdg_scope, 'inntermost_ranges')` (`:942`) is
+  a typo for the attribute set at `:172`, `:203`, `:311` and is always false (executed), so the guard
+  is `len(memlet_iter_vars) == 0`; the answer is asked twice (`:391-393`); and the seed dependence
+  04 executed comes from two set differences taken in hash order (`:950-952`, `:957-958`), of which
+  `calculate_dominator_size` keeps the first (`:636-642`).
+- *Executed:* LU's nest as one map gives the read and the write of `A[i,j]` `ssa_dim=['k']` and
+  `A[i,k]`, `A[k,j]` `[]`, with data `i*j + i*k + j*k`; as one entry node per loop it gives `[]` and
+  the same data through the `sym_reduction` branch (`soap.py:580-586`) meant for subgraphs;
+  Example 1's accesses all get `[]`. The paper decides by the domain, "a unique version … of each
+  element of A with a corresponding iteration of the k loop" (Example 5), which is our chain:
+  decided on the declaration, never on the nest's spelling.
+- *Adopt:* `soap.py:661-667` is (4) then (6); `t.append({0,1})` on the first SSA dimension
+  (`:636-637`) is Example 5's offset; the `SSAing` test (`:618-619`) is §5.2's `ϕ0 = ϕ1`; the
+  `sym_reduction` test is Definition 6's self-edge rule (p. 9), which is A7's.
+- *Adopt the number, adapt the premise:* LU's `i*j + i*k + j*k` is the paper's St3, (6) on A1 being
+  `ijk − ij(k−1) = ij`, with `ik` and `jk` for A2 and A3; but Example 4 derives the disjointness of
+  the three accesses "by the analysis of iteration variables' domains" (p. 8), where the pin assumes
+  it (`soap.py:855-857`). The check is A5's.
+- *Replace:* `calculate_dominator_size` is 141 lines with six responsibilities and a flag set three
+  conditionals deep and read 46 lines on (`:604`, `:620`, `:666`); `strip_array_versions` is never
+  passed, and reviving it changes the answer (executed: `i*j + i*k` against `i*j + i`) and turns
+  `__tmp3` into `_`; `simplify_dom_size` drops the `−1` (04).
+
+**Versions.**
+
+- *Replace* the counter (`sdg.py:594-607`): it names the statement's output `A_1` and its input
+  `A_0`, one version per statement pass, the SDG self-edge split in two (p. 9, "one vertex
+  encapsulates all versions of all array elements"), where the glossary's version is per update, and
+  `chain` and `producer(word, step)` are the paper's per-element, per-iteration versions of
+  Example 5. For LU's A1 the two coincide: each element is written once per `k`, the chain is
+  `k = 0..min(i,j)−1` in loop order, and version `v` is the `v`-th update. The paper assumes that
+  write-once premise; `chain_length` counts it.
+- *Replace* `eq_accesses` (`utils.py:433-441`), which answers true for `'i'` against `'j'`
+  (executed) where §5.2 asks exact equality: conservative at `soap.py:865-867` and unsound at
+  `sdg.py:935`.
+- *Keep* the registration condition (`sdg.py:752`, `:781`) as a check, as 04 did: an output indexing
+  every axis of its scope has no loop to version along, Example 5's premise in negative form;
+  `chain_length ≤ 1` says it from the domain.
+
+**What the paper states, and where it is silent.**
+
+- Property (7) (p. 4) covers Example 1's four accesses and LU's `A[i,j]`; LU's `A[i,k]` and
+  `A[k,j]` are §5.1's, removed from the output array, so `same_statement_reads` lists for LU what
+  the projection eliminates: bookkeeping, not a difference of model.
+- A producer after its reader: the paper states nothing. Its (6)–(7) are syntactic and admit a
+  stencil reading `A[i,t+2]`; its analysis presupposes an acyclic CDAG (§2.1; p. 9; §4.5, "we ignore
+  loop-carried dependencies"). The pin accepts the forward stencil with data `2i + 2t` and no
+  warning (executed). Our refusal is that premise made explicit.
+- Which update a read through another access sees: the paper versions only `ϕ0 = ϕ1` and says
+  nothing of A2's, A3's or the stencil's producer; `_earlier_update` states it and is consistent
+  with `E = {(u,v) : u = Aj[ϕj,k(ψ)], v = ψ}` (p. 4).
+- The floor and Corollary 1 are different accounts with one premise: version 0 is an input vertex
+  (§2.1), never computed, charged once. The paper has no compulsory floor; (6) is a per-phase box
+  count over versions.
+- Table 2's rows are the whole kernels as multi-statement SOAP at leading order (§7, p. 10); their
+  terms are the update statements' because the divisions vanish at leading order; the paper prints
+  no cholesky statement.
+
+**Hazards recorded and not reproduced:** bare `except` at `soap.py:242, 321, 1123, 1147`,
+`utils.py:103, 130, 158`, `sdg.py:852, 855, 979`; `quit()` on a solver's error at
+`soap.py:225-230`, `:1164`, `:1166` and `exit()` at `:463`; `strategy` assigned three times
+(`:350-352`) and switched on a string (`:365-388`); modes compared as strings at
+`:205, 296, 345, 354`; fifty-two breakpoint stubs.
+
+**Not settled:** whether §5.1's split is sound for A2 and A3 vertices computed inside a phase
+(reading only; the restatement's "the CDAG is unchanged" is its gloss); what the pin's subgraph
+search merged for lu, ludcmp and cholesky, whose SDFGs are not in the checkout; the WCR path's
+Subset in `ssa_dim` (`sdg.py:381`), not executed; the pin's solver replies for these statements.
 
 ## Decisions taken before implementation
 
