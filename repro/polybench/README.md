@@ -19,8 +19,9 @@ source is cited, never redistributed from here. The author's page,
 whose kernels differ: the `CHANGELOG` records that 4.1 removed two statements
 from `cholesky` and that 4.2 fixed `syr2k`, which did twice the work, so the
 rows are read from this release and not from the pin's port of an older one.
-The 4.2.1 `cholesky` is the dot-product form in three statements, a division
-and a square root among them, with no column update.
+The 4.2.1 `cholesky` is the dot-product form, four assignments in three
+nested loops (two reductions, a division and a square root), with no column
+update.
 
 **Read on 2026-12-29 before pinning.** Every tracked file is text (C, Perl,
 shell, plain) but the PDF; no tracked file is executable; the kernels call no

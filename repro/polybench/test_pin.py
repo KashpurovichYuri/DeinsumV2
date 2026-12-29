@@ -9,7 +9,7 @@ REMOTE = "https://github.com/MatthiasJReisinger/PolyBenchC-4.2.1.git"
 
 
 class PinTests(unittest.TestCase):
-    def test_the_pin_is_a_commit_that_the_bootstrap_fetches_from_the_mirror(self):
+    def test_the_pin_is_a_full_sha_and_the_script_and_the_readme_name_the_mirror(self):
         # The pin is a full SHA and the script fetches exactly it from the mirror the README names.
         pin = (HERE / "PIN").read_text().strip()
         self.assertRegex(pin, r"^[0-9a-f]{40}$")
