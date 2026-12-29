@@ -8,7 +8,7 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
-    candidate_orders, cholesky, example_one, fusion, gemm, lu,
+    box_updates, candidate_orders, cholesky, example_one, fusion, gemm, lu,
     mttkrp, recompute_x_in_box, replay, trace_in_statement_order,
 )
 from papers.notes.control_declarations import four_axis, ritj
@@ -1173,6 +1173,33 @@ class InPlaceUpdateTests(unittest.TestCase):
                 self.assertIn("Compulsory floor 14: read the addresses of each input that a read names before any update "
                               "overwrites them once (I 4 words, O 1 of 5 words) and store each written address of each final "
                               "output once (P 5 words, O 4 of 5 words).", report.groups[2].explanation)
+
+    def test_a_box_of_an_output_written_at_an_offset_runs_only_the_written_addresses(self):
+        # O[j+1] += Σᵢ A[i]·A[j] in place on the input O of four words: O[0] keeps its input value and no update writes it. A box
+        # over j once took the loop's coordinates for the output's words, so it asked for the update of O[0] and raised at every
+        # capacity from three words up, where the statement order replays the floor. The box's words are the output access's,
+        # O[j+1] at j in the box. Each A[i] is touched at step i alone, so a box of j by 1 holds A[j], A[i] and O[j+1], three
+        # words, and moves 15, A read again in each box; by 2, five words and 12; the whole statement's nine transfers in six
+        # words, the floor: A read 3, O[1..3] read at their first step and stored. Below three words the update cannot fit.
+        shifted = Statement(Access("A", "i"), Access("A", "j"), Access("O", "j", offsets=(1,)), "i")
+        p = Program({"i": 3, "j": 3}, [shifted], ("O",), in_place=("O",), shapes={"O": (4,)})
+        self.assertEqual((p.compulsory, p.written("O"), p.total_words), (9, (range(1, 4),), 7))
+        self.assertEqual([q.indices for q in box_updates(p, "O", {"j": range(2)})], [(i, j) for i in range(3) for j in range(2)])
+        for capacity, label, cost in ((3, "O in boxes of j by 1", (15, 3, 9)), (4, "O in boxes of j by 1", (15, 3, 9)),
+                                      (5, "O in boxes of j by 2", (12, 5, 9)), (6, "statement order, store and release", (9, 6, 9)),
+                                      (7, "statement order, store and release", (9, 6, 9))):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(p, capacity)
+                self.assertEqual((report.lower_bound, report.certificate.claimed), (9, "compulsory floor"))
+                chosen = report.candidate()
+                self.assertEqual((chosen.order.label, chosen.counted.cost), (label, cost))
+                run = replay(p, {"A": [1, 2, 3], "O": [7, 0, 0, 0]}, capacity, report.candidate_trace(), report.recomputation)
+                self.assertEqual((run.outputs, run.cost), ({"O": [7, 6, 12, 18]}, cost))
+        for capacity in (1, 2):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(p, capacity)
+                self.assertEqual((report.lower_bound, report.fallback.counted.peak, report.candidate()), (9, 6, Infeasible(
+                    Point("O", (0, 1)), (Word("A", (0,)), Word("A", (1,)), Word("O", (2,))))))
 
 
 class SameStatementReadTests(unittest.TestCase):

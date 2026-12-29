@@ -213,6 +213,10 @@ def box_updates(
     (``BoxOrder.reduction_sides``). Over a ruled domain each address's chain
     has its own length, so a step is taken only at the addresses whose chain
     reaches it: the order visits exactly the domain's points, each once.
+    The box's words are the addresses the output access writes at the box's
+    coordinates, its offsets added, so an output written at an offset, as
+    an array updated in place through ``O[j+1]``, has a box visit the
+    updates inside it and never an address no update writes.
     Only points are yielded: pass them to ``emit_moves_for_grouped_updates``
     for the moves.
 
@@ -225,6 +229,10 @@ def box_updates(
     >>> p = Program({"i": 3, "j": 2, "k": 3}, [trmm], ("C",))
     >>> [q.indices for q in box_updates(p, "C", {"i": range(3), "j": range(2)})]  # Step by step, C[i,j] takes i+1 of them.
     [(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (2, 0, 0), (2, 1, 0), (1, 0, 1), (1, 1, 1), (2, 0, 1), (2, 1, 1), (2, 0, 2), (2, 1, 2)]
+    >>> shifted = Statement(Access("A", "i"), Access("A", "j"), Access("O", "j", offsets=(1,)), "i")
+    >>> p = Program({"i": 3, "j": 3}, [shifted], ("O",), in_place=("O",), shapes={"O": (4,)})  # O[j+1] += A[i]·A[j]; O[0] is written by none.
+    >>> [(q.indices, p.words(q)[-1].indices) for q in box_updates(p, "O", {"j": range(2)})]
+    [((0, 0), (1,)), ((0, 1), (2,)), ((1, 0), (1,)), ((1, 1), (2,)), ((2, 0), (1,)), ((2, 1), (2,))]
     """
     statement = program.statement(name)
     free = list(program.free_axes(name))
@@ -234,8 +242,7 @@ def box_updates(
     if sorted(order) != sorted(free):
         raise ValueError(f"expected a permutation of the free axes {''.join(free)!r} of {name}")
     indices = [tuple(_inside(box[axis], program.extents[axis], axis)) for axis in order]
-    words = [Word(name, tuple(coordinates[axis] for axis in statement.output.axes))
-             for values in product(*indices) for coordinates in [dict(zip(order, values, strict=True))]]
+    words = [Word(name, statement.output.coordinates(values, order)) for values in product(*indices)]
     ruled = bool(statement.bounds)
     for step in range(_longest_chain(program, name)) if steps is None else steps:
         for word in words:
