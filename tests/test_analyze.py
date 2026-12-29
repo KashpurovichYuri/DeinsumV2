@@ -832,19 +832,19 @@ class AnalyzeIoTests(unittest.TestCase):
     def test_a_group_all_of_whose_accesses_are_its_own_intermediate_states_no_data(self):
         # x[i] = x[i]·x[i] from the free zero, then y[i] = x[i] + x[i]: no array is read from slow memory, and the group of both
         # makes and reads x inside it, no member reducing, so the pinned pass has no entry to sum for it. The reference once
-        # raised on the empty maximum of its recorded data; it now states no data for the group, as it does for a scalar output,
-        # with nothing recorded, and the report says so. Each statement alone is read as before, and the candidate replays y = 0.
+        # raised on the empty maximum of its recorded data; it now records nothing for the group and says the pass may state
+        # no data for it, as it does for a scalar output, and the report's explanation carries the phrases that say so. Each
+        # statement alone is read as before, and the candidate replays y = 0.
         square = Statement(output=Access("x", "i"), operands=(Access("x", "i"), Access("x", "i")), reduction="", function=lambda a, b: a * b)
         double = Statement(output=Access("y", "i"), operands=(Access("x", "i"),), reduction="", function=lambda a: a + a)
         p = Program({"i": 3}, [square, double], ("y",))
         report = analyze_io(p, capacity=2)
         self.assertEqual([group.statements for group in report.groups], [("x",), ("y",), ("x", "y")])
-        self.assertEqual([(r.required_data, r.recorded_data, r.beyond) for r in report.soap_reference],
-                         [("i + i + i", "i", None), ("i + i", "i", None),
-                          ("i", "0", "the pinned pass states no data for a group whose every access is to an intermediate it makes and reads inside")])
-        self.assertIn("Data i counts every projection outside the group; the pinned code's degree rule on it keeps 0, dropping i for y; "
-                      "the pinned pass states no data for a group whose every access is to an intermediate it makes and reads inside.",
-                      report.groups[2].explanation)
+        self.assertEqual([(r.required_data, r.recorded_data) for r in report.soap_reference], [("i + i + i", "i"), ("i + i", "i"), ("i", "0")])
+        self.assertEqual(report.soap_reference[2].beyond, "the pinned pass has no entry to sum for a group whose every access is to an intermediate it "
+                                                          "makes and reads inside, so it may state no data for it")
+        for phrase in ("Data i counts every projection outside the group", "keeps 0", "dropping i for y", "no entry to sum", "may state no data"):
+            self.assertIn(phrase, report.groups[2].explanation)
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.compulsory), (3, "compulsory floor", 3))
         self.assertEqual(replay(p, {}, 2, report.candidate_trace(), report.recomputation).outputs, {"y": [0, 0, 0]})
 
@@ -1022,48 +1022,108 @@ class AnalyzeIoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity"):
             analyze_io(weighted, capacity=-1)
 
-    def test_where_no_trace_fits_the_report_claims_the_floor_and_names_the_evidence(self):
+    def test_where_an_update_cannot_fit_the_report_claims_the_floor_from_construction_naming_the_update(self):
         # GEMM 2^3 at one and two words: the update C[0,0,0] needs A[0,0], B[0,0] and C[0,0], so no legal trace exists, and
-        # the report claimed its phase count, 21 then 14, above the floor of 12. It claims the floor, and the certificate
-        # names the update as the evidence, the outcome candidate() gives. The phase counts stay on the certificate for the
-        # capacities where a trace exists: at three words a one-word box fits and the report answers as before. At the
-        # boundary where a count stands above the floor, GEMM 3^3 claims 27 below its update's three words and 39, its phase
-        # count, from three words, where its first trace fits. LU at N = 5 from three to sixteen words: no order of the
-        # family fits and none is proved impossible, so the certificate claims the floor throughout and, once the candidates
-        # are counted, names the miss of least peak, 17 words; counting the fallback alone proves nothing.
+        # the report once claimed its phase count, 21 then 14, above the floor of 12. The declaration alone shows it, so the
+        # floor is claimed from construction, before any candidate is counted, and the certificate names the update, the
+        # outcome candidate() gives. The phase counts stay on bounds, the counts' certificate, as bounds for the capacities
+        # where a trace exists: at three words a one-word box fits and the report answers as before. GEMM 3^3 claims 27 below
+        # its update's three words and 39, its phase count, from three words, where its first trace fits.
         update = Infeasible(Point("C", (0, 0, 0)), (Word("A", (0, 0)), Word("B", (0, 0)), Word("C", (0, 0))))
         for capacity, term in ((1, 21), (2, 14)):
             with self.subTest(capacity=capacity):
                 report = analyze_io(gemm(2, 2, 2), capacity)
-                self.assertEqual(report.certificate.groups[0].counts[0].term, term)  # The count is kept, claimed no more.
-                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.candidate()),
-                                 (12, "compulsory floor", update, update))
-                self.assertIn("Selected lower bound: 12 transfers (compulsory floor); regime: compulsory traffic at this capacity "
-                              f"(S={capacity}).", report.certificate.explanation)
-                self.assertIn(f"No legal trace exists at {capacity} word{'s' if capacity > 1 else ''}: the update C[0,0,0] needs "
-                              "A[0,0], B[0,0], C[0,0]: 3 words.", report.certificate.explanation)
-                self.assertIn(f"The largest applicable capacity term is {term} transfers at X=4 (phase count of C), a bound for "
-                              "the capacities where a trace exists.", report.certificate.explanation)
+                self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.certificate.compulsory),
+                                 (12, "compulsory floor", update, 12))
+                self.assertEqual((report.bounds.lower_bound, report.bounds.claimed, report.bounds.no_trace), (term, "phase count of C", None))
+                self.assertEqual(report.candidate(), update)
+                for phrase in (f"Selected lower bound: 12 transfers (compulsory floor); regime: compulsory traffic at this capacity (S={capacity}).",
+                               f"No legal trace exists at {capacity} word{'s' if capacity > 1 else ''}: the update C[0,0,0] needs A[0,0], B[0,0], "
+                               "C[0,0]: 3 words.", f"The largest applicable capacity term is {term} transfers at X=4 (phase count of C), a bound for "
+                               "the capacities where a trace exists."):
+                    self.assertIn(phrase, report.certificate.explanation)
+                # The count stays the bound of a strategy's traces, beside the report's claim, and the strategy's never moves.
+                self.assertEqual((report.strategies[0].certificate.claimed, report.strategies[0].lower_bound, report.strategies[0].certificate.no_trace),
+                                 ("phase count of C", term, None))
         report = analyze_io(gemm(2, 2, 2), capacity=3)
-        self.assertEqual((report.lower_bound, report.certificate.no_trace, type(report.candidate()).__name__), (12, None, "Candidate"))
-        # Below three words GEMM 3^3 claims its floor; from three, where its first trace fits, its phase count again.
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, type(report.candidate()).__name__),
+                         (12, "compulsory floor", None, "Candidate"))
         below = analyze_io(gemm(3, 3, 3), capacity=2)
         self.assertEqual((below.lower_bound, below.certificate.claimed, below.certificate.no_trace), (27, "compulsory floor", update))
-        self.assertEqual((analyze_io(gemm(3, 3, 3), capacity=3).lower_bound, analyze_io(gemm(3, 3, 3), capacity=3).certificate.claimed,
-                          analyze_io(gemm(3, 3, 3), capacity=3).certificate.no_trace), (39, "phase count of C", None))
-        # The count stays the bound of a strategy's traces, beside the report's claim.
-        self.assertEqual((below.bounds.claimed, below.bounds.lower_bound, below.strategies[0].certificate), ("phase count of C", below.strategies[0].lower_bound, below.bounds))
-        self.assertGreater(below.strategies[0].lower_bound, 27)
+        self.assertEqual((below.bounds.lower_bound, below.bounds.claimed), (52, "phase count of C"))
+        at = analyze_io(gemm(3, 3, 3), capacity=3)
+        self.assertEqual((at.lower_bound, at.certificate.claimed, at.certificate.no_trace, type(at.candidate()).__name__), (39, "phase count of C", None, "Candidate"))
+
+    def test_where_no_order_of_the_family_fits_the_report_claims_the_floor_once_the_candidates_are_counted(self):
+        # LU at N = 5 in five words: the declaration shows nothing, every update fitting in three words, and no order of the
+        # family fits, none being proved impossible. Until the candidates are counted the certificate is the counts', here the
+        # floor, with no evidence named; once candidate() has counted every strategy, the floor is claimed with the miss of
+        # least peak, 17 words, as the evidence, and bounds, the counts' certificate, names none. From three to sixteen words
+        # the same; from seventeen a candidate fits and no evidence is named. The least peak is read off the misses, not
+        # recomputed: two orders, 17 and 17.
         report = analyze_io(lu(5), capacity=5)
         self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, type(report.fallback).__name__),
                          (40, "compulsory floor", None, "Miss"))
         outcome = report.candidate()
-        least = min(outcome.misses, key=lambda miss: miss.counted.peak)
-        self.assertEqual((len(outcome.misses), least.counted.peak, least.order.label), (2, 17, "statement order, store and release"))
-        self.assertIs(report.certificate.no_trace, least)
-        self.assertIn("No trace of the report's family fits 5 words: the smallest peak its 2 orders reach is 17 words, in statement "
-                      "order, store and release; this proves nothing of a trace outside the family.", report.certificate.explanation)
-        self.assertEqual(report.bounds.no_trace, None)
+        self.assertIsInstance(outcome, NoFit)
+        self.assertEqual([(miss.order.label, miss.counted.peak) for miss in outcome.misses], [("statement order, store and release", 17), ("statement order, retain intermediates", 17)])
+        self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace.order.label, report.certificate.no_trace.counted.peak),
+                         (40, "compulsory floor", "statement order, store and release", 17))
+        for phrase in ("No trace of the report's family fits 5 words: the smallest peak its 2 orders reach is 17 words, in statement order, "
+                       "store and release; this proves nothing of a trace outside the family.", "No evaluated phase count covers every trace under this rule."):
+            self.assertIn(phrase, report.certificate.explanation)
+        self.assertEqual((report.bounds.no_trace, report.bounds.lower_bound), (None, 40))
+        for capacity, kind in ((3, "NoFit"), (16, "NoFit"), (17, "Candidate")):
+            with self.subTest(capacity=capacity):
+                report = analyze_io(lu(5), capacity)
+                self.assertEqual(type(report.candidate()).__name__, kind)
+                self.assertEqual(report.lower_bound, 40)
+                self.assertEqual(type(report.certificate.no_trace).__name__, {"NoFit": "Miss", "Candidate": "NoneType"}[kind])
+
+    def test_the_same_report_answers_the_counts_before_the_candidates_are_counted_and_the_floor_after(self):
+        # The band between the widest update and the least peak, where feasibility is a fact about the family's orders and
+        # no lemma the spec states fixes it at construction: C += A·B with C a final output, beside LU's update on D in
+        # place reading C over i, j > k in the nest kij, at N = 5. The floor is 111, the widest update three words, and no
+        # order of the family's eighteen fits below fifteen. At three, four and five words C's phase count, 186, 124 and
+        # 112, stands above the floor, D's count not being derived: before the counting the report answers the counts, naming
+        # no evidence; candidate("reuse"), a named strategy, answers NoFit and leaves the evidence unset, since only the
+        # family's exhaustion proves that nothing fits; after candidate() has counted every strategy the report answers the
+        # floor with the miss of least peak as evidence, bounds keeping the counts. Both rules answer alike, there being no
+        # intermediate. Below three words the declaration alone shows that nothing runs, and from fifteen a candidate fits.
+        # A4 will derive counts for LU-like statements, where today "no count" hides the band: it inherits this boundary.
+        product = Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k")
+        update = Statement(Access("C", "ik"), Access("D", "kj"), Access("D", "ij"), "k", order="kij", bounds={"i": ("k+1", "I"), "j": ("k+1", "J")})
+        p = Program({"i": 5, "j": 5, "k": 5}, [product, update], ("C", "D"), in_place=("D",))
+        self.assertEqual((p.compulsory, len(p.update_with_most_words("D")[1]), p.update_with_most_words("D")[0]), (111, 3, Point("D", (0, 1, 1))))
+        for rule in (True, False):
+            for capacity, term in ((3, 186), (4, 124), (5, 112)):
+                with self.subTest(rule=rule, capacity=capacity):
+                    report = analyze_io(p, capacity, recomputation=rule)
+                    self.assertEqual(dict(report.recomputation), {})
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.bounds.lower_bound), (term, "phase count of C", None, term))
+                    self.assertIsInstance(report.candidate("reuse"), NoFit)
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace), (term, "phase count of C", None))
+                    outcome = report.candidate()
+                    self.assertIsInstance(outcome, NoFit)
+                    self.assertEqual((len(outcome.misses), sorted(miss.counted.peak for miss in outcome.misses)[:2], max(m.counted.peak for m in outcome.misses)), (18, [15, 15], 37))
+                    self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace.order.label, report.certificate.no_trace.counted.peak),
+                                     (111, "compulsory floor", "C in boxes of i by 1, j by 1", 15))
+                    self.assertEqual((report.bounds.lower_bound, report.bounds.claimed, report.bounds.no_trace), (term, "phase count of C", None))
+                    for phrase in (f"No trace of the report's family fits {capacity} words: the smallest peak its 18 orders reach is 15 words, in C in "
+                                   "boxes of i by 1, j by 1; this proves nothing of a trace outside the family.",
+                                   f"The largest applicable capacity term is {term} transfers at X=", "(phase count of C), a bound for the capacities where a trace exists."):
+                        self.assertIn(phrase, report.certificate.explanation)
+            report = analyze_io(p, 2, recomputation=rule)
+            self.assertEqual((report.lower_bound, report.certificate.claimed, type(report.certificate.no_trace).__name__, type(report.candidate()).__name__),
+                             (111, "compulsory floor", "Infeasible", "Infeasible"))
+            # From six to fourteen the counts are at or below the floor, 66 at fourteen: the number stays 111 and only the evidence moves.
+            report = analyze_io(p, 14, recomputation=rule)
+            self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, report.bounds.lower_bound), (111, "compulsory floor", None, 111))
+            self.assertIsInstance(report.candidate(), NoFit)
+            self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace.counted.peak), (111, "compulsory floor", 15))
+            report = analyze_io(p, 15, recomputation=rule)
+            self.assertEqual((report.lower_bound, report.certificate.claimed, report.certificate.no_trace, type(report.candidate()).__name__),
+                             (111, "compulsory floor", None, "Candidate"))
 
     def test_renaming_and_permuting_change_no_result(self):
         renamed = Program({"a": 2, "b": 3}, (
@@ -1156,7 +1216,7 @@ class GeneralStatementTests(unittest.TestCase):
         # unread. A supplied box makes each word of x once before its first reader, so a word no point reads was never made
         # and the order left the program unfinished, raising at every capacity from three up where the rectangular analogue
         # answers a Candidate. Every prescribed update must execute: the supply's statement now runs in its own place for the
-        # words no update reads, made and dropped unstored, and the boxes make the rest, a read word again in each box that
+        # words no other statement reads, made and dropped unstored, and the boxes make the rest, a read word again in each box that
         # reads it. Each candidate replays to its counts, which finishes only once every chain reached its final version, and
         # gives the triangular products.
         copy = Statement(output=Access("x", "ik"), operands=(Access("A", "ik"),), reduction="", function=lambda a: a)
@@ -1178,9 +1238,12 @@ class GeneralStatementTests(unittest.TestCase):
                 self.assertGreaterEqual(chosen.counted.updates, 27)  # Replay's finish check: every chain reached its final version.
                 run = replay(p, data, capacity, report.candidate_trace(), report.recomputation)
                 self.assertEqual((run.outputs, run.cost), (expected, chosen.counted.cost))
+
+    def test_a_supply_that_lists_its_output_counts_no_reader_of_its_own_and_runs_in_its_own_place(self):
         # A supply whose statement lists its output and whose reader has no point, its domain cut away by the extent: the listed
-        # output's read is the chain's own, not a consumer's, so every word of x is made in x's own place and the empty boxes
-        # make nothing. Found by the report's census; the candidate replays, y keeping its input value.
+        # output's read is the chain's own, not a consumer's, so readers_of counts x's own statement alone and every word of x
+        # is made in x's own place, the empty boxes making nothing. Found by the report's census; the candidate replays, y
+        # keeping its input value: two updates, one transfer, the supplied order running x twice and y never.
         listed = Statement(output=Access("x", ""), operands=(Access("a", ""), Access("x", "")), reduction="i", function=lambda a, previous: previous + a)
         nobody = Statement(output=Access("y", "j"), operands=(Access("x", ""), Access("y", "j")), reduction="i", function=lambda s, previous: previous + s,
                            bounds={"j": (1, "J+1")})
