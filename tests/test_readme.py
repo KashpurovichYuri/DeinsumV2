@@ -1,15 +1,18 @@
-"""Execute the worked example published in the README so it cannot drift from the package."""
+"""Execute worked examples in the README and its SOAP Table 2 review."""
 
+from importlib.util import find_spec
 from pathlib import Path
 import unittest
 
-README = Path(__file__).resolve().parent.parent / "README.md"
+ROOT = Path(__file__).resolve().parent.parent
+README = ROOT / "README.md"
+REVIEW = ROOT / "papers" / "notes" / "soap-table2.md"
 
 
-def python_block(section_heading):
-    """Extract the first Python code block that follows a README heading."""
-    text = README.read_text().split(section_heading, 1)[1]
-    return text.split("```python", 1)[1].split("```", 1)[0]
+def python_block(section_heading, path=README):
+    """Extract the first Python block within a named section."""
+    section = path.read_text(encoding="utf-8").split(section_heading, 1)[1].split("\n##", 1)[0]
+    return section.split("```python", 1)[1].split("```", 1)[0]
 
 
 class ReadmeExampleTests(unittest.TestCase):
@@ -22,3 +25,17 @@ class ReadmeExampleTests(unittest.TestCase):
         block = python_block("## Analyze a declaration")
         self.assertIn("assert 12 <= report.lower_bound <= run.traffic", block)
         exec(compile(block, str(README), "exec"), {})
+
+    def test_replay_and_graph_examples_run_as_printed(self):
+        for path, heading in (
+            (README, "### Compare a bound with a schedule"),
+            (README, "### Replay LU and a time stencil"),
+            (REVIEW, "### Check the 3MM graph"),
+        ):
+            with self.subTest(section=heading):
+                exec(compile(python_block(heading, path), str(path), "exec"), {})
+
+    @unittest.skipUnless(find_spec("sympy"), "The optional symbolic worksheet uses SymPy")
+    def test_symbolic_worksheet_derives_the_three_expressions(self):
+        block = python_block("## Derive three continuous terms", REVIEW)
+        exec(compile(block, str(REVIEW), "exec"), {})
