@@ -193,7 +193,7 @@ def domain_volume(program, name, dimensions):
             if prior not in axes or len(prior) != 1 or not prior.islower() or prior == axis:
                 return None
             edges.append((prior, axis, int(lower.endswith("+1"))))
-        if not (axis.islower() and upper == axis.upper()):
+        if not (isinstance(upper, str) and len(upper) == 1 and upper.isupper() and upper.lower() == axis):
             if not isinstance(upper, str):
                 return None
             prior = upper.removesuffix("+1")

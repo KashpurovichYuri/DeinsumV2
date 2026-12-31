@@ -152,6 +152,10 @@ class SymbolicTests(unittest.TestCase):
         p = Program({"i": 5, "I": 3}, [Statement(Access("A", "iI"), Access("B", "I"), Access("C", "i"), "I",
                                                  bounds={"I": (0, "I")})], ("C",))
         self.assertIsNone(analyze_symbolic(p).volumes[0].work)
+        # Dotless ı uppercases to I, but the parser reads I as extent i.
+        p = Program({"i": 5, "ı": 3}, [Statement(Access("A", "iı"), Access("B", "ı"), Access("C", "i"), "ı",
+                                                 bounds={"ı": (0, "I")})], ("C",))
+        self.assertIsNone(analyze_symbolic(p).volumes[0].work)
 
     def test_finite_certificate_refuses_invalid_reconstruction(self):
         vector = Program({"i": 3}, [Statement(Access("A","i"),Access("B","i"),Access("C","i"),"")], ("C",))
