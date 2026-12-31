@@ -7,7 +7,7 @@ import unittest
 
 from deinsum import (
     Access, BoxOrder, BoxSequence, Candidate, ImageSize, Infeasible, Miss, Move, Point, Program, Replay, Word, analyze_io, cholesky, deinsum_chain,
-    example_one, fixed_tap_filter, gemm, lu, replay, ri_tk, right_looking_cholesky, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk,
+    example_one, fixed_tap_filter, gemm, lu, polybench_three_mm, replay, ri_tk, right_looking_cholesky, short_inner, st1, symbolic_graph, symmetrized_product, symm, syrk,
     three_mm, three_tap_filter, trace_in_statement_order, triangular_sum, triangular_syrk, trmm, two_mm, uneven_split,
 )
 from tests.declarations import entries, triangular_product
@@ -96,6 +96,17 @@ class ThreeMMTests(unittest.TestCase):
         self.assertEqual([p.work_of(name) for name in "XYC"], [2 * 4 * 3, 2 * 5 * 4, 2 * 7 * 5])
         # The floor is inputs plus outputs: A 6, B 12, D 20 and E 35 read once, C 14 stored once.
         self.assertEqual(p.compulsory, 6 + 12 + 20 + 35 + 14)
+
+    def test_polybench_three_mm_has_two_independent_producers_and_replays(self):
+        p = polybench_three_mm(2, 3, 2, 4, 3)
+        A, B, D, E = entries((2, 3), 1), entries((3, 2), 2), entries((2, 4), 3), entries((4, 3), 4)
+        self.assertEqual([p.work_of(name) for name in "XYC"], [12, 24, 12])
+        self.assertEqual(three_mm(2, 3, 2, 4, 3).work, 52)
+        self.assertEqual(p.sources(p.point("C", i=1, m=2, k=1))[:2],
+                         (p.point("X", i=1, k=1, j=2), p.point("Y", k=1, m=2, l=3)))
+        expected = {"C": matmul(matmul(A, B), matmul(D, E))}
+        run = replay(p, dict(A=A, B=B, D=D, E=E), p.total_words, trace_in_statement_order(p))
+        self.assertEqual(run, Replay(expected, reads=32, writes=6, peak=21, updates=48))
 
     def test_statement_order_replays_three_mm_and_moves_what_the_emitter_holds(self):
         p = three_mm(2, 3, 4, 5, 7)
@@ -329,7 +340,7 @@ class ControlTests(unittest.TestCase):
 
     def test_three_mm_syrk_and_symm_have_no_record_and_declare_the_standard_nests(self):
         # The reproduction kept a record of six examples, none of them 3MM, SYRK or SYMM. Each is declared on its
-        # standard path, 3MM the three products PolyBench chains, SYRK the square of one matrix and SYMM the dense
+        # standard path, 3MM the left-associated chain control, SYRK the square of one matrix and SYMM the dense
         # symmetric product, and each reducing statement nests its free axes outermost and its reduction innermost, the
         # nest PolyBench writes.
         for control in ("3mm", "syrk", "symm"):
@@ -583,7 +594,7 @@ class CholeskyTests(unittest.TestCase):
         # PolyBench/C 4.2.1's cholesky without its division, its diagonal and its square root: A[i][j] -= Σ_{k<j} A[i,k]·A[j,k]
         # for j < i, nested i, j, k, in place. Ten points at N = 5, the columns j >= 1 of rows 2 to 4 taking 1, 3 and 6; the
         # chains end at column i - 1, so column 0 and the diagonal are never written and keep their input value. Each read
-        # names the last step of its address's chain, (i, k, j-1) for A[i,k] and (j, k, j-1) for A[j,k] at k >= 1, and the
+        # names the last step of its address's chain, (i, k, k-1) for A[i,k] and (j, k, k-1) for A[j,k] at k >= 1, and the
         # input at k = 0: nothing is divided. The floor reads column 0, four addresses, and each written address at its first
         # step, six, and stores those six: sixteen, which statement order attains, in a peak of 8 first reached at the load of
         # A[4,0] before (4, 1, 0): column 0's A[1,0] and A[2,0], read at every row's first point, A[2,1], A[3,1] and A[3,2],
@@ -596,6 +607,8 @@ class CholeskyTests(unittest.TestCase):
         self.assertEqual([[p.chain_length(Word("A", (i, j))) for j in range(5)] for i in range(5)],
                          [[0] * 5, [0] * 5, [0, 1, 0, 0, 0], [0, 1, 2, 0, 0], [0, 1, 2, 3, 0]])
         self.assertEqual(p.sources(Point("A", (3, 2, 1))), (Point("A", (3, 2, 0)), Point("A", (3, 1, 0)), Point("A", (2, 1, 0))))
+        self.assertEqual(p.sources(Point("A", (4, 3, 1))),
+                         (Point("A", (4, 3, 0)), Point("A", (4, 1, 0)), Point("A", (3, 1, 0))))
         self.assertEqual(p.sources(Point("A", (2, 1, 0))), (Word("A", (2, 1)), Word("A", (2, 0)), Word("A", (1, 0))))
         A = entries((5, 5), 1)
         run = replay(p, {"A": A}, p.total_words, trace_in_statement_order(p))
@@ -784,7 +797,8 @@ FACTORIZATION = "several operands (A), a ruled domain (A), an update in place (A
 ROWS = (
     ("gemm", gemm(8, 8, 8), (), "the solver, A4"),
     ("two_mm", two_mm(2, 3, 5, 7), (), "the chains' multi-statement analysis, A8"),
-    ("three_mm", three_mm(2, 3, 4, 5, 7), (), "the chains' multi-statement analysis, A8"),
+    ("three_mm", polybench_three_mm(2, 3, 2, 4, 3), (), "the fork's multi-statement analysis, A8"),
+    ("three_mm_left_chain", three_mm(2, 3, 4, 5, 7), (), "control of multi-statement analysis"),
     ("syrk", syrk(5, 3), (), "the solver, A4"),
     ("symm", symm(3, 2), (), "the solver, A4"),
     ("triangular_syrk", triangular_syrk(3, 4), "a ruled domain (C) and an update in place (C)", "the solver, A4"),
@@ -847,7 +861,7 @@ class Table2RowTests(unittest.TestCase):
     def test_each_rows_docstring_cites_polybenchs_nest_at_the_pin_and_the_papers_term(self):
         # Each row whose kernel is PolyBench's names the kernel's file and the lines of its #pragma scop region at the pinned release and SOAP's Table 2
         # term; the controls of the statement model say that the paper states no row for them.
-        rows = dict(gemm=gemm, two_mm=two_mm, three_mm=three_mm, syrk=syrk, symm=symm, trmm=trmm, lu=lu, cholesky=cholesky)
+        rows = dict(gemm=gemm, two_mm=two_mm, three_mm=polybench_three_mm, syrk=syrk, symm=symm, trmm=trmm, lu=lu, cholesky=cholesky)
         for name, build in rows.items():
             with self.subTest(row=name):
                 docstring = " ".join(build.__doc__.split())

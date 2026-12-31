@@ -16,8 +16,7 @@ def gemm(rows: int, cols: int, depth: int, *, left: Access = Access("A", "ik"),
     scaling by ``beta`` is of compulsory-traffic order and is omitted until
     several statements can write one array in statement order (the engine
     plan's A9), so the output is fresh and starts at zero where PolyBench's
-    ``C`` is an input updated in place, and ``alpha`` is a scalar constant the
-    arithmetic carries. The control binds i, j, k, the reduction innermost;
+    ``C`` is an input updated in place, and ``alpha`` is set to one. The control binds i, j, k, the reduction innermost;
     PolyBench nests ``k`` outside ``j``, and the bound, the exhaustive search
     and the tiler read no default loop order. SOAP's Table 2 gives the leading
     term as 2N³/√S.

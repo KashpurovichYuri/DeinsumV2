@@ -5,7 +5,7 @@ harness requested for them; the records under ``repro/upstream-soap/observed``
 confirm that upstream chose the same contractions, spelled with other operand
 and result orders. The reproduction kept no record of 3MM, SYRK, SYMM, the
 symmetrized product, St1 or the filter: each is declared on its standard path,
-the three products PolyBench chains, the square of one matrix, SOAP's Table 2
+the left-associated control and PolyBench’s fork, the square of one matrix, SOAP's Table 2
 row of a symmetric product, a symmetrized product of several operands that no
 row compares with, Figure 2's assignment with offsets, and a filter whose taps
 are scalar inputs. Extents are bound so that every reducing statement nests
@@ -17,14 +17,14 @@ and SYRK's controls keep that nest too, where PolyBench/C 4.2.1 nests their
 accumulations with the reduction outside the inner free axis, as each
 docstring says.
 
-Each row of SOAP's Table 2 is declared once by its leading-order statement,
+Selected rows of SOAP's Table 2 are declared by their leading-order statements,
 read from PolyBench/C 4.2.1 at the commit in ``repro/polybench/PIN``, and its
 docstring cites the kernel's file and the lines of its ``#pragma scop``
 region, names the kernel statements it omits and the stage that adds them: the
 scalings of an output by ``beta`` and the divisions and square roots of the
 factorizations are of compulsory-traffic order and return when several
 statements can write one array in statement order (the engine plan's A9).
-GEMM is ``kernels/gemm.py``'s control; 2MM and 3MM are the chain controls;
+GEMM is ``kernels/gemm.py``'s control; 2MM is the chain control and 3MM has separate left-chain and source-graph controls;
 SYRK's row is the square, PolyBench's triangular nest being ``triangular_syrk``;
 SYMM's is the dense product; TRMM's and LU's are the spec's statements, since
 PolyBench's own nests are refused by the model or are not one statement;
@@ -70,8 +70,7 @@ def two_mm(i: int, j: int, k: int, l: int) -> Program:
     accumulates ``tmp[i][j] += alpha * A[i][k] * B[k][j]`` over k (lines
     93–94), then in the same loops ``D[i][j] *= beta`` (line 99) and
     ``D[i][j] += tmp[i][k] * C[k][j]`` over k (lines 100–101). The zero is the
-    fresh intermediate's free zero and ``alpha`` a scalar constant the
-    arithmetic carries; the scaling by ``beta`` is of compulsory-traffic order
+    fresh intermediate's free zero and ``alpha`` is set to one; the scaling by ``beta`` is of compulsory-traffic order
     and is omitted until several statements can write one array in statement
     order (the engine plan's A9), so the output is fresh where PolyBench's
     ``D`` is an input updated in place. PolyBench's ``tmp`` and ``D`` are X
@@ -93,18 +92,12 @@ def two_mm(i: int, j: int, k: int, l: int) -> Program:
 
 
 def three_mm(i: int, j: int, k: int, l: int, m: int) -> Program:
-    """Declare three chained products on the standard path `ij,jk->ik`, `ik,kl->il`, `il,lm->im`: SOAP's Table 2 row 3mm by its leading-order statements.
+    """Declare the left-associated chain of three products, a control distinct from PolyBench's 3MM.
 
     X[i,k] = Σⱼ A[i,j]·B[j,k], Y[i,l] = Σₖ X[i,k]·D[k,l], then
     C[i,m] = Σₗ Y[i,l]·E[l,m]. C is the only output; X and Y are intermediates.
-    PolyBench/C 4.2.1 at the pin, ``linear-algebra/kernels/3mm/3mm.c``,
-    ``#pragma scop`` lines 83–108, makes the same three products, each set to
-    zero and then accumulated over k in loops i, j: ``E = A·B`` (lines 85–91),
-    ``F = C·D`` (lines 93–99) and ``G = E·F`` (lines 101–107), with no scalar,
-    so nothing is omitted but the zero-initializations, which are the fresh
-    outputs' version 0. PolyBench's E, F and G are X, Y and C here and its C
-    and D the control's D and E. The reproduction kept no record of 3MM.
-    SOAP's Table 2 gives the leading term as 6N³/√S.
+    For the source graph of SOAP's Table 2 row use ``polybench_three_mm``.
+    Equal extents hide the difference in work between these graphs.
 
     >>> p = three_mm(2, 3, 4, 5, 7)
     >>> tuple(p.statements), p.inputs, p.outputs
@@ -118,6 +111,28 @@ def three_mm(i: int, j: int, k: int, l: int, m: int) -> Program:
         Statement(Access("A", "ij"), Access("B", "jk"), Access("X", "ik"), "j"),
         Statement(Access("X", "ik"), Access("D", "kl"), Access("Y", "il"), "k"),
         Statement(Access("Y", "il"), Access("E", "lm"), Access("C", "im"), "l"),
+    ), outputs=("C",))
+
+
+def polybench_three_mm(i: int, j: int, k: int, l: int, m: int) -> Program:
+    """Declare PolyBench's 3MM fork, two independent products followed by their product.
+
+    PolyBench/C 4.2.1 at the pin, ``linear-algebra/kernels/3mm/3mm.c``,
+    ``#pragma scop`` lines 83–108: E=A·B, F=C·D, G=E·F. Here E/F/G become X/Y/C and
+    the source inputs C/D become D/E. NI/NJ/NK/NL/NM are i/k/j/m/l.
+    Zero-initializations give fresh accumulators. SOAP's Table 2 gives the leading term as
+    6N³/√S; deriving its joint traffic still needs multi-statement accounting.
+
+    >>> p = polybench_three_mm(2, 3, 2, 4, 3)
+    >>> [p.work_of(name) for name in "XYC"], p.compulsory
+    ([12, 24, 12], 38)
+    >>> [p.loop_order(name) for name in "XYC"]
+    ['ikj', 'kml', 'imk']
+    """
+    return Program(dict(i=i, j=j, k=k, l=l, m=m), (
+        Statement(Access("A", "ij"), Access("B", "jk"), Access("X", "ik"), "j", order="ikj"),
+        Statement(Access("D", "kl"), Access("E", "lm"), Access("Y", "km"), "l", order="kml"),
+        Statement(Access("X", "ik"), Access("Y", "km"), Access("C", "im"), "k", order="imk"),
     ), outputs=("C",))
 
 
@@ -178,11 +193,10 @@ def syrk(m: int, n: int) -> Program:
     the lower triangle in place: ``C[i][j] *= beta`` over ``j <= i`` (lines
     84–85), then ``C[i][j] += alpha * A[i][k] * A[j][k]`` over ``j <= i``, nested
     ``for i, for k, for j`` (lines 86–89). The scaling by ``beta`` is omitted as
-    GEMM's (the engine plan's A9) and ``alpha`` is a scalar constant; the
+    GEMM's (the engine plan's A9) and ``alpha`` is set to one; the
     kernel's triangle is ``triangular_syrk``, declared in place since no update
-    writes the upper triangle. The square stands for the row: it is the
-    leading-order program with its output unread, and it certifies the row's
-    leading term through the union charge on A. SOAP's Table 2 gives the
+    writes the upper triangle. The square is a distinct fresh-output control. Its union charge on A yields
+    the printed coefficient, but does not certify the in-place triangular source. SOAP's Table 2 gives the
     leading term as MN²/√S with M the extent of k; the reproduction kept no
     record of SYRK.
 
@@ -239,8 +253,9 @@ def symm(m: int, n: int) -> Program:
     accumulating ``C[k][j] += alpha * B[i][j] * A[i][k]`` (line 98), then assigns
     ``C[i][j] = beta * C[i][j] + alpha * B[i][j] * A[i][i] + alpha * temp2``
     (line 101): two statements write C in one iteration and a third scales it
-    by ``beta``, all of compulsory-traffic order and omitted until several
-    statements can write one array in statement order (the engine plan's A9).
+    by ``beta``, the scaling is of compulsory-traffic order. The two triangular products
+    are replaced by the dense control (not omitted lower-order work); the original
+    interleaved writes and scaling wait for A9.
     The declaration reads every word of A, since it states no symmetry of
     values; reading only the triangle is stage 14's. C is the only output
     and k is the innermost loop, the nest PolyBench writes. The reproduction
@@ -565,12 +580,13 @@ def cholesky(n: int) -> Program:
     of order N² and wait for several statements writing one array in statement
     order (the engine plan's A9), so the diagonal and column 0 keep their
     input value and each read sees the completed, undivided chain of its
-    address: the read of A[i,k] at `(i, j, k)` names the update `(i, k, j-1)`
-    and the read of A[j,k] the update `(j, k, j-1)`, the input word at `k = 0`.
+    address: the read of A[i,k] at `(i, j, k)` names the update `(i, k, k-1)`
+    and the read of A[j,k] the update `(j, k, k-1)`, the input word at `k = 0`.
     The nest is PolyBench's, i outermost and k innermost. The work is
     N(N-1)(N-2)/6, ten points at N = 5; the floor reads column 0 and each
-    written address at its first step, (N-1)² words, and stores the (N-1)(N-2)/2
-    written ones: sixteen at N = 5. SOAP's Table 2 gives the leading term as
+    written address at its first step, N(N-1)/2 words for N ≥ 3, and stores the
+    (N-1)(N-2)/2 written ones: (N-1)² total, sixteen at N = 5. For N ≤ 2
+    the update domain and traffic are empty. SOAP's Table 2 gives the leading term as
     N³/(3√S), which it improves twofold. The right-looking form over the
     triangle `k < j <= i` is the control ``right_looking_cholesky``; the paper
     prints no cholesky statement.

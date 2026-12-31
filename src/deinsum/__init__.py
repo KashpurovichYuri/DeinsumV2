@@ -17,7 +17,7 @@ from .graphs import (
     symbolic_graph,
 )
 from .kernels.controls import (
-    cholesky, deinsum_chain, example_one, fixed_tap_filter, lu, ri_tk, right_looking_cholesky, short_inner, st1, symmetrized_product, symm,
+    cholesky, deinsum_chain, example_one, fixed_tap_filter, lu, polybench_three_mm, ri_tk, right_looking_cholesky, short_inner, st1, symmetrized_product, symm,
     syrk, three_mm, three_tap_filter, triangular_syrk, triangular_sum, trmm, two_mm, uneven_split,
 )
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
@@ -47,7 +47,7 @@ __all__ = [
     "emit_moves_for_grouped_updates", "example_one", "fixed_tap_filter", "fusion", "gemm", "group_counts", "least_cost", "legal_orders", "live_counts", "lu",
     "makes_once",
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
-    "phase_bound", "phase_bounds", "phase_local_holds", "rational_power", "recompute_h_after_split",
+    "phase_bound", "phase_bounds", "polybench_three_mm", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows", "ri_tk", "right_looking_cholesky",
     "schedule_in_statement_order", "short_inner", "st1", "store_x_then_tile_u", "symmetrized_product", "symm", "syrk", "symbolic_graph",
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
