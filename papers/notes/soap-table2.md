@@ -6,6 +6,11 @@ Review of [DeinsumV2 at 126c759](https://github.com/KashpurovichYuri/DeinsumV2/t
 
 [Findings](#review-findings) · [Symbolic worksheet](#derive-three-continuous-terms) · [Table 2 targets](#table-2-targets) · [DaCe](#what-to-take-from-dace) · [Plan](#proposed-work-and-acceptance-checks)
 
+> A3/A4 follow-up: the source graph and independent ledger are corrected,
+> and the native symbolic API now derives four continuous comparison terms.
+> See [the new certificate and proof](symbolic-a4.md) for current results and
+> limitations. Findings below retain the original review context.
+
 ## Review findings
 
 ### Standards
@@ -26,27 +31,19 @@ Review of [DeinsumV2 at 126c759](https://github.com/KashpurovichYuri/DeinsumV2/t
 
 ### Check the 3MM graph
 
-[PolyBench/C](https://github.com/MatthiasJReisinger/PolyBenchC-4.2.1/blob/3e872547cef7e5c9909422ef1e6af03cf4e56072/linear-algebra/kernels/3mm/3mm.c#L83-L108) and [DaCe](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/tests/polybench/3mm.py#L77-L101) both form two independent products. The existing declaration and its hand-written loop check both implement the left-associated path. In the package's notation $(i,j,k,l,m)=(N_I,N_K,N_J,N_M,N_L)$.
+[PolyBench/C](https://github.com/MatthiasJReisinger/PolyBenchC-4.2.1/blob/3e872547cef7e5c9909422ef1e6af03cf4e56072/linear-algebra/kernels/3mm/3mm.c#L83-L108) and [DaCe](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd856d3fcfa2b9a97/tests/polybench/3mm.py#L77-L101) both form two independent products. The original declaration and its loop check both implemented the left-associated path. The new source builder separates the graphs. In the package's notation $(i,j,k,l,m)=(N_I,N_K,N_J,N_M,N_L)$.
 
 | Graph | Work | At 2×3×2×4×3 |
 |---|---|---|
 | `X=AB`, `Y=XD`, `C=YE` | $ijk+ikl+ilm$ | $12+16+24=52$ |
 | `X=AB`, `Y=DE`, `C=XY` | $ijk+klm+ikm$ | $12+24+12=48$ |
 
-Both simplify to $3N^3$ at equal sizes. Their dependencies, intermediate shapes and legal schedules differ. The second graph can already be declared and replayed with the public interface.
+Both simplify to $3N^3$ at equal sizes. Their dependencies, intermediate shapes and legal schedules differ. The source graph is now declared by `polybench_three_mm`.
 
 ```python
-from deinsum import Access, Program, Statement, replay, three_mm, trace_in_statement_order
+from deinsum import polybench_three_mm, replay, three_mm, trace_in_statement_order
 
-fork = Program(
-    dict(i=2, k=2, m=3, j=3, l=4),
-    [
-        Statement(Access("A", "ij"), Access("B", "jk"), Access("X", "ik"), "j"),
-        Statement(Access("D", "kl"), Access("E", "lm"), Access("Y", "km"), "l"),
-        Statement(Access("X", "ik"), Access("Y", "km"), Access("C", "im"), "k", order="imk"),
-    ],
-    outputs=("C",),
-)
+fork = polybench_three_mm(2, 3, 2, 4, 3)
 assert three_mm(2, 3, 2, 4, 3).work == 52
 assert [fork.work_of(t) for t in ("X", "Y", "C")] == [12, 24, 12]
 run = replay(fork, None, 21, trace_in_statement_order(fork), recomputation=False)
@@ -121,7 +118,7 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | adi | $12N^2T/\sqrt S$ | Missing | — |
 | atax | $MN$ | Listed | — |
 | bicg | $MN$ | Listed | — |
-| cholesky | $N^3/(3\sqrt S)$ | Listed | Off-diagonal update, floor |
+| cholesky | $N^3/(3\sqrt S)$ | Listed | Exact update polynomial; version proof open |
 | correlation | $M^2N/\sqrt S$ | Listed | — |
 | covariance | $M^2N/\sqrt S$ | Variants | — |
 | deriche | $3HW$ | Variants | — |
@@ -137,17 +134,17 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | jacobi1d | $2NT/S$ | Listed | — |
 | jacobi2d | $4N^2T/\sqrt S$ | Listed | — |
 | 2mm | $4N^3/\sqrt S$ | Listed | Two products, joint proof open |
-| 3mm | $6N^3/\sqrt S$ | Listed | [Two graphs](#check-the-3mm-graph), joint proof open |
+| 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), joint proof open |
 | lu | $2N^3/(3\sqrt S)$ | Listed | Trailing updates, floor |
 | ludcmp | $2N^3/(3\sqrt S)$ | Listed | — |
 | mvt | $N^2$ | Listed | — |
 | nussinov | $N^3/(3\sqrt S)$ | Variants | — |
 | seidel2d | $4N^2T/\sqrt S$ | Listed | — |
-| symm | $2M^2N/\sqrt S$ | Variants | Dense control |
+| symm | $2M^2N/\sqrt S$ | Variants | Dense coefficient derived; source proof open |
 | syr2k | $2MN^2/\sqrt S$ | Fixture only | — |
-| syrk | $MN^2/\sqrt S$ | Fixture only | Square control, triangular floor |
+| syrk | $MN^2/\sqrt S$ | Fixture only | Square coefficient derived; triangular version proof open |
 | trisolv | $N^2/2$ | Listed | — |
-| trmm | $M^2N/\sqrt S$ | Listed | Fresh triangular control, floor |
+| trmm | $M^2N/\sqrt S$ | Listed | Fresh triangle coefficient derived; in-place proof open |
 
 **Discrepancies to keep visible.** With equal matrix extents for GEMM, 2MM and 3MM, 28 of the 29 fixture keys contain an expression equivalent to the printed term. For GEMM the fixture and the [captured solution](../../repro/upstream-soap/observed/gemm-open/summary.md) use $2N_I N_J N_K/\sqrt S$. The printed exponent of two is likely a typo. Preserve it as printed and use the independently derived cubic expression as the mathematical check. For `doitgen` and `heat3d`, use the numerator and cube root above when reconciling [spec 13](../../.scratch/specs/13-domains-and-accesses.md). For `adi`, §7 itself warns that the implied time tiling may violate dependencies.
 
@@ -184,11 +181,15 @@ Use the [engine plan](../../.scratch/plans/soap-engine.md) for milestone names. 
 
 ### 1. Finish the declaration checks (A3)
 
+The 3MM and ledger fixes below have landed in the follow-up; expanding source coverage remains open.
+
 - Track one row per source kernel with the original loop nest, names and dimensions, transformed statements, omitted work, initial values and required outputs. Record the paper expression, any corrected target and each DaCe variant separately.
 - Keep the left-associated chain as a control. Add the independent-products 3MM and its own loop reference. Assert both the non-square update counts and which two intermediates the final statement reads. Check numerical outputs and the version graph independently.
 - Add a negative check that distinguishes a free zero from an in-place input. Reconcile the Cholesky producers and the SYMM and TRMM transformations. A row with a substituted kernel needs either a proof of transfer or its own label.
 
 ### 2. Derive and check one symbolic statement (A4, with A1)
+
+The [symbolic statement certificate](symbolic-a4.md) implements the rectangular cover path and exact ordered-domain volume. Active extent caps and richer projections remain open.
 
 - Keep a symbolic dimension map alongside the integer declaration. Preserve equalities and positivity, the exact domain volume $V$, access images, the objective $H$, the budget inequality and the execution rule. A caller must be able to specialize the result back to the finite declaration.
 - For GEMM, report the cover, $\chi(X)$, $X_0$, $\rho$, leading term, continuous tile and validity conditions. Check the formula for independent $I,J,K$ before taking the square case. Verify the budget and the cap using exact arithmetic. Distinguish a feasible candidate from an upper bound on the maximum work.
@@ -222,6 +223,7 @@ From the repository root after installation, the native suite runs the worked ex
 
 ```sh
 python papers/notes/table2_rows.py
+python papers/notes/table2_symbolic.py
 python -m unittest discover -s tests -v
 (cd repro/upstream-soap && python -m unittest test_open_solver test_reference test_records)
 ```

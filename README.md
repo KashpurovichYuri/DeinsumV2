@@ -61,20 +61,57 @@ python papers/notes/table2_rows.py
 python -m unittest tests.test_controls.Table2RowTests tests.test_table2_rows
 ```
 
-The first command compares **20 declarations**, including variants and auxiliary examples, against hand-written loops. The second also checks finite reports. The [row-by-row comparison](papers/notes/soap-table2.md#table-2-targets) separates the paper, the pinned DaCe tests and native evidence.
+The first command compares **21 declarations**, including variants and auxiliary examples, against hand-written loops, independently stated initial inputs and outputs, and compulsory traffic. The second also checks finite reports. The [row-by-row comparison](papers/notes/soap-table2.md#table-2-targets) separates the paper, the pinned DaCe tests and native evidence.
 
 | Paper kernel | Native declaration | What the result covers |
 |---|---|---|
 | GEMM | `gemm(rows, cols, depth)` | Fresh output, unit product coefficient, ordered reduction. The PDF prints `2N²/√S`. The derivation and the [DaCe record](repro/upstream-soap/observed/gemm-open/summary.md) give `2N³/√S` for square matrices. |
 | 2MM | `two_mm(i, j, k, l)` | The two products share an intermediate. The [recorded upstream result](repro/upstream-soap/observed/2mm-open/summary.md) gives `4N³/√S` at equal sizes. A native joint proof remains open. |
-| 3MM | `three_mm(i, j, k, l, m)` | This is a left-associated chain. [PolyBench and DaCe](papers/notes/soap-table2.md#check-the-3mm-graph) form two independent products before the last one. Equal dimensions hide the difference. |
+| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. |
 | SYRK | `syrk(m, n)`, `triangular_syrk(m, n)` | The square has a phase count. The in-place lower triangle currently returns its compulsory floor. |
 | SYMM | `symm(m, n)` | The dense control uses all of `A`. PolyBench reads one triangle and updates several outputs per loop nest. |
 | TRMM | `trmm(m, n)` | A fresh triangular sum with `k ≤ i`. The pinned in-place nest reads future rows of `B` and is outside the current version rule. |
 | LU | `lu(n)` | Trailing updates only. No pivot operations or divisions. |
 | Cholesky | `cholesky(n)` | Off-diagonal dot products with `k < j < i`. No division, diagonal reduction or square root. |
 
-For the last three rows the report gives the compulsory floor and names the missing proof. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
+For the last three rows the finite group report gives the compulsory floor and names the missing proof. The new single-statement symbolic API additionally certifies the fresh TRMM control and derives the exact LU and Cholesky work polynomials. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
+
+## Derive a symbolic statement
+
+`analyze_symbolic` accepts the same `Program` as replay. It derives the exact
+domain volume, rectangular access images, certified fractional cover,
+grouped charges, stationary budget (or limiting branch) and the continuous
+work/intensity expression, with no kernel-specific formula lookup.
+
+```python
+from fractions import Fraction
+from deinsum import analyze_symbolic, gemm
+
+proof = analyze_symbolic(gemm(8, 8, 8), dimensions={"i": "N", "j": "N", "k": "N"})
+assert str(proof.volumes[0].work) == "N^3"
+assert proof.cover.weights == (Fraction(1, 2),) * 3
+assert proof.budget_factor == 3
+assert proof.term.enclosure({"N": 8, "S": 4}) == (512, 512)
+assert proof.finite_bound(4).value == 511
+assert proof.extent_violations(81) == ("i", "j", "k")
+```
+
+The continuous term is `2N^3/S^(1/2)`, not a finite traffic certificate.
+Dimension aliases specify equal extents; equal sampled sizes alone do not.
+A `Program(..., dimension_aliases={"i": "M", "k": "M"})` stores the
+relationship with the declaration; caller aliases may rename or merge groups
+but never split a declared equality. The symmetric and triangular controls
+store these relationships in their builders.
+The equality box is only an unrestricted continuous candidate; active
+extent caps have not yet been reoptimized. The finite method retains
+rounding, the last-phase correction, and the compulsory floor.
+
+Run `python papers/notes/table2_symbolic.py` for exact algebraic comparison
+with four Table 2 targets (GEMM with the corrected exponent, square SYRK,
+dense SYMM, and fresh TRMM). The last three are transformed controls, not
+proofs of the original PolyBench implementations. The [mathematical
+derivation and regimes](papers/notes/symbolic-a4.md) state the conditions and
+open cases. The older `analyze_io` interface stays unchanged.
 
 ## Use your own declaration
 
@@ -146,7 +183,7 @@ Construction rejects out-of-range accesses, bounds on the current or an inner ax
 
 ### More declarations
 
-For the controls in [Table 2](#soap-table-2), use `gemm`, `two_mm`, `three_mm`, `syrk`, `triangular_syrk`, `symm`, `trmm`, `lu` or `cholesky`. All constructors return a `Program`. The [controls](src/deinsum/kernels/controls.py) document shapes, omitted operations and access maps.
+For the controls in [Table 2](#soap-table-2), use `gemm`, `two_mm`, `polybench_three_mm`, `three_mm`, `syrk`, `triangular_syrk`, `symm`, `trmm`, `lu` or `cholesky`. All constructors return a `Program`. The [controls](src/deinsum/kernels/controls.py) document shapes, omitted operations and access maps.
 
 | Control | Extents | Purpose |
 |---|---|---|
@@ -224,8 +261,8 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 
 ## Roadmap
 
-1. **Finish A3 and check the sources.** Separate the two 3MM graphs and test the input, accumulator and output conventions independently.
-2. **Derive one-statement formulas (A4–A5).** Start with rectangular GEMM, then add extent limits, shifted domains and the projections for LU and Cholesky. Keep explicit assumptions and a reason for every unsupported case.
+1. **Expand A3 source coverage.** The 3MM graphs and independent ledger are corrected; add the remaining source kernels and restore transformed versions and scaling as the model permits.
+2. **Extend one-statement formulas (A4–A5).** Exact domain and cover expressions now exist for a restricted class. Add active extent caps, shifted domains and the projections for LU and Cholesky. Keep explicit assumptions and a reason for every unsupported case.
 3. **Analyze programs (A6–A9).** Use the symbolic dependence graph and SOAP Theorem 1 for 2MM and the PolyBench 3MM. Validate each row against the paper and the pinned implementation separately.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
@@ -240,6 +277,7 @@ The [review](papers/notes/soap-table2.md#proposed-work-and-acceptance-checks) gi
 | `three_projection_bound` | Do the two operands and the result of a chosen statement cover each index at least twice? | If so, and the tensors are distinct, their three projections give a phase bound at a stated budget, `3S` by default. It counts every creation of an intermediate among them, so it covers every trace under `False` and, under permission, only the traces that make that intermediate once. This checks one proof; [the upstream SOAP milestone](.scratch/specs/06-upstream-soap.md) addresses selection of projections and statement groups. |
 | `WorkCap`, `uncovered_axes` | How much work can a tile do on a budget of `X` words? | A **cover** weights the projections of a domain so that every axis carries total weight at least one. Its cap `∏(w·X/α)^w` is floored in exact integer arithmetic, and `αS/(α−1)` is the budget of least intensity. In floating point the fused MTTKRP cap floors to 15 at `X=20`; exactly, it is 16. |
 | `optimal_cover`, `cover_family`, `Cover.certify`, `tensor_weights`, `tile_constants`, `cover_proposer`, `VertexProposer`, `HighsProposer` | Which cover bounds a statement's work, and who proposed it? | The incidence of the statement's accesses goes to a **cover proposer**: the default enumerates the vertices of the cover problem and its dual exactly, and an adapter to SciPy's HiGHS sits behind the optional extra `solver` (`python -m pip install -e '.[solver]'`). The package admits a pair of weights and tile lengths only through the exact check `Eᵀw ≥ h`, `Ee ≤ 1`, `Σw = hᵀe` in rationals, refuses a pair that fails and never repairs it; the certificate names the proposer. Weights are summed by tensor over the union of its charged addresses, so the matrix square's three half weights become `(1, 1/2)` on `(A, C)`. The exponent is not the constant: among covers of one weight the most spread is tightest, `X²/16` against `X²/4` on the four-term control. `cover_family` adds the equal half weights when they cover, since at a small budget a looser cover can give the smaller work cap. |
+| `analyze_symbolic` | What exact symbolic term follows from the declaration? | Returns work polynomials, access images for unshifted rectangles, cover, grouped charges, continuous cap/intensity and a finite certificate under explicit scope. Unsupported domains and joint/version accounting carry reasons. |
 | `phase_bound`, `phase_bounds`, `cover_counts`, `group_counts` | Which counts apply at this capacity? | `PhaseBound.scope` states the premises. Unless given `X`, the search maximizes `term` before applying the compulsory floor to obtain `value`. `stop` identifies the stopping proof: work fits, a falling envelope, a linear closed form or a walk of step endpoints. Each `classes` entry lists access weights, their sums by tensor and the cap floor at `X`; `last_phase` is the work left after filling the counted full phases. [Proof and reproducible tables](papers/notes/certified-covers.pdf). |
 | `phase_local_holds` | Does this trace meet the premise of the conditional bound at this budget? | Cuts the trace by the same marks and reports whether every consumed product was made in its consumer's phase; it refuses a statement that has no conditional count. It reads moves and updates; only `replay` checks that the trace is legal. |
 | `trace_in_statement_order`, `emit_moves_for_grouped_updates` | Which memory moves implement this order? | Constructs a witness to try; `schedule_in_statement_order` remains an alias of the first until the milestone's review, under its former flag `release_between_statements`. The emitter takes a complete legal order split into **groups**: a word stays resident from its first to its last touch in its group, narrowed by `hold`, a **span** of axes per tensor. At a split, the `recomputation` rule decides whether an intermediate that a later group only defines again is stored. Pass the trace to `replay` to check dependencies, numerical outputs, capacity and traffic. |

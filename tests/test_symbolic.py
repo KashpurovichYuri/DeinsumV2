@@ -174,3 +174,13 @@ class SymbolicTests(unittest.TestCase):
             Program(dict(i=2, j=3, k=4), gemm(2,3,4).statements.values(), ("C",),
                     dimension_aliases={"i": "M", "k": "M"})
         self.assertTrue(p.same_as(Program(p.extents, p.statements.values(), p.outputs)))
+
+    def test_table2_comparison_script_checks_four_terms_algebraically(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from papers.notes import table2_symbolic
+        output = StringIO()
+        with redirect_stdout(output):
+            status = table2_symbolic.main()
+        self.assertEqual(status, 0)
+        self.assertIn("4 algebraic matches on declared models, 0 differences.", output.getvalue())

@@ -21,6 +21,9 @@ class ReadmeExampleTests(unittest.TestCase):
         self.assertIn("assert (run.reads, run.writes, run.peak) == (4, 1, 3)", block)
         exec(compile(block, str(README), "exec"), {})
 
+    def test_symbolic_statement_runs_as_printed(self):
+        exec(compile(python_block("## Derive a symbolic statement"), str(README), "exec"), {})
+
     def test_analyze_a_declaration_runs_as_printed(self):
         block = python_block("## Analyze a declaration")
         self.assertIn("assert 12 <= report.lower_bound <= run.traffic", block)
