@@ -18,8 +18,9 @@ fresh destinations. Equal sample extents do not by themselves entail
 symbolic equality. No kernel name or expected paper formula enters the
 engine. The single-statement certificate supports two operands, an unshifted
 coordinate projection for each access, a fresh final output and no
-same-statement read other than the normal accumulation. Its finite count
-remains valid on arbitrary legal subsets of a supported ruled domain.
+same-statement read other than the normal accumulation. Its projection cap
+applies to arbitrary subsets of a supported ruled domain; the finite bound
+applies to a legal trace of the full declaration.
 
 The native phase model charges the creation of a fresh final output to its
 mandatory store. In particular it charges reduction-free output projections

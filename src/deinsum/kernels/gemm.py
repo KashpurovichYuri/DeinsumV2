@@ -19,7 +19,8 @@ def gemm(rows: int, cols: int, depth: int, *, left: Access = Access("A", "ik"),
     ``C`` is an input updated in place, and ``alpha`` is set to one. The control binds i, j, k, the reduction innermost;
     PolyBench nests ``k`` outside ``j``, and the bound, the exhaustive search
     and the tiler read no default loop order. SOAP's Table 2 gives the leading
-    term as 2N³/√S.
+    term as 2N²/√S as printed. The pinned DaCe fixture and the projection
+    derivation give the cubic 2N³/√S at equal extents.
 
     >>> p = gemm(2, 3, 5, right=Access("T", "jk"))
     >>> p.tensors["T"].shape, p.work, p.compulsory

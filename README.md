@@ -2,7 +2,13 @@
 
 DeinsumV2 analyzes **sequential data movement** for declared loop nests and tensor contractions. Given a program and a fast memory of `S` scalar words, it computes a lower bound, tries a family of schedules on request and checks each trace by independent replay. Inputs start in slow memory, fast memory starts empty and the cost is reads plus writes.
 
-**Current milestone — SOAP Table 2.** The [statement model](.scratch/specs/13-domains-and-accesses.md) is implemented. [A3 ticket 13/06](.scratch/tickets/13-domains-and-accesses/06-declare-the-rows-and-document.md) remains open for source checks and documentation. The next step is to derive formulas in symbolic sizes and `S` for a single statement (A4). The installed package takes integer sizes. Distributed execution is planned.
+**Current milestone — SOAP Table 2 (A3/A4).** The statement model, corrected
+3MM source graph and independent ledger are implemented; 21 declarations
+pass their loop checks. The [symbolic analyzer](#derive-a-symbolic-statement)
+derives four comparison terms and exact work for additional controls.
+The full 38-row reproduction remains open. Next: [extent-aware phase
+caps](.scratch/tickets/13a-symbolic-terms/03-extent-aware-envelope.md),
+shifted domains and A5 projections. Distributed execution is planned.
 
 - [Run an example](#run-the-examples) or [declare a program](#use-your-own-declaration).
 - [Check the Table 2 results](#soap-table-2) and [work through the symbolic derivation](papers/notes/soap-table2.md#derive-three-continuous-terms).

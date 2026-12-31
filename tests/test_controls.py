@@ -867,6 +867,8 @@ class Table2RowTests(unittest.TestCase):
                 docstring = " ".join(build.__doc__.split())
                 for said in ("PolyBench/C 4.2.1 at the pin", "#pragma scop", "Table 2 gives the leading term as"):
                     self.assertIn(said, docstring)
+        self.assertIn("2N²/√S as printed", gemm.__doc__)
+        self.assertIn("2N³/√S", gemm.__doc__)
         for build, said in ((triangular_syrk, "Table 2 gives the row's leading term as MN²/√S"), (right_looking_cholesky, "compared with no row"),
                             (example_one, "not a row of Table 2"), (fixed_tap_filter, "not a row of Table 2"), (three_tap_filter, "not a row of Table 2")):
             with self.subTest(control=build.__name__):
