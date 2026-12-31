@@ -34,6 +34,7 @@ from .schedules import (
     box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
     schedule_in_statement_order, trace_in_statement_order,
 )
+from .symbolic import PowerProduct, StatementVolume, SymbolicReport, SymbolicTerm, analyze_symbolic
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
@@ -53,6 +54,6 @@ __all__ = [
     "schedule_in_statement_order", "short_inner", "st1", "store_x_then_tile_u", "symmetrized_product", "symm", "syrk", "symbolic_graph",
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
-    "WorkCap", "Polynomial",
+    "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
     "each_intermediate_feeds_one_consumer",
 ]
