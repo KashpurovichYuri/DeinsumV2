@@ -211,7 +211,7 @@ def syrk(m: int, n: int) -> Program:
     """
     return Program(dict(i=n, j=n, k=m), (
         Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k"),
-    ), outputs=("C",))
+    ), outputs=("C",), dimension_aliases=dict(i="N", j="N", k="M"))
 
 
 def triangular_syrk(m: int, n: int) -> Program:
@@ -238,7 +238,7 @@ def triangular_syrk(m: int, n: int) -> Program:
     ((Word(array='A', indices=(2, 0)), Word(array='A', indices=(1, 0)), Word(array='C', indices=(2, 1))), Point(statement='C', indices=(2, 1, 1)))
     """
     return Program(dict(i=n, j=n, k=m), [Statement(Access("A", "ik"), Access("A", "jk"), Access("C", "ij"), "k", bounds={"j": (0, "i+1")})],
-                       outputs=("C",), in_place=("C",))
+                       outputs=("C",), in_place=("C",), dimension_aliases=dict(i="N", j="N", k="M"))
 
 
 def symm(m: int, n: int) -> Program:
@@ -272,7 +272,7 @@ def symm(m: int, n: int) -> Program:
     """
     return Program(dict(i=m, j=n, k=m), (
         Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k"),
-    ), outputs=("C",))
+    ), outputs=("C",), dimension_aliases=dict(i="M", j="N", k="M"))
 
 
 def symmetrized_product_sum(a, b, c, d, previous):
@@ -396,7 +396,7 @@ def trmm(m: int, n: int) -> Program:
     >>> p.work, p.compulsory, p.chain_length(Word("C", (2, 1)))  # Work 2·3·4/2; the floor 6 + 12.
     (12, 18, 3)
     """
-    return Program(dict(i=m, j=n, k=m), [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})], outputs=("C",))
+    return Program(dict(i=m, j=n, k=m), [Statement(Access("A", "ik"), Access("B", "kj"), Access("C", "ij"), "k", bounds={"k": (0, "i+1")})], outputs=("C",), dimension_aliases=dict(i="M", j="N", k="M"))
 
 
 def triangular_sum(n: int) -> Program:
@@ -414,7 +414,7 @@ def triangular_sum(n: int) -> Program:
     >>> [p.chain_length(Word("s", (i,))) for i in range(4)]
     [1, 2, 3, 4]
     """
-    return Program(dict(i=n, j=n), [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})], outputs=("s",))
+    return Program(dict(i=n, j=n), [Statement(Access("a", "ij"), Access("b", "j"), Access("s", "i"), "j", bounds={"j": (0, "i+1")})], outputs=("s",), dimension_aliases=dict(i="N", j="N"))
 
 
 def uneven_split(n: int, w: int) -> Program:
@@ -565,7 +565,7 @@ def _factorization_update(j: tuple[str, str], n: int) -> Program:
     """Declare the update statement of the LU row and the right-looking Cholesky control, `A[i,j] -= A[i,k]·A[k,j]` in LU's nest k, i, j over `i > k` and the rule ``j`` on j, in place on the input A of n by n."""
     update = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "kj")), reduction="k", function=lu_step,
                        order="kij", bounds={"i": ("k+1", "I"), "j": j})
-    return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",))
+    return Program({"i": n, "j": n, "k": n}, [update], ("A",), in_place=("A",), dimension_aliases=dict(i="N", j="N", k="N"))
 
 
 def cholesky(n: int) -> Program:
@@ -600,7 +600,7 @@ def cholesky(n: int) -> Program:
     """
     dots = Statement(output=Access("A", "ij"), operands=(Access("A", "ij"), Access("A", "ik"), Access("A", "jk")), reduction="k", function=lu_step,
                      bounds={"j": (0, "i"), "k": (0, "j")})
-    return Program({"i": n, "j": n, "k": n}, [dots], ("A",), in_place=("A",))
+    return Program({"i": n, "j": n, "k": n}, [dots], ("A",), in_place=("A",), dimension_aliases=dict(i="N", j="N", k="N"))
 
 
 def right_looking_cholesky(n: int) -> Program:

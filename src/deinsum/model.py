@@ -465,6 +465,9 @@ class Program:
     decide without a visit, and an access that leaves it
     is refused by name. An array no access offsets has the extents of its
     axes, and a stated shape for one must agree with them.
+    ``dimension_aliases`` names symbolic parameters of the declared family,
+    e.g. ``{"i": "N", "k": "N"}`` requires equal i and k extents. These
+    names do not change finite work, dependencies, schedules or replay.
 
     A statement's domain is rectangular over the extents unless its
     ``bounds`` rule an axis, and its points come in its loop order
@@ -538,12 +541,22 @@ class Program:
 
     def __init__(
         self, extents: Mapping[str, int], statements: Iterable[Statement], outputs: Iterable[str], *, in_place: Iterable[str] = (),
-        shapes: Mapping[str, tuple[int, ...]] | None = None,
+        shapes: Mapping[str, tuple[int, ...]] | None = None, dimension_aliases: Mapping[str, str] | None = None,
     ):
         self.extents = MappingProxyType(dict(extents))
         if any(not isinstance(axis, str) or len(axis) != 1 or not axis.isalpha() or type(n) is not int or n < 1
                for axis, n in self.extents.items()):
             raise ValueError("expected single-letter axes with positive integral extents")
+        aliases = dict(dimension_aliases or {})
+        if aliases.keys() - self.extents.keys() or any(
+            not isinstance(symbol, str) or not symbol.isidentifier() or symbol in ("S", "X") for symbol in aliases.values()
+        ):
+            raise ValueError("name declared axes with symbolic identifiers other than S and X")
+        named_sizes = {}
+        for axis, symbol in aliases.items():
+            if named_sizes.setdefault(symbol, self.extents[axis]) != self.extents[axis]:
+                raise ValueError(f"axes named {symbol} must have equal extents")
+        self.dimension_aliases = MappingProxyType(aliases)
         statements = tuple(statements)
         writers = {s.output.name: s for s in statements}
         if len(writers) != len(statements) or not statements:
@@ -1239,7 +1252,7 @@ class Program:
         return self._pinned[name]
 
     def same_as(self, other: "Program") -> bool:
-        """Compare two declarations by extents, statements, outputs, the arrays updated in place and the arrays' shapes, ignoring extent insertion order.
+        """Compare two declarations by extents, statements, outputs, the arrays updated in place and the arrays' shapes, ignoring extent insertion order and symbolic family aliases.
 
         >>> dot = Statement(Access("a", "k"), Access("b", "k"), Access("s", ""), "k")
         >>> Program({"k": 2}, [dot], ("s",)).same_as(Program({"k": 2}, [dot], ("s",)))

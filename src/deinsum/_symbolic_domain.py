@@ -87,6 +87,7 @@ class Polynomial:
 
 def dimension_map(program, aliases):
     """Unify declared aliases and equal extents required by unshifted storage dimensions."""
+    declared = program.dimension_aliases
     names = dict(aliases or {})
     if names.keys() - program.extents.keys() or any(not isinstance(s, str) or not s.isidentifier() or s in ("S", "X")
                                                     for s in names.values()):
@@ -110,21 +111,33 @@ def dimension_map(program, aliases):
             for position, axis in enumerate(access.axes):
                 key = access.name, position
                 unite(axis, uses.setdefault(key, axis))
+    # A caller may rename or merge a declared dimension group, not split it.
+    for source in (declared, names):
+        by_name = {}
+        for axis, name in source.items():
+            unite(axis, by_name.setdefault(name, axis))
+
+    def group_label(group):
+        """Choose an explicit label first, otherwise the declaration's label."""
+        labels = {names[a] for a in group if a in names} or {declared[a] for a in group if a in declared}
+        if len(labels) > 1:
+            raise ValueError(f"axes {sorted(group)} require one dimension symbol, not {sorted(labels)}")
+        return next(iter(labels)) if labels else None
+
+    # The same explicit and declared label also identifies a shared extent.
     by_name = {}
-    for axis, name in names.items():
-        unite(axis, by_name.setdefault(name, axis))
+    for axis in program.extents:
+        symbol = group_label(groups[axis])
+        if symbol is not None:
+            unite(axis, by_name.setdefault(symbol, axis))
     mapping = {}
-    taken = {"S", "X", *names.values()}
+    taken = {"S", "X", *names.values(), *declared.values()}
     for axis in program.extents:
         if axis in mapping:
             continue
         group = groups[axis]
-        labels = {names[a] for a in group if a in names}
-        if len(labels) > 1:
-            raise ValueError(f"axes {sorted(group)} require one dimension symbol, not {sorted(labels)}")
-        if labels:
-            symbol, = labels
-        else:
+        symbol = group_label(group)
+        if symbol is None:
             symbol = min(group)
             while symbol in taken:
                 symbol += "_"

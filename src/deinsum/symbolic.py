@@ -281,8 +281,8 @@ def _box(cover, accesses, axes, factor):
 def analyze_symbolic(program: Program, *, dimensions: Mapping[str, str] | None = None, solver=None) -> SymbolicReport:
     """Derive exact symbolic volumes and a certified cap for a supported single statement.
 
-    Aliases explicitly identify dimensions; equal concrete extents alone do
-    not imply equality. Unshifted accesses to the same storage dimension do.
+    Program dimension aliases and optional caller aliases explicitly identify
+    dimensions; equal concrete extents alone do not imply equality. Unshifted accesses to the same storage dimension do.
     Unsupported domains and version/group accounting retain reasons. The cap
     remains valid for an arbitrary subset of a supported ordered domain:
     its coordinate projections and the counting marks obey the same cover

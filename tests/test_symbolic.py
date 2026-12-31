@@ -84,7 +84,11 @@ class SymbolicTests(unittest.TestCase):
         self.assertEqual(r.volumes[0].work.evaluate(r.values), 105)
         self.assertTrue(r.term.leading.equivalent(target("MMN", 1, F(-1, 2))))
         self.assertIsNone(r.extent_violations(16))
-        self.assertIsNone(analyze_symbolic(trmm(m, n)).term)  # Equal i and k require an explicit symbolic relation.
+        self.assertTrue(analyze_symbolic(trmm(m, n)).term.equivalent(r.term))
+        # Equal sample extents without a stated equality cannot justify the triangular polynomial.
+        p = trmm(m, n)
+        bare = Program(p.extents, p.statements.values(), p.outputs)
+        self.assertIsNone(analyze_symbolic(bare).term)
 
     def test_nonrectangular_fresh_phase_bound_is_valid_against_independent_replay(self):
         p = trmm(4, 3)
@@ -156,3 +160,17 @@ class SymbolicTests(unittest.TestCase):
             replace(r, cover=analyze_symbolic(vector).cover).finite_bound(192)
         with self.assertRaisesRegex(ValueError, "cover leaves"):
             replace(r, cover=replace(r.cover, weights=(F(1, 3),)*3)).finite_bound(8)
+
+
+    def test_dimension_aliases_are_preserved_in_the_source_declaration(self):
+        p = trmm(5, 7)
+        self.assertEqual(p.dimension_aliases, dict(i="M", j="N", k="M"))
+        self.assertTrue(analyze_symbolic(p).term.leading.equivalent(target("MMN", 1, F(-1, 2))))
+        renamed = analyze_symbolic(p, dimensions={"k": "L"})
+        self.assertEqual(dict(renamed.dimensions), dict(i="L", j="N", k="L"))
+        with self.assertRaisesRegex(ValueError, "one dimension symbol"):
+            analyze_symbolic(p, dimensions={"i": "I", "k": "K"})
+        with self.assertRaisesRegex(ValueError, "equal extents"):
+            Program(dict(i=2, j=3, k=4), gemm(2,3,4).statements.values(), ("C",),
+                    dimension_aliases={"i": "M", "k": "M"})
+        self.assertTrue(p.same_as(Program(p.extents, p.statements.values(), p.outputs)))
