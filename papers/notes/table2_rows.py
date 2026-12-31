@@ -1,7 +1,7 @@
-"""Check every Table 2 row's declaration against plain loops written from PolyBench's nests.
+"""Check selected Table 2 declarations against independent loop nests and value contracts.
 
 Run ``PYTHONPATH=src python papers/notes/table2_rows.py``; it takes a few
-seconds. Each row of SOAP's Table 2 and each control beside it is declared at
+seconds. Each supported row of SOAP's Table 2 and each control beside it is declared at
 small extents, and a plain nest written from its kernel's loops at
 PolyBench/C 4.2.1, the commit in ``repro/polybench/PIN``, or from the paper's
 own nest where the paper prints one, or from the control's own, is walked in
@@ -12,7 +12,7 @@ each address. The declaration's answers are then read through its public
 queries and compared with the ledger: the points as a set, and in order where
 the declaration's loop order is the source's; each point's addresses; each
 read's producing update by named coordinates; each address of every written
-array's chain of versions, unwritten addresses having none; and the work. The
+array's chain of versions, unwritten addresses having none; the work, and compulsory traffic under independently stated inputs and outputs. The
 counts compared are printed per row, naming the loop orders where the
 declaration's differs from its source's. The exit status is nonzero when any
 answer differs, the row and the first differences being printed for the
@@ -21,9 +21,10 @@ ticket. The suite runs it at these extents.
 
 import sys
 from itertools import product
+from dataclasses import dataclass
 
 from deinsum import (
-    Point, Word, cholesky, deinsum_chain, example_one, fixed_tap_filter, gemm, lu, ri_tk, right_looking_cholesky, short_inner, st1,
+    Point, Word, cholesky, deinsum_chain, example_one, fixed_tap_filter, gemm, lu, polybench_three_mm, ri_tk, right_looking_cholesky, short_inner, st1,
     symmetrized_product, symm, syrk, three_mm, three_tap_filter, triangular_sum, triangular_syrk, trmm, two_mm, uneven_split,
 )
 
@@ -49,7 +50,7 @@ def two_mm_nest(i, j, k, l):
 
 
 def three_mm_nest(i, j, k, l, m):
-    """Walk 3mm.c (lines 85–107) in the package's axes, for i, for k, for j, then for i, for l, for k, then for i, for m, for l: X = A·B, Y = X·D, C = Y·E; PolyBench's E, F and G are X, Y and C, its C and D the package's D and E."""
+    """Walk the legacy left-associated chain X = A·B, Y = X·D, C = Y·E, distinct from PolyBench."""
     for a in range(i):
         for c in range(k):
             for b in range(j):
@@ -62,6 +63,16 @@ def three_mm_nest(i, j, k, l, m):
         for e in range(m):
             for d in range(l):
                 yield "C", dict(i=a, m=e, l=d), Word("C", (a, e)), (Word("Y", (a, d)), Word("E", (d, e)))
+
+
+def polybench_three_mm_nest(i, j, k, l, m):
+    """Walk 3mm.c lines 85–107: E=A·B, F=C·D, G=E·F, in renamed axes."""
+    for a, c, b in product(range(i), range(k), range(j)):
+        yield "X", dict(i=a, k=c, j=b), Word("X", (a, c)), (Word("A", (a, b)), Word("B", (b, c)))
+    for c, e, d in product(range(k), range(m), range(l)):
+        yield "Y", dict(k=c, m=e, l=d), Word("Y", (c, e)), (Word("D", (c, d)), Word("E", (d, e)))
+    for a, e, c in product(range(i), range(m), range(k)):
+        yield "C", dict(i=a, m=e, k=c), Word("C", (a, e)), (Word("X", (a, c)), Word("Y", (c, e)))
 
 
 def deinsum_chain_nest(i, j, k, a, l):
@@ -194,29 +205,39 @@ def short_inner_nest(n):
             yield "s", dict(i=a, j=b), Word("s", (a,)), (Word("a", (a, b)), Word("b", (b,)))
 
 
+@dataclass(frozen=True)
+class NestContract:
+    """Name the initial input arrays, final arrays and implicit accumulator reads of the reference loops."""
+    inputs: tuple[str, ...]
+    outputs: tuple[str, ...]
+    implicit: tuple[str, ...]
+
+
 # Each declaration with its nest, and the source's loop order per statement where it differs from the declaration's.
 ROWS = (
-    ("gemm 2x3x4", lambda: gemm(2, 3, 4), lambda: gemm_nest(2, 3, 4), {"C": "ikj"}),
-    ("2mm 2x3x4x5", lambda: two_mm(2, 3, 4, 5), lambda: two_mm_nest(2, 3, 4, 5), {}),
-    ("3mm 2x3x2x4x3", lambda: three_mm(2, 3, 2, 4, 3), lambda: three_mm_nest(2, 3, 2, 4, 3), {}),
-    ("the §II chain 2x2x2x3x2", lambda: deinsum_chain(2, 2, 2, 3, 2), lambda: deinsum_chain_nest(2, 2, 2, 3, 2), {}),
-    ("RI-TK 2x2x3x2", lambda: ri_tk(2, 2, 3, 2), lambda: ri_tk_nest(2, 2, 3, 2), {}),
-    ("syrk 3x4, the square", lambda: syrk(3, 4), lambda: syrk_nest(3, 4), {"C": "ikj"}),
-    ("triangular syrk 3x4, the diagonal", lambda: triangular_syrk(3, 4), lambda: triangular_syrk_nest(3, 4), {"C": "ikj"}),
-    ("symm 3x2", lambda: symm(3, 2), lambda: symm_nest(3, 2), {}),
-    ("symmetrized product 2", lambda: symmetrized_product(2), lambda: symmetrized_product_nest(2), {}),
-    ("trmm 4x3, the diagonal", lambda: trmm(4, 3), lambda: trmm_nest(4, 3), {}),
-    ("lu 5", lambda: lu(5), lambda: lu_nest(5), {"A": "ijk"}),
-    ("cholesky 5", lambda: cholesky(5), lambda: cholesky_nest(5), {}),
-    ("right-looking cholesky 5", lambda: right_looking_cholesky(5), lambda: right_looking_cholesky_nest(5), {}),
-    ("Example 1 5x3", lambda: example_one(5, 3), lambda: example_one_nest(5, 3), {}),
-    ("fixed-tap filter 4", lambda: fixed_tap_filter(4), lambda: fixed_tap_filter_nest(4), {}),
-    ("three-tap filter 5", lambda: three_tap_filter(5), lambda: three_tap_filter_nest(5), {}),
-    ("St1 2x3", lambda: st1(2, 3), lambda: st1_nest(2, 3), {}),
-    ("triangular sum 4, the diagonal", lambda: triangular_sum(4), lambda: triangular_sum_nest(4), {}),
-    ("uneven split 4 by 2", lambda: uneven_split(4, 2), lambda: uneven_split_nest(4, 2), {}),
-    ("short inner 6, the empty domain", lambda: short_inner(6), lambda: short_inner_nest(6), {}),
+    ("gemm 2x3x4", lambda: gemm(2, 3, 4), lambda: gemm_nest(2, 3, 4), {"C": "ikj"}, NestContract(('A', 'B'), ('C',), ('C',))),
+    ("2mm 2x3x4x5", lambda: two_mm(2, 3, 4, 5), lambda: two_mm_nest(2, 3, 4, 5), {}, NestContract(('A', 'B', 'D'), ('C',), ('X', 'C'))),
+    ("3mm left-chain 2x3x2x4x3", lambda: three_mm(2, 3, 2, 4, 3), lambda: three_mm_nest(2, 3, 2, 4, 3), {}, NestContract(('A', 'B', 'D', 'E'), ('C',), ('X', 'Y', 'C'))),
+    ("PolyBench 3mm 2x3x2x4x3", lambda: polybench_three_mm(2, 3, 2, 4, 3), lambda: polybench_three_mm_nest(2, 3, 2, 4, 3), {}, NestContract(('A', 'B', 'D', 'E'), ('C',), ('X', 'Y', 'C'))),
+    ("the §II chain 2x2x2x3x2", lambda: deinsum_chain(2, 2, 2, 3, 2), lambda: deinsum_chain_nest(2, 2, 2, 3, 2), {}, NestContract(('J', 'K', 'T', 'L'), ('Z',), ('X', 'Y', 'Z'))),
+    ("RI-TK 2x2x3x2", lambda: ri_tk(2, 2, 3, 2), lambda: ri_tk_nest(2, 2, 3, 2), {}, NestContract(('C', 'X'), ('K',), ('B', 'K'))),
+    ("syrk 3x4, the square", lambda: syrk(3, 4), lambda: syrk_nest(3, 4), {"C": "ikj"}, NestContract(('A',), ('C',), ('C',))),
+    ("triangular syrk 3x4, the diagonal", lambda: triangular_syrk(3, 4), lambda: triangular_syrk_nest(3, 4), {"C": "ikj"}, NestContract(('A', 'C'), ('C',), ('C',))),
+    ("symm 3x2", lambda: symm(3, 2), lambda: symm_nest(3, 2), {}, NestContract(('A', 'B'), ('C',), ('C',))),
+    ("symmetrized product 2", lambda: symmetrized_product(2), lambda: symmetrized_product_nest(2), {}, NestContract(('A', 'B'), ('C',), ())),
+    ("trmm 4x3, the diagonal", lambda: trmm(4, 3), lambda: trmm_nest(4, 3), {}, NestContract(('A', 'B'), ('C',), ('C',))),
+    ("lu 5", lambda: lu(5), lambda: lu_nest(5), {"A": "ijk"}, NestContract(('A',), ('A',), ())),
+    ("cholesky 5", lambda: cholesky(5), lambda: cholesky_nest(5), {}, NestContract(('A',), ('A',), ())),
+    ("right-looking cholesky 5", lambda: right_looking_cholesky(5), lambda: right_looking_cholesky_nest(5), {}, NestContract(('A',), ('A',), ())),
+    ("Example 1 5x3", lambda: example_one(5, 3), lambda: example_one_nest(5, 3), {}, NestContract(('A', 'B'), ('A',), ())),
+    ("fixed-tap filter 4", lambda: fixed_tap_filter(4), lambda: fixed_tap_filter_nest(4), {}, NestContract(('k0', 'I', 'k1'), ('O',), ())),
+    ("three-tap filter 5", lambda: three_tap_filter(5), lambda: three_tap_filter_nest(5), {}, NestContract(('km', 'I', 'k0', 'kp'), ('O',), ())),
+    ("St1 2x3", lambda: st1(2, 3), lambda: st1_nest(2, 3), {}, NestContract(('A', 'B'), ('C',), ())),
+    ("triangular sum 4, the diagonal", lambda: triangular_sum(4), lambda: triangular_sum_nest(4), {}, NestContract(('a', 'b'), ('s',), ('s',))),
+    ("uneven split 4 by 2", lambda: uneven_split(4, 2), lambda: uneven_split_nest(4, 2), {}, NestContract(('a', 'b'), ('s',), ('s',))),
+    ("short inner 6, the empty domain", lambda: short_inner(6), lambda: short_inner_nest(6), {}, NestContract(('a', 'b', 's'), ('s',), ('s',))),
 )
+
 
 
 def named(program, point):
@@ -229,43 +250,52 @@ def spelled(points):
     return {tuple(sorted(point.items())) for point in points}
 
 
-def compare(program, nest, source_orders):
-    """Walk the plain nest against the declaration; return the counts compared and the differences found.
-
-    The walk keeps each address's chain of updates as it meets them, so a
-    read's producing update is the last one met before it, or none where the
-    address is at its first version. The declaration's points, words, sources,
-    chains and work are read through its public queries and compared with the
-    walk's: the points as a set, and in order for a statement whose loop order
-    is its source's, ``source_orders`` naming the source's where it differs.
-    """
-    chains: dict[Word, list[dict]] = {}
+def compare(program, nest, source_orders, contract):
+    """Compare a declaration with the source nest and its independently stated initial/final values."""
+    chains: dict[Word, list[tuple[str, dict]]] = {}
     walked: dict[str, list[dict]] = {name: [] for name in program.statements}
     counts = dict(points=0, addresses=0, reads=0, chains=0)
     differences = []
+    initial_reads = set()
+    visited_order = []
+    if set(program.inputs) != set(contract.inputs):
+        differences.append(f"inputs {program.inputs} against the nest's {contract.inputs}")
+    if set(program.outputs) != set(contract.outputs):
+        differences.append(f"outputs {program.outputs} against the nest's {contract.outputs}")
+    implicit = {name for name, statement in program.statements.items() if statement.accumulates and not statement.lists_output}
+    if implicit != set(contract.implicit):
+        differences.append(f"implicit accumulators {sorted(implicit)} against the nest's {contract.implicit}")
     for name, coordinates, output, operands in nest:
-        point = Point(name, tuple(coordinates[axis] for axis in program.axes[name]))
-        statement = program.statements[name]
-        walked[name].append(coordinates)
+        if name not in visited_order:
+            visited_order.append(name)
+        walked.setdefault(name, []).append(coordinates)
         counts["points"] += 1
-        if not program.in_domain(point):
-            differences.append(f"{name} refuses {coordinates}, which the nest visits")
-        if program.words(point) != (*operands, output):
-            differences.append(f"{name} at {coordinates}: words {program.words(point)} against the nest's {(*operands, output)}")
         counts["addresses"] += len(operands) + 1
-        reads = [*operands, *([output] if statement.accumulates and not statement.lists_output else [])]
-        sources = program.sources(point)
-        if len(sources) != len(reads):
-            differences.append(f"{name} at {coordinates}: {len(sources)} sources for {len(reads)} reads")
-        for read, source in zip(reads, sources):
-            produced = chains[read][-1] if chains.get(read) else None
-            counts["reads"] += 1
-            if isinstance(source, Point) and named(program, source) == produced:
-                continue
-            if isinstance(source, Word) and produced is None and source == read:
-                continue
-            differences.append(f"{name} at {coordinates}: {read} reads {source}, the nest's ledger {produced}")
-        chains.setdefault(output, []).append(coordinates)
+        reads = [*operands, *([output] if name in contract.implicit else [])]
+        counts["reads"] += len(reads)
+        expected = [chains[read][-1] if chains.get(read) else None for read in reads]
+        initial_reads.update(read for read, prior in zip(reads, expected) if prior is None and read.array in contract.inputs)
+        if name not in program.axes or set(coordinates) != set(program.axes[name]):
+            differences.append(f"{name} refuses {coordinates}, which the nest visits")
+        else:
+            point = Point(name, tuple(coordinates[axis] for axis in program.axes[name]))
+            if not program.in_domain(point):
+                differences.append(f"{name} refuses {coordinates}, which the nest visits")
+            else:
+                if program.words(point) != (*operands, output):
+                    differences.append(f"{name} at {coordinates}: words {program.words(point)} against the nest's {(*operands, output)}")
+                sources = program.sources(point)
+                if len(sources) != len(reads):
+                    differences.append(f"{name} at {coordinates}: {len(sources)} sources for {len(reads)} reads")
+                for read, source, produced in zip(reads, sources, expected):
+                    if isinstance(source, Point) and (source.statement, named(program, source)) == produced:
+                        continue
+                    if isinstance(source, Word) and produced is None and source == read:
+                        continue
+                    differences.append(f"{name} at {coordinates}: {read} reads {source}, the nest's ledger {produced}")
+        chains.setdefault(output, []).append((name, coordinates))
+    if [name for name in program.statements if name in visited_order] != visited_order:
+        differences.append("the statements differ from the source nest's order")
     for name in program.statements:
         points = [named(program, q) for q in program.points(name)]
         if program.work_of(name) != len(walked[name]) or len(points) != len(walked[name]):
@@ -274,30 +304,41 @@ def compare(program, nest, source_orders):
             differences.append(f"{name}: the points differ from the nest's")
         elif source_orders.get(name, program.loop_order(name)) == program.loop_order(name) and points != walked[name]:
             differences.append(f"{name}: the points come in another order than the nest's, the loop orders being the same")
+    checked = set()
     for array in program.statements:
         for indices in product(*(range(n) for n in program.tensors[array].shape)):
             word = Word(array, indices)
+            checked.add(word)
             chain = chains.get(word, [])
             counts["chains"] += 1
-            if program.chain_length(word) != len(chain) or [named(program, program.producer(word, step)) for step in range(len(chain))] != chain:
+            if program.chain_length(word) != len(chain):
                 differences.append(f"{word}: a chain of {program.chain_length(word)} against the nest's {len(chain)}")
+            else:
+                actual = [program.producer(word, step) for step in range(len(chain))]
+                if [(q.statement, named(program, q)) for q in actual] != chain:
+                    differences.append(f"{word}: the producing updates differ from the nest's")
+    if chains.keys() - checked:
+        differences.append("the nest writes addresses outside the declaration")
     if program.work != counts["points"]:
         differences.append(f"work {program.work} against the nest's {counts['points']}")
+    floor = len(initial_reads) + sum(word.array in contract.outputs for word in chains)
+    if program.compulsory != floor:
+        differences.append(f"compulsory traffic {program.compulsory} against the nest's {floor}")
     return counts, differences
 
 
 def main(arguments):
     """Compare every row and control at small extents; print each one's counts and the differences, and return 1 when any was found."""
     found = 0
-    for label, declare, nest, source_orders in ROWS:
+    for label, declare, nest, source_orders, contract in ROWS:
         program = declare()
-        counts, differences = compare(program, nest(), source_orders)
+        counts, differences = compare(program, nest(), source_orders, contract)
         orders = ", ".join(f"{name} in {program.loop_order(name)} for the source's {source_orders[name]}" for name in program.statements
                            if source_orders.get(name, program.loop_order(name)) != program.loop_order(name))
         print(f"{label}: {counts['points']} points, {counts['addresses']} addresses, {counts['reads']} reads with their producing updates, "
               f"{counts['chains']} chains, work {program.work}" + (f"; {orders}" if orders else ""))
+        found += len(differences)
         for difference in differences[:5]:
-            found += 1
             print(f"  DIFFERS  {difference}")
     print(f"{len(ROWS)} declarations compared, {found} differences.")
     return int(bool(found))

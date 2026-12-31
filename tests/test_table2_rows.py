@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from deinsum import Word, gemm
+from deinsum import Access, Program, Statement, Word, gemm
 from papers.notes import table2_rows
 
 
@@ -17,7 +17,7 @@ class Table2RowsTests(unittest.TestCase):
         with redirect_stdout(output):
             status = table2_rows.main(["table2_rows.py"])
         self.assertEqual(status, 0)
-        self.assertIn("20 declarations compared, 0 differences.", output.getvalue())
+        self.assertIn("21 declarations compared, 0 differences.", output.getvalue())
         for line in (
             "gemm 2x3x4: 24 points, 72 addresses, 72 reads with their producing updates, 6 chains, work 24; C in ijk for the source's ikj",
             "lu 5: 30 points, 120 addresses, 90 reads with their producing updates, 25 chains, work 30; A in kij for the source's ijk",
@@ -47,11 +47,29 @@ class Table2RowsTests(unittest.TestCase):
                     for b in range(j):
                         yield "C", dict(i=a, j=b, k=c), Word("C", (a, b)), (Word("A", (a, c)), Word("B", (c, b)))
 
-        _, differences = table2_rows.compare(gemm(2, 3, 4), transposed(2, 3, 4), {"C": "ikj"})
+        _, differences = table2_rows.compare(gemm(2, 3, 4), transposed(2, 3, 4), {"C": "ikj"}, table2_rows.NestContract(("A", "B"), ("C",), ("C",)))
         self.assertIn("C at {'i': 0, 'j': 0, 'k': 1}: words (Word(array='A', indices=(0, 1)), Word(array='B', indices=(1, 0)), "
                       "Word(array='C', indices=(0, 0))) against the nest's (Word(array='A', indices=(1, 0)), Word(array='B', indices=(1, 0)), "
                       "Word(array='C', indices=(0, 0)))", differences)
-        _, differences = table2_rows.compare(gemm(2, 3, 4), shortened(2, 3, 4), {"C": "ikj"})
+        _, differences = table2_rows.compare(gemm(2, 3, 4), shortened(2, 3, 4), {"C": "ikj"}, table2_rows.NestContract(("A", "B"), ("C",), ("C",)))
         self.assertIn("C: work 24 and 24 points against the nest's 18", differences)
         self.assertIn("C: the points differ from the nest's", differences)
         self.assertIn("Word(array='C', indices=(0, 0)): a chain of 4 against the nest's 3", differences)
+
+    def test_ledger_refuses_an_in_place_gemm_and_out_of_domain_point(self):
+        p = gemm(2, 3, 4)
+        contract = table2_rows.NestContract(("A", "B"), ("C",), ("C",))
+        wrong = Program(p.extents, p.statements.values(), ("C",), in_place=("C",))
+        _, differences = table2_rows.compare(wrong, table2_rows.gemm_nest(2, 3, 4), {"C": "ikj"}, contract)
+        self.assertTrue(any(line.startswith("inputs ") for line in differences))
+        self.assertIn("compulsory traffic 32 against the nest's 26", differences)
+        _, differences = table2_rows.compare(p, table2_rows.gemm_nest(3, 3, 4), {"C": "ikj"}, contract)
+        self.assertTrue(any("refuses" in line for line in differences))
+
+    def test_ledger_refuses_assignment_in_place_of_implicit_accumulation(self):
+        # No reduction: the accesses alone cannot distinguish assignment from accumulation into zero.
+        a, b, c = Access("A", "i"), Access("B", "i"), Access("C", "i")
+        p = Program({"i": 2}, [Statement(output=c, operands=(a, b), reduction="", function=lambda a,b: a*b)], ("C",))
+        nest = [("C", {"i": i}, Word("C", (i,)), (Word("A", (i,)), Word("B", (i,)))) for i in range(2)]
+        _, differences = table2_rows.compare(p, nest, {}, table2_rows.NestContract(("A", "B"), ("C",), ("C",)))
+        self.assertTrue(any(line.startswith("implicit accumulators") for line in differences))
