@@ -34,3 +34,22 @@
 - The final review confirmed the mathematical scope and direct specialization
   without caller aliases. Each remaining review correction has a targeted
   regression (15 symbolic/polynomial and 8 control/README tests passed).
+
+## Final regression record
+
+The second full discovery run collected 600 tests: 599 passed and one
+wall-clock assertion failed at 53.04 ms against its existing 50 ms limit
+(`test_model.RuledWorkTests.test_the_work_of_a_ruled_domain_costs_the_same_at_a_thousand_as_at_four`,
+LU-shaped domain at extent 1000). The computed work remained correct.
+Five isolated runs of that test passed. A local repeated comparison of
+the same 1000-extent declaration (25 trials per version, no other change
+to the timer) measured median/max 32.57/40.41 ms at the pinned main and
+29.33/38.40 ms with the symbolic changes. Neither sample crossed 50 ms.
+These timings show no reproducible slowdown in this check; they are not
+a general performance guarantee. The original timing threshold was left
+unchanged. After the final Unicode guard and documentation corrections,
+32 focused tests covering the symbolic, ruled-domain, source and README
+checks also passed.
+
+Reproduce with `PYTHONPATH=src python -m unittest discover -s tests -v`
+and, separately, `PYTHONPATH=src python -m unittest tests.test_model.RuledWorkTests -v`.
