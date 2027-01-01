@@ -6,6 +6,8 @@ from itertools import product
 from random import Random
 import unittest
 
+from tests import extended
+
 from deinsum import (
     Access, BoxOrder, Candidate, EVERY_TRACE, Infeasible, Miss, NoFit, PhaseLocal, Point, Program, Replay, Scope, Statement, Word, analyze_io,
     box_updates, candidate_orders, right_looking_cholesky, example_one, fusion, gemm, lu,
@@ -139,6 +141,7 @@ class AnalyzeIoTests(unittest.TestCase):
         self.assertIsNone(analyze_io(program, 1).soap_reference[0].inner_tile)
         self.assertEqual(analyze_io(program, 2).soap_reference[0].inner_tile, ((1, 1),) * 3)
 
+    @extended
     def test_a_derived_box_is_an_order_that_replays_to_the_published_traffic(self):
         p = gemm(8, 8, 8)
         report = analyze_io(p, capacity=8)
@@ -506,6 +509,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual(tile.reduction_sides, {axis: 1})
                 self.assertEqual(list(tile.trace(p)), list(full.trace(p)))
 
+    @extended
     def test_a_full_inner_side_preserves_the_cheaper_outer_partition(self):
         # At S=64 the four reduction sides tie at two. Holding the full 2×4 output box for all 64 steps needs
         # 80 words. Releasing it after each j fits in 48; omitting this order used to cost 344 instead of 296.
@@ -710,6 +714,7 @@ class AnalyzeIoTests(unittest.TestCase):
                     self.assertEqual(chosen.counted.cost, run.cost)
                     self.assertEqual(run.cost, (optimum + excess, capacity, 24))
 
+    @extended
     def test_an_order_boxing_each_member_fits_where_one_boxed_statement_does_not(self):
         # RI-TJ at three and four words. An order boxing one statement runs the other whole, and either whole needs 64 words, so
         # nothing of that family fits. V in single-p boxes and then J in single-point boxes fits three words under either rule
@@ -1080,6 +1085,7 @@ class AnalyzeIoTests(unittest.TestCase):
                 self.assertEqual(report.lower_bound, 40)
                 self.assertEqual(type(report.certificate.no_trace).__name__, {"NoFit": "Miss", "Candidate": "NoneType"}[kind])
 
+    @extended
     def test_the_same_report_answers_the_counts_before_the_candidates_are_counted_and_the_floor_after(self):
         # The band between the widest update and the least peak, where feasibility is a fact about the family's orders and
         # no lemma the spec states fixes it at construction: C += A·B with C a final output, beside LU's update on D in

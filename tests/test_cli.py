@@ -4,8 +4,11 @@ from subprocess import check_output
 import sys
 import unittest
 
+from tests import extended
+
 
 class CommandTests(unittest.TestCase):
+    @extended
     def test_each_example_reports_its_published_comparison(self):
         for example, results in [
             ("gemm", ["phase lower bound 368 at X=24 and 374 at the strongest integer budget X=19; tiled schedule traffic 576"]),

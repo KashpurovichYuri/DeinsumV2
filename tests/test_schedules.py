@@ -4,6 +4,8 @@ from collections import Counter
 from itertools import chain
 import unittest
 
+from tests import extended
+
 from deinsum import (
     Access, BoxOrder, BoxSequence, Candidate, Move, Point, Program, Replay, Statement, Word, analyze_io, best_feasible_candidate_by_replay,
     box_spans, box_supplies, box_updates, candidate_orders, consume_each_h, emit_moves_for_grouped_updates, fusion, gemm, mttkrp,
@@ -180,6 +182,7 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot drop unsaved live word: Word\\(array='x', indices=\\(0,\\)"):
             replay(p, data, p.total_words, order.trace(p), False)  # The box's moves drop each x unsaved: the strict rule refuses.
 
+    @extended
     def test_the_family_offers_a_sequence_for_each_connected_group_whose_members_reduce(self):
         # One sequence per combination of the members' sides, the members in declaration order, offered after the single boxes.
         # RI-TJ's p, i and j by one to four give 64, of which exactly one fits three words; fusion's h and y give 8 at 2^3 and 64

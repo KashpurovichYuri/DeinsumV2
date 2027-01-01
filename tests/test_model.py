@@ -7,6 +7,7 @@ import re
 from time import perf_counter
 from random import Random
 import unittest
+from unittest.mock import patch
 
 from deinsum import (
     Access, Candidate, ImageSize, Miss, Point, Program, Statement, Word, analyze_io, right_looking_cholesky, consume_each_h, deinsum_chain, emit_moves_for_grouped_updates,
@@ -1147,22 +1148,23 @@ class RuledWorkTests(unittest.TestCase):
             self.assertEqual(p.work_of("s"), len(nest_points(axes, extents, bounds)), (axes, extents, bounds))
         self.assertGreater(refused, 0)
 
-    def test_the_work_of_a_ruled_domain_costs_the_same_at_a_thousand_as_at_four(self):
-        # The summation's cost follows the bounds, not the extents: each domain is declared and counted in well under the
-        # time enumerating it at a thousand would take. Measured at most 4 ms at four and 24 ms at a thousand, the
-        # search for each axis's coordinates growing with the extent's logarithm; the bound of 50 ms is twice the larger.
-        for axes, extents, bounds, closed in [
-            ("ijk", lambda n: {"i": n, "j": n, "k": n}, dict(TRMM.bounds), lambda n: n * n * (n + 1) // 2),  # TRMM.
-            ("kij", lambda n: {"i": n, "j": n, "k": n}, dict(TRAILING_SQUARE_SUM.bounds), lambda n: n * (n - 1) * (2 * n - 1) // 6),  # LU's domain.
-            ("ij", lambda n: {"i": n, "j": n, "w": 3}, {"j": (0, "i+W")}, lambda n: sum(min(i + 3, n) for i in range(n))),  # The uneven split.
-            ("ti", lambda n: {"i": n, "t": n}, {"t": ("1", "T"), "i": ("t", "I-t")}, lambda n: sum(max(n - 2 * t, 0) for t in range(1, n))),  # Example 1.
-        ]:
-            for size in (4, 1000):
-                with self.subTest(axes=axes, size=size):
-                    started = perf_counter()
+    def test_work_of_large_ruled_domains_without_point_enumeration(self):
+        # Check the intended invariant, not a host-specific 50 ms latency.
+        # A million-wide domain makes per-update enumeration impractical.
+        cases = [
+            ("ijk", lambda n: {"i": n, "j": n, "k": n}, dict(TRMM.bounds), lambda n: n*n*(n+1)//2),
+            ("kij", lambda n: {"i": n, "j": n, "k": n}, dict(TRAILING_SQUARE_SUM.bounds), lambda n: n*(n-1)*(2*n-1)//6),
+            ("ij", lambda n: {"i": n, "j": n, "w": 3}, {"j": (0, "i+W")}, lambda n: n*(n+5)//2-3),
+            ("ti", lambda n: {"i": n, "t": n}, {"t": ("1", "T"), "i": ("t", "I-t")},
+             lambda n: ((n-1)//2)*(n-1-(n-1)//2)),
+        ]
+        for axes, extents, bounds, closed in cases:
+            for size in (4, 10**6):
+                with self.subTest(axes=axes, size=size), \
+                        patch.object(Program, "points", side_effect=AssertionError("enumerated points")), \
+                        patch("deinsum.model.nested_points", side_effect=AssertionError("enumerated ruled points")):
                     p = bare(axes, extents(size), bounds)
                     self.assertEqual(p.work_of("s"), closed(size))
-                    self.assertLess(perf_counter() - started, 0.05)
 
     def test_a_rule_whose_bounds_order_on_two_axes_is_refused_naming_the_two_bounds(self):
         # k from j+1 to i-j: which of the lower and the upper bound wins depends on i - 2j, a condition on two axes

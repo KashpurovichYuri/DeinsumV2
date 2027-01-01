@@ -4,6 +4,8 @@ from collections import deque
 from itertools import combinations, product
 import unittest
 
+from tests import extended
+
 from deinsum import (
     Access, Move, Point, Program, Replay, Statement, Word, each_intermediate_feeds_one_consumer,
     emit_moves_for_grouped_updates, gemm, live_counts, min_capacity_at_compulsory_traffic, mttkrp, replay,
@@ -279,6 +281,7 @@ class ThresholdUnderPermissionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsaved live"):  # The same trace needs permission.
             replay(shared_product, data, 12, trace, False)
 
+    @extended
     def test_tiny_mttkrp_threshold_is_eleven_under_the_default_rule_by_exhaustion(self):
         p = mttkrp(2, 2, 2, 2)
         data = {"t": [[[1, 2], [3, 4]], [[-1, 0], [2, 5]]], "v": [[2, -1], [3, 4]], "w": [[-2, 1], [5, 2]]}
