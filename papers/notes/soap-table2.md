@@ -11,6 +11,10 @@ Review of [DeinsumV2 at 126c759](https://github.com/KashpurovichYuri/DeinsumV2/t
 > See [the new certificate and proof](symbolic-a4.md) for current results and
 > limitations. Findings below retain the original review context.
 
+> Later follow-up: see [the shared-factor discrepancy study](shared-factor-gap.md)
+> for a complete asymptotic SYRK schedule in the reduced ordered model and
+> the narrower Cholesky phase observation. No full source equivalence is claimed.
+
 ## Review findings
 
 ### Standards

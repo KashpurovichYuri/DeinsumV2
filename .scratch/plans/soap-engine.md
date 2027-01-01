@@ -24,11 +24,24 @@ Every number either matches the pinned DaCe/Deinsum pipeline or names the
 difference.
 
 RI-TK (`is,msp->imp` then `imp,inp->mn`) is the first RI variation and a
-control for the engine. No bound for it is known to us: what the engine
+deferred application, not a gate for the general SOAP engine. No bound for it is known to us: what the engine
 states for it is a result to derive under each contract, not a reference to
 check against. The other controls are 2MM (`ij,jk,kl->il`), the chain Deinsum
 works through in its §II (`ijk,ja,ka,al->il`), and, for the single-statement
 layers, GEMM, a stencil and LU from SOAP's Table 2.
+
+## Current core checkpoint
+
+The [architecture and validation review](../../papers/notes/architecture-validation.md)
+sets the next engineering checkpoint: one common typed certificate
+and proof-selection contract, followed by shared SDG/mixed-supply
+analysis, affine/multi-writer coverage, and replayable legal tiles.
+Do not prioritize the RI-TK application yet. Keep representative
+SOAP controls rather than requiring a full PolyBench census. The
+[shared-factor gap study](../../papers/notes/shared-factor-gap.md) is
+an open source/pin reconciliation: native SYRK has a whole-schedule
+asymptotic witness, Cholesky only a local cap witness. Preserve both
+under their named models.
 
 ## What should be achieved
 
@@ -217,7 +230,7 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | A4 | General single-statement solver | prototype (partial) | A3 | [13a](../specs/13a-symbolic-terms.md): exact symbolic work, cover cap and continuous budget/intensity for a fresh unshifted statement, finite phase check. Four comparison terms match on declared models. [Extent-aware caps](../tickets/13a-symbolic-terms/03-extent-aware-envelope.md) implemented: exact augmented-cover vertices, dominance conditions and finite counts. [Jacobi sweeps](../tickets/13a-symbolic-terms/05-jacobi-space-time.md) and 1D translated input images, symbolic compulsory and retained capacity implemented; [space-time proof](../../papers/notes/jacobi-space-time.md) derives the coefficient with finite boundary correction and strict replay. General affine domains and coefficient-optimal tie selection remain open. See [proof and comparison](../../papers/notes/symbolic-a4.md). |
 | A5 | Projections | prototype (partial) | A3 | [Version roles](../../papers/notes/version-projections.md): LU coefficient, weaker Cholesky/triangular SYRK and explicit overlap counterexample. [Affine pair image](../../papers/notes/affine-projections.md): exact multiplicity and rectangular image, arbitrary-subset bounds. Full affine declarations and convolution phase analysis remain open. |
 | A6 | Multi-statement generalization | pilot (partial) | A2, R1, R2 | [Joint product path proof](../../papers/notes/joint-products.md) derives 2MM and 3MM terms under compute-once at one common X. General SDG enumeration, mixed supply/recomputation and Theorem 1 remain open; see the §6 restatement. |
-| A7 | SDG engine and enumeration | prototype | A6, A3 | Candidate groups for 2MM, the §II chain, RI-TK, fusion and MTTKRP; each difference from the pin's record explained |
+| A7 | SDG engine and enumeration | prototype | A6, A3 | Candidate groups for 2MM/3MM, the §II chain, fusion and MTTKRP; each difference from the pin's record explained. RI-TK deferred. |
 | A8 | Program-level accounting | prototype | A6, A7 | Theorem 1 for SOAP's class and joint phase counts for the ordered contract, selected by contract. Absorbs [09/14](../tickets/09-analysis-and-ri/14-proof-selection.md) |
 | A9 | Several statements writing one array in statement order | prototype | A3, A7 | The chain of an address's versions across statements, with the kernels' omitted statements as its controls: the scaling of an output by `β` (GEMM, 2MM, SYRK, SYMM) and the divisions of LU and Cholesky, which every Table 2 row then gains. Statements that interleave still wait for a joint order (A6). Agreed on 2026-12-27: leading-order statements stand until this lands, and each row says what it omits |
 | B1 | Tiles to legal schedules | prototype | A4, A8 | X versus S; legality under ordered reductions; a cost formula for a derived schedule, checked by replay on small inputs |

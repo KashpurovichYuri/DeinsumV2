@@ -11,7 +11,8 @@ The [extent envelope](#derive-extent-aware-bounds) checks active size
 regimes. A pair-affine image primitive is available; full convolution
 integration, general joint/recomputation accounting and attaining tiles
 remain open. Full PolyBench coverage is deferred.
-See the [capability and scope matrix](papers/notes/capabilities.md).
+See the [capability and scope matrix](papers/notes/capabilities.md),
+[research note index](papers/notes/README.md) and [architecture review](papers/notes/architecture-validation.md).
 
 - [Run an example](#run-the-examples) or [declare a program](#use-your-own-declaration).
 - [Check the Table 2 results](#soap-table-2) and [work through the symbolic derivation](papers/notes/soap-table2.md#derive-three-continuous-terms).
@@ -341,11 +342,20 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 
 `candidate()` ranks fitting orders by transfers, peak, executed updates, then family order. `candidate_trace()` makes a fresh trace or raises `ValueError` naming the failure. `NoFit` lists each order's `Miss` with peak evidence only. `Infeasible` exhibits an update whose distinct words cannot coexist. The family has limits: for MTTKRP at `2⁴`, under either rule, it moves 24 words at capacity ten against an independent optimum of 21. At eleven both costs are 20.
 
+## Validation tiers
+
+`python -m tests.run fast` omits only explicitly marked expensive
+search/integration checks. `python -m tests.run extended` runs those
+checks; `python -m tests.run full` or normal unittest discovery runs
+everything. The [validation review](papers/notes/architecture-validation.md)
+explains the distinction. Run full checks before releasing or changing
+schedule search/selection; measure domain performance separately.
+
 ## Roadmap
 
 1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
 2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. LU and weaker Cholesky/SYRK projection certificates and a pair-affine primitive are implemented. Extend the affine representation and close the coefficient gaps; keep scope explicit.
-3. **Analyze programs (A6–A9).** Short product paths have a joint compute-once cap. Extend to mixed supply/recomputation, general SDG enumeration, and checked proof selection before RI-TK. Validate against the paper and pin separately.
+3. **Analyze programs (A6–A9).** Integrate existing proofs through a common typed result, then generalize mixed supply/recomputation, SDG enumeration, and checked proof selection. Validate against the paper and pin separately; defer RI-TK until the representative SOAP scenarios are covered.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
 The [review](papers/notes/soap-table2.md#proposed-work-and-acceptance-checks) gives the proposed order and acceptance checks. The [engine plan](.scratch/plans/soap-engine.md) tracks the stages and the [longer roadmap](.scratch/plans/09-20.md) covers later work.

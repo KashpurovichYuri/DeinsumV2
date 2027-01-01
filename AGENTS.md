@@ -17,7 +17,9 @@ independently of its solver, and keep certificates and replay on exact
 rationals from the standard library; every other dependency sits behind a
 seam.
 
-The RI program, in variations to be chosen later, is what the engine is for.
+The RI program, in variations to be chosen later, is a deferred application
+of the engine. General and correct SOAP coverage comes first; do not
+introduce RI-specific proof rules or prioritize RI-TK before it.
 Its first variation is RI-TK, `is,msp->imp` then `imp,inp->mn`, for which no
 bound is known: what the engine states for it is a result to derive under
 each contract. The controls before it are 2MM, the chain of Deinsum's §II,
@@ -60,7 +62,8 @@ fundamentals.
   analysis on a remote server. It stays outside the installed package and needs its
   own environment; its solver is a seam with an open default.
 - [`papers/notes/`](papers/notes/) pairs derivations and figures with replayable
-  programs. [Specs](.scratch/specs/) are numbered by milestone; keep one
+  programs. The [note index](papers/notes/README.md) distinguishes current
+  proofs, open discrepancies and historical evidence. [Specs](.scratch/specs/) are numbered by milestone; keep one
   [ticket directory](.scratch/tickets/) per matching milestone and number
   tickets in dependency order. Link specs, blockers and verification evidence.
 
@@ -107,6 +110,10 @@ fundamentals.
   correctness check. Extend an existing case when only the data changes.
   Remove repeated checks with the same reasoning; keep independent evidence
   such as the tiny order counts. Private helpers do not need tests of their own.
+  Use the fast/extended tiers for local feedback; normal discovery covers
+  both and is required before release or schedule-search changes. Move
+  host-dependent latency measurements to benchmarks while retaining
+  deterministic correctness and complexity checks.
 - Follow COSMA/SOAP/Deinsum notation for I/O and the RI paper for chemistry.
   Identify the equation, figure, or section being used and explain any change
   of symbols or assumptions. Treat `papers/gpt/` and `papers/z-ai/` (third-party
