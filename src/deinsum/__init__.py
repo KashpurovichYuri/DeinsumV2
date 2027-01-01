@@ -12,6 +12,7 @@ from .analyze import (
 )
 from .bounds import EVERY_TRACE, ChargedClass, PhaseBound, PhaseLocal, Scope, Stop, cover_counts, group_counts, phase_bound, phase_bounds, phase_local_holds, three_projection_bound
 from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power, tile_constants, tensor_weights, uncovered_axes
+from .extents import ExtentBound, ExtentCap, ExtentEnvelope, Inequality, analyze_extents
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
     AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
@@ -55,5 +56,5 @@ __all__ = [
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
-    "each_intermediate_feeds_one_consumer",
+    "each_intermediate_feeds_one_consumer", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
 ]

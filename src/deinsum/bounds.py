@@ -6,7 +6,7 @@ from fractions import Fraction
 from itertools import product
 from math import ceil, prod
 
-from .covers import Cover, WorkCap, cover_family, tensor_weights, uncovered_axes
+from .covers import Cover, MonomialWorkCap, WorkCap, cover_family, tensor_weights, uncovered_axes
 from .model import Access, Move, Point, Program, Statement, Word
 
 # A cover weights the three projections of a statement equally; the standalone three-projection count takes it.
@@ -195,7 +195,7 @@ class PhaseBound:
 
 
 def phase_bound(
-    capacity: int, work: int, caps: Sequence[WorkCap], *, artificial: int = 0, floor: int = 0,
+    capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
     covers: tuple[Cover, ...] = (), classes: Sequence[tuple[Sequence[Access], Cover, Sequence[tuple[str, str]]]] = (),
 ) -> PhaseBound:
@@ -281,7 +281,7 @@ def phase_bound(
     return certify(replace(best, stop=Stop(FITS, evaluated, x)))
 
 
-def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
+def _fallen_estimate(caps: Sequence[WorkCap | MonomialWorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
     """Enclose ``U(x) - A`` when the envelope is non-increasing from ``x`` and the enclosure has fallen to ``best``; else ``None``."""
     low = high = slope = Fraction(0)
     for limit in caps:
@@ -297,7 +297,7 @@ def _fallen_estimate(caps: Sequence[WorkCap], capacity: int, work: int, artifici
     return (span / (high - k) - artificial, estimate) if estimate <= best else None
 
 
-def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap], cap, at) -> PhaseBound:
+def _linear(capacity: int, work: int, artificial: int, caps: Sequence[WorkCap | MonomialWorkCap], cap, at) -> PhaseBound:
     """Take the strongest count of caps that are all linear in the budget: a closed form, or the right ends of the count steps.
 
     With ``c(X) = sum floor(C_j X)`` and ``C = sum C_j`` over ``k`` caps,

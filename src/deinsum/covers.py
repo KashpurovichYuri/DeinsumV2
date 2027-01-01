@@ -141,6 +141,44 @@ class WorkCap:
         return low / (budget - capacity), high / (budget - capacity)
 
 
+
+@dataclass(frozen=True)
+class MonomialWorkCap:
+    """Specialize an extent-weighted cap C X**alpha to exact rational powers.
+
+    The coefficient is the root of a positive rational. Its exponent is
+    at least one, so the existing finite phase optimizer applies.
+    """
+    radicand: Fraction
+    root: int
+    exponent: Fraction
+
+    def __post_init__(self):
+        """Check the exact positive coefficient and supported exponent."""
+        if (not isinstance(self.radicand, (int, Fraction)) or isinstance(self.radicand, bool)
+                or self.radicand <= 0 or type(self.root) is not int or self.root < 1
+                or not isinstance(self.exponent, (int, Fraction)) or isinstance(self.exponent, bool)
+                or self.exponent < 1 or (self.exponent * self.root) % 1):
+            raise ValueError("a phase monomial needs a positive exact coefficient and exponent >= 1 with a common root")
+        object.__setattr__(self, "radicand", Fraction(self.radicand))
+        object.__setattr__(self, "exponent", Fraction(self.exponent))
+
+    def _raised(self, budget):
+        """Raise the cap to its common root at a nonnegative rational budget."""
+        if not isinstance(budget, (int, Fraction)) or isinstance(budget, bool) or budget < 0:
+            raise ValueError("the budget is a nonnegative rational")
+        return self.radicand * Fraction(budget) ** int(self.exponent * self.root)
+
+    def floor(self, budget: int) -> int:
+        """Find the exact integer floor by comparing integer powers."""
+        if type(budget) is not int:
+            raise ValueError("the budget is a nonnegative integer")
+        return _largest_power_below(self.root, int(self._raised(budget)))
+
+    def enclosure(self, budget: int | Fraction) -> tuple[Fraction, Fraction]:
+        """Enclose the specialized work cap by certified rationals."""
+        return rational_power(self._raised(budget), Fraction(1, self.root))
+
 def rational_power(rational: Fraction, exponent: Fraction) -> tuple[Fraction, Fraction]:
     """Enclose a rational power of a nonnegative rational between dyadic rationals of ``BITS`` places.
 

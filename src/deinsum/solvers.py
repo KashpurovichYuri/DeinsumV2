@@ -206,3 +206,26 @@ def _centroid(points: Sequence[tuple[Fraction, ...]]) -> list[Fraction]:
     """Average equally the points of one optimal set."""
     count = len(points)
     return [sum((point[a] for point in points), Fraction(0)) / count for a in range(len(points[0]))]
+
+
+@cache
+def extent_vertices(incidence: tuple[tuple[int, ...], ...]) -> tuple[tuple[Fraction, ...], ...]:
+    """Enumerate minimal augmented-cover vertices using exact active sets.
+
+    For access weights w, singleton weights are p[a]=max(0,1-E[:,a]·w).
+    The graph is piecewise affine, with breakpoints E[:,a]·w=1 and
+    w[m]=0. Enumerate their independent intersections in w-space, rather
+    than adding one expensive LP variable per axis. This does not optimize
+    the nonlinear AM–GM coefficient over a continuous face.
+    """
+    rows, axes = len(incidence), len(incidence[0])
+    equations = [(tuple(int(i == m) for i in range(rows)), 0) for m in range(rows)]
+    equations += [(tuple(row[a] for row in incidence), 1) for a in range(axes)]
+    found = set()
+    for chosen in combinations(equations, rows):
+        point = solve_exact([row for row, _ in chosen], [rhs for _, rhs in chosen])
+        if point is not None and all(w >= 0 for w in point):
+            residual = tuple(max(Fraction(0), ONE - sum(w * row[a] for w, row in zip(point, incidence)))
+                             for a in range(axes))
+            found.add(point + residual)
+    return tuple(sorted(found))

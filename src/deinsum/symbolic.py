@@ -199,13 +199,8 @@ class SymbolicReport:
                 outside.append(axis)
         return tuple(outside)
 
-    def finite_bound(self, capacity: int, *, budget: int | None = None) -> PhaseBound:
-        """Count finite phases with exact rounding and compulsory traffic under the certified scope.
-
-        For the supported single fresh statement there are no artificial
-        charges, and every legal trace is covered. The continuous term alone
-        omits the final incomplete phase and must not be used in its place.
-        """
+    def _phase_cover(self, capacity: int) -> Cover:
+        """Recheck the scope and cover before counting any finite phase."""
         if self.cover is None:
             raise ValueError("no phase certificate: " + "; ".join(self.reasons))
         if len(self.program.statements) != 1:
@@ -224,6 +219,17 @@ class SymbolicReport:
             raise ValueError("capacity must be a positive integer")
         if capacity < len(self.program.update_with_most_words(name)[1]):
             raise ValueError("capacity is too small for an update")
+        return cover
+
+    def finite_bound(self, capacity: int, *, budget: int | None = None) -> PhaseBound:
+        """Count finite phases with exact rounding and compulsory traffic under the certified scope.
+
+        For the supported single fresh statement there are no artificial
+        charges, and every legal trace is covered. The continuous term alone
+        omits the final incomplete phase and must not be used in its place.
+        """
+        cover = self._phase_cover(capacity)
+        statement = self.program.statement(next(iter(self.program.statements)))
         return phase_bound(capacity, self.program.work, (cover.cap(statement.accesses),),
                            floor=self.program.compulsory, budget=budget, cover=cover,
                            classes=((statement.accesses, cover, ()),))
