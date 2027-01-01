@@ -41,6 +41,7 @@ from .schedules import (
     schedule_in_statement_order, trace_in_statement_order,
 )
 from .symbolic import PowerProduct, StatementVolume, SymbolicReport, SymbolicTerm, analyze_symbolic
+from .version_projections import ProjectionCandidate, ProjectionReport, analyze_projections
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
@@ -61,5 +62,5 @@ __all__ = [
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
-    "each_intermediate_feeds_one_consumer", "Translation1D", "translated_inputs", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
+    "each_intermediate_feeds_one_consumer", "ProjectionCandidate", "ProjectionReport", "analyze_projections", "Translation1D", "translated_inputs", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
 ]

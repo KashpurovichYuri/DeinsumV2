@@ -175,13 +175,11 @@ def _ordered_count(axes, edges, symbol):
     return result
 
 
-def domain_volume(program, name, dimensions):
-    """Count a box or equal-extent pairwise ordered domain, or return None for a different rule.
+def ordered_constraints(program, name):
+    """Extract axis comparisons from recognized box or ordered-domain rules.
 
-    The accepted bounds express only axis comparisons and full extent
-    boundaries. Clipping to the declared extents is redundant for these
-    comparisons. A differing extent, shifted boundary or other affine rule
-    is refused rather than simplified or extrapolated from finite counts.
+    Return (a,b,strict) for a+strict<=b; refuse other affine rules.
+    These implications do not require the two axes to have equal extents.
     """
     axes = program.axes[name]
     edges = []
@@ -200,6 +198,24 @@ def domain_volume(program, name, dimensions):
             if prior not in axes or len(prior) != 1 or not prior.islower() or prior == axis:
                 return None
             edges.append((axis, prior, int(not upper.endswith("+1"))))
+    return tuple(edges)
+
+
+def domain_volume(program, name, dimensions):
+    """Count a box or equal-extent pairwise ordered domain, or return None for a different rule.
+
+    Clipping to the declared extents is redundant for the accepted
+    comparisons. A differing extent, shifted boundary or other affine
+    rule is refused rather than extrapolated from finite counts.
+    """
+    edges = ordered_constraints(program, name)
+    if edges is None:
+        return None
+    return ordered_volume(program.axes[name], dimensions, edges)
+
+
+def ordered_volume(axes, dimensions, edges):
+    """Count a domain under supplied ordered-axis comparisons and extent equalities."""
     if any(dimensions[a] != dimensions[b] for a, b, _ in edges):
         return None
     remaining = set(axes)
