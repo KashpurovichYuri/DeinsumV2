@@ -1,8 +1,8 @@
 """Describe repeated assignments with value versions across sweep boundaries.
 
 Each sweep is an ordinary Program; repeating the same storage names gives
-the ordered source graph, not separate allocated time slices. This model
-does not yet admit a joint pebbling bound or a temporally tiled replay.
+the ordered source graph, not separate allocated time slices. The space_time and sweep_replay modules provide a restricted joint
+entry bound and strict physical-buffer replay.
 """
 
 from collections.abc import Iterator, Mapping
@@ -29,8 +29,8 @@ class RepeatedAssignments:
     The period names the physical buffers and each output preserves unwritten
     addresses. Repeating the period does not introduce additional input words
     or output arrays. Each local Program has a single assignment statement.
-    The version graph captures flow dependencies, not yet the anti-dependence
-    constraints for reordering updates in the same physical buffers.
+    The version graph captures flow dependencies; sweep_replay separately
+    checks overwrite anti-dependencies for reordering physical buffers.
     """
     period: tuple[Program, ...]
     repeats: int

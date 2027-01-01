@@ -131,7 +131,7 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | gesummv | $2N^2$ | Listed | — |
 | gramschmidt | $MN^2/\sqrt S$ | Variants | — |
 | heat3d | $6N^3T/\sqrt[3]{S}$ | Listed | — |
-| jacobi1d | $2NT/S$ | Both DaCe sweeps declared | Exact work, 1D translated images and compulsory floor; space-time proof open |
+| jacobi1d | $2NT/S$ | Both DaCe sweeps declared | [Boundary-corrected coefficient derived](jacobi-space-time.md); strict replay, no attaining tile claim |
 | jacobi2d | $4N^2T/\sqrt S$ | Listed | — |
 | 2mm | $4N^3/\sqrt S$ | Listed | Two products, joint proof open |
 | 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), joint proof open |
@@ -198,7 +198,7 @@ The [symbolic statement certificate](symbolic-a4.md) implements the rectangular 
 
 ### 3. Add access projections and a real stencil (A4–A5)
 
-Use [the single-statement analysis](soap-restatement.md) to test clipped translated sets, boundaries and overlap before assuming a rectangular optimum. Both source sweeps of Jacobi-1D and their fixed boundaries are now declared. Derive the external-version cap of a space-time phase before claiming the full $2NT/S$ target. Example 1 by itself does not supply that result. Jacobi-2D and Heat-3D are later controls for the change of memory exponent.
+Use [the single-statement analysis](soap-restatement.md) to test clipped translated sets, boundaries and overlap before assuming a rectangular optimum. Both source sweeps of Jacobi-1D and their fixed boundaries are now declared. The [space-time entry proof](jacobi-space-time.md) derives the bulk intensity from arbitrary phase sets and recovers $2NT/S$ with finite boundary corrections. Example 1 by itself does not supply that result. Jacobi-2D and Heat-3D are later controls for the change of memory exponent.
 
 For the reduced factorizations, first derive the exact update counts $N(N-1)(2N-1)/6$ for LU and $N(N-1)(N-2)/6$ for Cholesky. The desired coefficients would follow from an applicable $\sqrt S/2$ intensity bound. Prove the access split and version arguments of SOAP §5 before applying that bound. For non-injective indices such as a convolution's $i+a$, retain the overlap assumptions and mark conditional results.
 

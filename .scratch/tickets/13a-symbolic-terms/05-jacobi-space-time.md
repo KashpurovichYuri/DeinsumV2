@@ -1,7 +1,6 @@
 # A4 next: certify the Jacobi space-time phase
 
-Status: started, 2027-01-01. Ordered source versions and 1D shifted
-input images implemented. Symbolic compulsory/retained memory profile implemented; capacity-dependent space-time coefficient open.
+Status: implemented for the checked 1D stencil class. See the [entry proof and finite/effective scope](../../../papers/notes/jacobi-space-time.md). The Table 2 leading coefficient is derived with a boundary correction; optimal tiling and recomputation replay remain open.
 
 Pin: DaCe revision 7688e07e522aaeeae91d216bd856d3fcfa2b9a97,
 tests/polybench/jacobi-1d.py. Two sweeps per T: B from A, A from B,
@@ -59,3 +58,27 @@ Next acceptance:
 - Keep the same mathematical projection/solver seam for A5's triangular
   SYRK, LU and Cholesky. Defer Jacobi-2D, Heat-3D and the rest of the
   source census until a new proof class requires them.
+
+## Boundary-corrected entry proof and replay scope
+
+The extension recognizes rectangular 1D periodic assignments with a fixed
+set D of predecessor displacements including the centre, each using the
+immediately preceding output buffer, and the last output requested.
+Let r=max|D| and d=|D|-1>0. For a counting phase with at most X externally
+supplied versions, centre chains imply at most X distinct spatial columns.
+Discard components of those columns (join gaps at most r) which approach
+a physical boundary within r columns. Each discarded component lies
+within rX of that boundary; the remaining phase's incoming versions are
+a subset of the original incoming versions and none are fixed boundary
+words. The translated-image inequality on successive time rows yields
+a cap sum_{k>=1} max(0,X-dk) <= X^2/(2d) for all its remaining updates.
+Count only the globally fixed bulk of width max(0,M-2rX) in each sweep.
+
+Provide the exact finite phase count at a declared budget (default 2S),
+compulsory floor and unsaturated continuous term with boundary and
+last-phase conditions. Test arbitrary nonrectangular phase sets,
+including phases touching and reusing boundaries, and compare with a
+strict global physical-buffer replay that checks both data and overwrite
+dependencies. The lower bound also covers vertex recomputation in the
+relaxed version CDAG (use distinct updates per phase); replay initially
+supports only compute-once, not arbitrary recomputation or version copies.

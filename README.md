@@ -8,8 +8,9 @@ pass their loop checks. The [symbolic analyzer](#derive-a-symbolic-statement)
 derives four comparison terms and exact work for additional controls.
 The [extent envelope](#derive-extent-aware-bounds) now derives and checks
 active size regimes. Both Jacobi-1D sweeps and their translated input
-projections are declared; joint space-time accounting is open. Next: that
-proof and A5 projections, then joint 2MM/3MM and Deinsum. Full PolyBench
+projections are declared, and a boundary-corrected space-time proof
+derives the Table 2 leading coefficient. Next: A5 projections, then
+joint 2MM/3MM and Deinsum. Full PolyBench
 coverage is a future extension, not the current gate.
 
 - [Run an example](#run-the-examples) or [declare a program](#use-your-own-declaration).
@@ -151,7 +152,8 @@ problem or a legal schedule. See the [derivation](papers/notes/extent-envelope.m
 ### Declare both Jacobi sweeps
 
 ```python
-from deinsum import jacobi1d, translated_inputs, sweep_memory
+from deinsum import (jacobi1d, translated_inputs, sweep_memory,
+                     analyze_space_time, replay_sweeps, trace_sweeps)
 
 p = jacobi1d(5, 2)
 assert p.sweep_count == 4
@@ -160,14 +162,19 @@ projection, = translated_inputs(p.period[0], "B")
 assert projection.minimum(3) == 5
 profile = sweep_memory(p)
 assert profile.specialize() == (7, 3, 10)  # reads, writes, retained words
+assert replay_sweeps(p, None, 10, trace_sweeps(p, 10)).traffic == 10
+proof = analyze_space_time(jacobi1d(102, 100))
+assert str(proof.term) == "(2*M*T)*S^(-1)"
+assert proof.finite_bound(10).count.value == 1330
 ```
 
 The fixed boundary words retain their physical identity across time.
 The interval ledger derives compulsory traffic 2N and sufficient retained
-capacity 2N in symbolic form, independently of T. Per-sweep replay
-verifies values; it does not prove joint temporal I/O for smaller S.
-The [stencil ticket](.scratch/tickets/13a-symbolic-terms/05-jacobi-space-time.md)
-records why the Table 2 coefficient still needs a version-aware proof.
+capacity 2N in symbolic form, independently of T. The [space-time proof](papers/notes/jacobi-space-time.md)
+derives the leading term via incoming versions and excludes an exact
+boundary strip from the finite phase count. Strict physical-buffer
+replay checks interleavings across sweeps; an optimal temporal tiling
+and recomputation replay are not claimed.
 
 ## Use your own declaration
 
@@ -318,7 +325,7 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 ## Roadmap
 
 1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
-2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. Complete the Jacobi space-time version proof, then LU and Cholesky projections. Keep explicit assumptions and a reason for every unsupported case.
+2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. Next LU and Cholesky projections. Keep explicit assumptions and a reason for every unsupported case.
 3. **Analyze programs (A6–A9).** Use the symbolic dependence graph and SOAP Theorem 1 for 2MM and the PolyBench 3MM. Validate each row against the paper and the pinned implementation separately.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
