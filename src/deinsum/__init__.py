@@ -41,7 +41,8 @@ from .schedules import (
     box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
     schedule_in_statement_order, trace_in_statement_order,
 )
-from .symbolic import PowerProduct, StatementVolume, SymbolicReport, SymbolicTerm, analyze_symbolic
+from ._phase_algebra import PowerProduct, SymbolicTerm
+from .symbolic import StatementVolume, SymbolicReport, analyze_symbolic
 from .version_projections import ProjectionCandidate, ProjectionReport, analyze_projections
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 

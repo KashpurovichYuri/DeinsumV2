@@ -14,7 +14,7 @@ from ._symbolic_domain import Polynomial, dimension_map, ordered_constraints, or
 from .bounds import PhaseBound, Scope, phase_bound
 from .covers import Cover, MonomialWorkCap, optimal_cover
 from .model import Access, Program
-from .symbolic import PowerProduct, SymbolicTerm, _cap, _intensity
+from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity, monomial_cap
 
 
 def _closure(nodes, edges):
@@ -81,12 +81,12 @@ class ProjectionCandidate:
     @property
     def budget_factor(self) -> Fraction | None:
         """Return the stationary X/S, or None for a limiting linear branch."""
-        return _intensity(self.cap)[0]
+        return continuous_intensity(self.cap)[0]
 
     @property
     def intensity(self) -> PowerProduct:
         """Return the continuous intensity of this phase cap."""
-        return _intensity(self.cap)[1]
+        return continuous_intensity(self.cap)[1]
 
     @property
     def term(self) -> SymbolicTerm:
@@ -184,7 +184,7 @@ def _symmetric_candidate(program, roles, groups, cover, dims, edges, relations):
     work = ordered_volume(program.axes[name], dims, (*edges,edge))
     if work is None:
         return None
-    cap = _cap((Fraction(1),Fraction(1,2)), "X")
+    cap = monomial_cap((Fraction(1),Fraction(1,2)), "X")
     return ProjectionCandidate("strict symmetric half", work, PowerProduct(cap.radicand/2, cap.root, cap.powers))
 
 
@@ -238,7 +238,7 @@ def _derive_projections(program: Program, *, dimensions=None, solver=None, cover
     if cover is None:
         raise ValueError("no certified fractional cover")
     weights = tuple(sum((cover.weights[i] for i in g),Fraction(0)) for g in groups)
-    candidates = (ProjectionCandidate("ordinary roles", work, _cap(weights,"X")),)
+    candidates = (ProjectionCandidate("ordinary roles", work, monomial_cap(weights,"X")),)
     sym = _symmetric_candidate(program,roles,groups,cover,dims,edges,relations)
     if sym is not None:
         candidates += (sym,)

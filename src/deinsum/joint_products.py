@@ -9,7 +9,8 @@ from ._symbolic_domain import Polynomial
 from .bounds import PhaseBound, Scope, phase_bound
 from .covers import MonomialWorkCap
 from .model import Program
-from .symbolic import PowerProduct, SymbolicTerm, analyze_symbolic, _intensity
+from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity
+from .symbolic import analyze_symbolic
 
 
 @dataclass(frozen=True)
@@ -35,12 +36,12 @@ class JointProductCertificate:
     @property
     def budget_factor(self) -> Fraction:
         """Continuous X/S."""
-        return _intensity(self.cap)[0]
+        return continuous_intensity(self.cap)[0]
 
     @property
     def intensity(self) -> PowerProduct:
         """Continuous joint updates per word."""
-        return _intensity(self.cap)[1]
+        return continuous_intensity(self.cap)[1]
 
     @property
     def term(self) -> SymbolicTerm:

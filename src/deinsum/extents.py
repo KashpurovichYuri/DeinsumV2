@@ -13,7 +13,8 @@ from .bounds import PhaseBound, phase_bound
 from .covers import Cover, MonomialWorkCap, tensor_weights
 from .model import Program
 from .solvers import extent_vertices
-from .symbolic import PowerProduct, SymbolicReport, SymbolicTerm, _cap, _intensity, analyze_symbolic
+from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity, monomial_cap
+from .symbolic import SymbolicReport, analyze_symbolic
 
 
 def _multiply(left: PowerProduct, right: PowerProduct) -> PowerProduct:
@@ -73,8 +74,8 @@ class ExtentCap:
         """Return the unsaturated continuous intensity, excluding constant caps."""
         if not self.exponent:
             return None
-        # _intensity assumes the coefficient's root clears the budget exponent.
-        _, intensity = _intensity(PowerProduct(self.coefficient.radicand, self.coefficient.root,
+        # Evaluate the X-dependent envelope separately from the extent coefficient.
+        _, intensity = continuous_intensity(PowerProduct(self.coefficient.radicand, self.coefficient.root,
                                                (("X", self.exponent),)))
         return PowerProduct(intensity.radicand, intensity.root, self.coefficient.powers + intensity.powers)
 
@@ -103,7 +104,7 @@ def _derive(report: SymbolicReport, weights, proposer: str) -> ExtentCap:
     alpha = sum((w for _, w in charges), Fraction(0))
     if alpha and alpha < 1:
         raise ValueError("the finite optimizer requires a constant or at least linear budget exponent")
-    base = _cap(tuple(w for _, w in charges), "X") if alpha else PowerProduct(Fraction(1), 1, ())
+    base = monomial_cap(tuple(w for _, w in charges), "X") if alpha else PowerProduct(Fraction(1), 1, ())
     coefficient = PowerProduct(base.radicand, base.root, ())
     symbols = dict(report.dimensions)
     for axis, weight in extents:

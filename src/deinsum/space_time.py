@@ -13,7 +13,7 @@ from ._symbolic_domain import dimension_map
 from .bounds import EVERY_TRACE, STATED, PhaseBound, Stop
 from .sweep_memory import sweep_memory
 from .sweeps import RepeatedAssignments, SweepPoint
-from .symbolic import PowerProduct, SymbolicTerm, _intensity
+from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity
 
 
 @dataclass(frozen=True)
@@ -64,12 +64,12 @@ class SpaceTimeCertificate:
     @property
     def budget_factor(self) -> Fraction:
         """Return the stationary phase budget as a multiple of capacity."""
-        return _intensity(self.cap)[0]
+        return continuous_intensity(self.cap)[0]
 
     @property
     def intensity(self) -> PowerProduct:
         """Return the continuous bulk intensity of this envelope."""
-        return _intensity(self.cap)[1]
+        return continuous_intensity(self.cap)[1]
 
     @property
     def term(self) -> SymbolicTerm:
