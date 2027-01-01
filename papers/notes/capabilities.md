@@ -15,7 +15,7 @@ checks cover 21 declarations, not 21 paper coefficients.
 | In-place factor roles | Final-version test, disjointness, marked finite proof; LU matches | Single accumulating statement, unshifted coordinate pairs, sufficient order test; full LU/Cholesky omitted operations open |
 | Shared factor roles | Reflected strict half; weaker Cholesky and triangular SYRK | Separate [gap study](shared-factor-gap.md): Cholesky local panel only; SYRK whole-schedule asymptotic match of native lower/upper bounds. Source/contract reconciliation open |
 | Pair-affine image | Exact rectangular image and maximum fiber; bounds on arbitrary subsets | Not yet an Access; convolution phase cap not established |
-| Short joint products | One shared phase cap for two or three products, 2MM and 3MM coefficients | Each intermediate made once; other projection graphs/mixed supply/recomputation open; not general Theorem 1 |
+| Short joint products | One shared compute-once cap for short paths; [mixed supply](joint-mixed-supply.md) derives 2MM/fork leading terms with intermediate recomputation and depth-dependent finite caps | Mixed supply requires immutable-input producers feeding one final consumer; deeper graphs, version-level replay and general Theorem 1 open |
 | Replay and tiles | Independent finite scalar replay and existing schedule families | A certificate does not imply attainment; no general optimal schedule |
 | Parallel Deinsum | Roadmap and pinned references | Grid ownership, collective traffic, redistribution, virtual ranks and MPI validation still ahead |
 
@@ -25,7 +25,7 @@ Run `python papers/notes/table2_rows.py` and
 `python papers/notes/table2_symbolic.py` after package installation.
 The latter reports eight algebraic matches on declared models:
 GEMM (corrected printed exponent), square SYRK, dense SYMM, fresh TRMM,
-Jacobi-1D, reduced LU and reduced compute-once 2MM/3MM. The three
+Jacobi-1D, reduced LU and reduced 2MM/3MM with native recomputation in the long-reduction regime (also compute-once). The three
 transformed controls do not prove the source variants. It reports two
 known weaker bounds separately (Cholesky and triangular SYRK),
 rather than accepting them as paper matches.

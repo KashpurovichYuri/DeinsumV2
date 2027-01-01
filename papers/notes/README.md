@@ -26,7 +26,9 @@ because other notes, tests, the README and external links refer to them.
 | [In-place version roles](version-projections.md) | Proven sufficient rule; reduced LU and shared-factor bounds |
 | [Shared-factor coefficient discrepancy](shared-factor-gap.md) | SYRK whole-schedule result in reduced model; Cholesky local cap only; source/pin comparison open |
 | [Pair-affine projections](affine-projections.md) | Proven image/fiber primitive; full declaration integration open |
-| [Joint product paths](joint-products.md) | Proven short path shared cap under compute-once; arbitrary recomputation and general graphs open |
+| [Joint product paths](joint-products.md) | Proven short path shared cap under compute-once |
+| [Selected lineages and mixed supply](joint-mixed-supply.md) | Proven shallow 2MM/fork under native recomputation; long chains/general graphs open |
+| [Recomputation contracts and LU](recomputation-contracts.md) | Version-level scope, fixed-CDAG SYRK, separate 2020 LU reference and open full factorization |
 
 ## 3. Paper controls and numerical evidence
 

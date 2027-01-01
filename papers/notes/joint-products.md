@@ -59,7 +59,10 @@ DaCe subgraph fusion (see [restatement](soap-restatement-s6.md) §3):
 it counts each prescribed update, not a fused consumer or merged
 Cartesian loop. It derives no attaining tile, and its finite
 certificate may not be selected under a rule permitting intermediate
-recomputation. Existing analyze_io group selection is unchanged.
+recomputation. Existing analyze_io group selection is unchanged. For a shallow 2MM or
+3MM fork, [the mixed-supply extension](joint-mixed-supply.md) removes
+the compute-once premise using selected lineages and depth-dependent caps;
+it does not extend that proof to the left-associated chain.
 
 Tests enumerate arbitrary small phase subsets, check the projected
 word unions in independently replayed legal traces, check finite

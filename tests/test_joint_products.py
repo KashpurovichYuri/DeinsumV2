@@ -10,7 +10,7 @@ from deinsum import (
 )
 
 
-def recomputing_trace(p):
+def recomputing_trace(p, *, reverse=False):
     """Recreate each required intermediate, including an alternate saved prefix.
 
     Produce a different root after saving the first step, then restore
@@ -20,7 +20,7 @@ def recomputing_trace(p):
     consumer, = p.outputs
     for point in p.points(consumer):
         words = p.words(point)
-        for w in words[:-1]:
+        for w in (reversed(words[:-1]) if reverse else words[:-1]):
             if w.array not in p.intermediates:
                 yield Move("load",w)
                 continue
@@ -175,8 +175,11 @@ class JointProductsTests(unittest.TestCase):
                 actual = replay(p,data,p.total_words,repeated,recomputation=True)
                 self.assertEqual(actual.outputs,expected.outputs)
                 self.assertGreater(actual.updates,p.work)
+                reversed_trace = tuple(recomputing_trace(p, reverse=True))
+                reversed_run = replay(p,data,p.total_words,reversed_trace,recomputation=True)
+                self.assertEqual(reversed_run.outputs,expected.outputs)
                 seen = set()
-                for trace, run in ((repeated,actual),(ordinary,expected)):
+                for trace, run in ((repeated,actual),(reversed_trace,reversed_run),(ordinary,expected)):
                     for budget in (run.peak+1, 2*run.peak, 3*run.peak, run.reads+run.writes+p.work+run.peak):
                         work, phases, classes, marks = phase_evidence(p,trace,run.peak,budget,c)
                         seen.update(classes)
@@ -188,8 +191,7 @@ class JointProductsTests(unittest.TestCase):
                         self.assertLessEqual(bound.full_phases,phases)
                         self.assertLessEqual(bound.value,run.traffic)
                     self.assertLessEqual(c.finite_bound(run.peak).value,run.traffic)
-                self.assertIn((),seen)
-                self.assertIn(tuple(p.intermediates),seen)
+                self.assertEqual(seen,{k.local for k in c.classes})
 
     def test_mixed_supply_caps_preserve_depth_and_refuse_deeper_graph(self):
         p = polybench_three_mm(3,4,5,6,7)

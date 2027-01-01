@@ -72,7 +72,10 @@ relative to the leading N^3/sqrt(S) term when sqrt(S)/N -> 0,
 as do the last-phase and lower-degree work corrections. The rule
 does not assume the output is copied to a distinct physical array.
 It is for the protected final-output chain, not arbitrary
-recomputation of incomplete accumulators.
+recomputation of incomplete accumulators. For the narrower
+shared immutable-factor SYRK case, [a selected-output-lineage argument](recomputation-contracts.md)
+extends the mathematical bound to repeated vertices of the fixed CDAG;
+this is not yet generalized version-level replay.
 
 ## Derived coefficients
 

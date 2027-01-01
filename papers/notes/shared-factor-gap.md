@@ -37,7 +37,9 @@ matching a printed coefficient. See [role proof](version-projections.md).
   address union. This is a concrete mechanism to investigate, not
   yet a verified explanation of every step of the Cholesky/SYRK
   estimator. The repository's [pinned reproduction](../../repro/upstream-soap/README.md)
-  has no full captures of these two cases. Next capture the actual
+  has no full captures of these two cases. For the fixed ordered reduced SYRK CDAG, a selected final-output lineage
+argument also covers repeated version vertices (see [contracts](recomputation-contracts.md));
+native version-level replay remains open. Next capture the actual
   SDFG, access/SSA records, dominator expression, W, rho, and solver
   input/output for each; compare to the archive and the paper separately.
 

@@ -5,12 +5,14 @@ DeinsumV2 analyzes **sequential data movement** for declared loop nests and tens
 **Current milestone — SOAP Table 2 (A3–A6).** The independent source
 ledger checks 21 declarations. Exact symbolic certificates derive eight
 algebraic matches on declared models, including boundary-corrected Jacobi,
-reduced LU and compute-once 2MM/3MM. Three are transformed controls;
+reduced LU and 2MM/3MM (compute-once and shallow mixed supply with
+native intermediate recomputation in the long-reduction regime).
+Three are transformed controls;
 triangular SYRK and Cholesky have weaker certified coefficients.
 The [extent envelope](#derive-extent-aware-bounds) checks active size
 regimes. A pair-affine image primitive is available; full convolution
-integration, general joint/recomputation accounting and attaining tiles
-remain open. Full PolyBench coverage is deferred.
+integration, general SDG/deep-chain and version-level recomputation
+accounting and attaining tiles remain open. Full PolyBench coverage is deferred.
 See the [capability and scope matrix](papers/notes/capabilities.md),
 [research note index](papers/notes/README.md) and [architecture review](papers/notes/architecture-validation.md).
 
@@ -76,8 +78,8 @@ The first command compares **21 declarations**, including variants and auxiliary
 | Paper kernel | Native declaration | What the result covers |
 |---|---|---|
 | GEMM | `gemm(rows, cols, depth)` | Fresh output, unit product coefficient, ordered reduction. The PDF prints `2N²/√S`. The derivation and the [DaCe record](repro/upstream-soap/observed/gemm-open/summary.md) give `2N³/√S` for square matrices. |
-| 2MM | `two_mm(i, j, k, l)` | A [native joint proof](papers/notes/joint-products.md) derives `4N³/√S` at equal sizes under compute-once; arbitrary recomputation remains open. |
-| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. The joint compute-once proof gives `6N³/√S` for both. |
+| 2MM | `two_mm(i, j, k, l)` | A [native joint proof](papers/notes/joint-products.md) derives `4N³/√S` at equal sizes under compute-once and under [shallow mixed supply](papers/notes/joint-mixed-supply.md) with native intermediate recomputation in the long-reduction regime; full vertex-level replay remains open. |
+| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. The joint compute-once proof gives `6N³/√S` for both; mixed supply preserves that bulk coefficient for the fork only. |
 | SYRK | `syrk(m, n)`, `triangular_syrk(m, n)` | The square has a phase count. The dedicated projection proof gives the weaker term `MN²/√(2S)` for the in-place triangle. |
 | SYMM | `symm(m, n)` | The dense control uses all of `A`. PolyBench reads one triangle and updates several outputs per loop nest. |
 | TRMM | `trmm(m, n)` | A fresh triangular sum with `k ≤ i`. The pinned in-place nest reads future rows of `B` and is outside the current version rule. |
@@ -136,6 +138,25 @@ joint = analyze_joint_products(two_mm(8, 8, 8, 8), dimensions=dict.fromkeys("ijk
 assert str(joint.term) == "(4*N^3)*S^(-1/2)"
 assert joint.finite_bound(8).scope.made_once == ("X",)
 ```
+
+### Certify mixed supply with recomputation
+
+For native intermediate recomputation in shallow product graphs:
+
+```python
+from deinsum import analyze_joint_supply, two_mm
+
+mixed = analyze_joint_supply(two_mm(8, 8, 8, 8))
+bound = mixed.finite_bound(8, budget=24)
+assert bound.scope.covers(frozenset({"X"}))
+assert bound.lineage_marks == ("X",)
+```
+
+The [mixed supply proof](papers/notes/joint-mixed-supply.md) specializes
+depth-dependent class caps and marks one causal lineage per address.
+The [recomputation contracts](papers/notes/recomputation-contracts.md)
+note distinguishes native intermediate restart from repeated
+vertices of a final array and records the 2020 LU derivation.
 
 The [version proof](papers/notes/version-projections.md) checks finalization
 and overlapping role unions. The [joint proof](papers/notes/joint-products.md)

@@ -12,3 +12,10 @@ compute-once, not general SOAP Theorem 1. Next compare identical
 declarations under recomputation, find sound supply-class caps,
 derive candidate enumeration/scope rules and integrate proof
 selection with analyze_io. Do not sum overlapping group bounds.
+
+Follow-up: [mixed supply](../../../papers/notes/joint-mixed-supply.md)
+now covers a shallow product graph under native recomputation using
+selected causal lineage marks and complete local reduction depths.
+The left-associated 3MM remains strict-only. Integrate typed proof
+selection and generalize dependency chains in A7–A8; the wider
+vertex contract is not implemented.
