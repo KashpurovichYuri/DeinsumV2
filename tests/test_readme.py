@@ -24,6 +24,11 @@ class ReadmeExampleTests(unittest.TestCase):
     def test_symbolic_statement_runs_as_printed(self):
         exec(compile(python_block("## Derive a symbolic statement"), str(README), "exec"), {})
 
+    def test_extent_and_sweep_examples_run_as_printed(self):
+        for heading in ("## Derive extent-aware bounds", "### Declare both Jacobi sweeps"):
+            with self.subTest(heading=heading):
+                exec(compile(python_block(heading), str(README), "exec"), {})
+
     def test_analyze_a_declaration_runs_as_printed(self):
         block = python_block("## Analyze a declaration")
         self.assertIn("assert 12 <= report.lower_bound <= run.traffic", block)

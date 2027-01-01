@@ -158,7 +158,7 @@ method rechecks the cover against the actual declaration.
 For GEMM $N=8,S=4$, $V/\rho=512$ while the strongest integer count is
 511. The continuous comparison must not replace the finite proof.
 
-Extent constraints are presently not reoptimized. `extent_violations(S)`
+The [extent-aware envelope](extent-envelope.md) now optimizes a family of augmented covers. The original `extent_violations(S)`
 checks an equality box against $1\le v_a\le N_a$ by exact rational
 powers; `None` means there is no certified equality box (shared storage,
 ruled domain or limiting branch). Even when a proposed box exceeds some
@@ -184,7 +184,7 @@ $X_0=3S$, $\rho^2=S$. The dense SYMM and fresh TRMM controls have
 the same cover as GEMM and different symbolic volumes. No schedule
 attainment for these terms is inferred from coefficient agreement alone.
 The [complete census](soap-table2.md#table-2-targets) still records all
-38 paper rows. Most lack a native declaration or proof.
+38 paper rows. Most lack a native declaration or proof; full coverage is deferred while representative mathematical cases drive the engine.
 
 ## Reproduce
 
@@ -201,11 +201,8 @@ count fresh ruled statements for which that older report states only a floor.
 
 ## Next acceptance step
 
-[Extent-aware envelope](../../.scratch/tickets/13a-symbolic-terms/03-extent-aware-envelope.md)
-is the next bounded task. Add singleton extent caps to the cover family,
-derive the active regimes, and compare against actual finite traces.
-Keep the mathematical validity of each cap independent of the solver
-that proposes it. Then derive the shifted images and both sweeps of
-Jacobi-1D, followed by A5's access/version rules for triangular SYRK,
-LU and Cholesky. The next whole-program control is the true 2MM/3MM
+The [extent-aware envelope](extent-envelope.md) and translated 1D input
+images have landed. The [Jacobi ticket](../../.scratch/tickets/13a-symbolic-terms/05-jacobi-space-time.md)
+now targets external versions in a space-time phase, followed by A5's
+access/version rules for triangular SYRK, LU and Cholesky. The next whole-program control is the true 2MM/3MM
 dependence graph, not a sum of isolated GEMM bounds.

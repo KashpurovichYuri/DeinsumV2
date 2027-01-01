@@ -1,6 +1,6 @@
 # A4 next: certify extent-aware work caps
 
-Status: proposed, after 02.
+Status: implemented, 2027-01-01. See the [derivation and verification](../../../papers/notes/extent-envelope.md). Exact optimization over the enumerated cap family is complete; nonlinear clipped-box tile optimization remains A4/B1.
 
 Extend the fractional-cover certificate to include singleton coordinate
 projections with cardinality at most their declared extent. For a feasible
@@ -26,6 +26,5 @@ Acceptance:
   update subset with that budget. An infeasible or unknown equality box
   is not a failed cap.
 
-After this, implement one shifted-domain projection (Jacobi-1D with both
-sweeps), and then the A5 access/version cases. Leave joint 2MM/3MM
+Next: [Jacobi-1D space-time accounting](05-jacobi-space-time.md), then the A5 access/version cases. Leave joint 2MM/3MM
 accounting to A6–A9.

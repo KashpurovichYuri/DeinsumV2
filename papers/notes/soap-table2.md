@@ -131,7 +131,7 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | gesummv | $2N^2$ | Listed | — |
 | gramschmidt | $MN^2/\sqrt S$ | Variants | — |
 | heat3d | $6N^3T/\sqrt[3]{S}$ | Listed | — |
-| jacobi1d | $2NT/S$ | Listed | — |
+| jacobi1d | $2NT/S$ | Both DaCe sweeps declared | Exact work and 1D translated images; space-time proof open |
 | jacobi2d | $4N^2T/\sqrt S$ | Listed | — |
 | 2mm | $4N^3/\sqrt S$ | Listed | Two products, joint proof open |
 | 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), joint proof open |
@@ -181,7 +181,7 @@ Use the [engine plan](../../.scratch/plans/soap-engine.md) for milestone names. 
 
 ### 1. Finish the declaration checks (A3)
 
-The 3MM and ledger fixes below have landed in the follow-up; expanding source coverage remains open.
+The 3MM and ledger fixes below have landed in the follow-up; full source coverage is deferred in favor of representative proof cases.
 
 - Track one row per source kernel with the original loop nest, names and dimensions, transformed statements, omitted work, initial values and required outputs. Record the paper expression, any corrected target and each DaCe variant separately.
 - Keep the left-associated chain as a control. Add the independent-products 3MM and its own loop reference. Assert both the non-square update counts and which two intermediates the final statement reads. Check numerical outputs and the version graph independently.
@@ -189,7 +189,7 @@ The 3MM and ledger fixes below have landed in the follow-up; expanding source co
 
 ### 2. Derive and check one symbolic statement (A4, with A1)
 
-The [symbolic statement certificate](symbolic-a4.md) implements the rectangular cover path and exact ordered-domain volume. Active extent caps and richer projections remain open.
+The [symbolic statement certificate](symbolic-a4.md) implements the rectangular cover path and exact ordered-domain volume. The [extent envelope](extent-envelope.md) implements active extent caps; richer version and projection proofs remain open.
 
 - Keep a symbolic dimension map alongside the integer declaration. Preserve equalities and positivity, the exact domain volume $V$, access images, the objective $H$, the budget inequality and the execution rule. A caller must be able to specialize the result back to the finite declaration.
 - For GEMM, report the cover, $\chi(X)$, $X_0$, $\rho$, leading term, continuous tile and validity conditions. Check the formula for independent $I,J,K$ before taking the square case. Verify the budget and the cap using exact arithmetic. Distinguish a feasible candidate from an upper bound on the maximum work.
@@ -198,7 +198,7 @@ The [symbolic statement certificate](symbolic-a4.md) implements the rectangular 
 
 ### 3. Add access projections and a real stencil (A4–A5)
 
-Use [the single-statement analysis](soap-restatement.md) to test clipped translated sets, boundaries and overlap before assuming a rectangular optimum. Start with the interior and boundary of Jacobi-1D. Track both time sweeps and the intermediate arrays needed for the full $2NT/S$ target. Example 1 by itself does not supply that result. Extend to Jacobi-2D and Heat-3D to test the change of the memory exponent.
+Use [the single-statement analysis](soap-restatement.md) to test clipped translated sets, boundaries and overlap before assuming a rectangular optimum. Both source sweeps of Jacobi-1D and their fixed boundaries are now declared. Derive the external-version cap of a space-time phase before claiming the full $2NT/S$ target. Example 1 by itself does not supply that result. Jacobi-2D and Heat-3D are later controls for the change of memory exponent.
 
 For the reduced factorizations, first derive the exact update counts $N(N-1)(2N-1)/6$ for LU and $N(N-1)(N-2)/6$ for Cholesky. The desired coefficients would follow from an applicable $\sqrt S/2$ intensity bound. Prove the access split and version arguments of SOAP §5 before applying that bound. For non-injective indices such as a convolution's $i+a$, retain the overlap assumptions and mark conditional results.
 
@@ -208,7 +208,7 @@ SOAP §6, Theorem 1, equation (10) uses the largest applicable intensity over su
 
 For equal-size 2MM, the two products each have $N^3$ updates. To recover $4N^3/\sqrt S$ via (10), show that the two single-statement intensities and **every relevant joint intensity** are bounded above by $\sqrt S/2$ under the same assumptions, with consistent work attribution. Summing two isolated GEMM bounds can double-count transfers. Giving each member the full phase budget can lose the coefficient. Test the joint argument against stored, streamed and recomputed intermediates. Then repeat on the actual 3MM graph for $6N^3/\sqrt S$.
 
-Exercise shared input reads with ATAX and BiCG. Test shared storage with triangular SYRK. Restore scaling, multiple writers and interleaved factorization steps where needed. Expand to all 30 PolyBench rows and track the eight other applications separately. Report each outcome as **derived**, **conditional**, **different model** or **unsupported**, with evidence. Keep a separate column for whether a schedule attains the term.
+Exercise shared input reads with ATAX and BiCG. Test shared storage with triangular SYRK. Restore scaling, multiple writers and interleaved factorization steps where needed. Retain the census of all 30 PolyBench rows and the eight other applications; expand coverage only where a new mathematical case or a downstream benchmark requires it. Report each outcome as **derived**, **conditional**, **different model** or **unsupported**, with evidence. Keep a separate column for whether a schedule attains the term.
 
 ### 5. Verify Deinsum schedules and communication (B1–B3)
 

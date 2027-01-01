@@ -6,9 +6,11 @@ DeinsumV2 analyzes **sequential data movement** for declared loop nests and tens
 3MM source graph and independent ledger are implemented; 21 declarations
 pass their loop checks. The [symbolic analyzer](#derive-a-symbolic-statement)
 derives four comparison terms and exact work for additional controls.
-The full 38-row reproduction remains open. Next: [extent-aware phase
-caps](.scratch/tickets/13a-symbolic-terms/03-extent-aware-envelope.md),
-shifted domains and A5 projections. Distributed execution is planned.
+The [extent envelope](#derive-extent-aware-bounds) now derives and checks
+active size regimes. Both Jacobi-1D sweeps and their translated input
+projections are declared; joint space-time accounting is open. Next: that
+proof and A5 projections, then joint 2MM/3MM and Deinsum. Full PolyBench
+coverage is a future extension, not the current gate.
 
 - [Run an example](#run-the-examples) or [declare a program](#use-your-own-declaration).
 - [Check the Table 2 results](#soap-table-2) and [work through the symbolic derivation](papers/notes/soap-table2.md#derive-three-continuous-terms).
@@ -108,9 +110,9 @@ A `Program(..., dimension_aliases={"i": "M", "k": "M"})` stores the
 relationship with the declaration; caller aliases may rename or merge groups
 but never split a declared equality. The symmetric and triangular controls
 store these relationships in their builders.
-The equality box is only an unrestricted continuous candidate; active
-extent caps have not yet been reoptimized. The finite method retains
-rounding, the last-phase correction, and the compulsory floor.
+The equality box is only an unrestricted continuous candidate. The finite
+method retains rounding, the last-phase correction and the compulsory
+floor. Use the extent envelope below to account for dimension limits.
 
 Run `python papers/notes/table2_symbolic.py` for exact algebraic comparison
 with four Table 2 targets (GEMM with the corrected exponent, square SYRK,
@@ -118,6 +120,50 @@ dense SYMM, and fresh TRMM). The last three are transformed controls, not
 proofs of the original PolyBench implementations. The [mathematical
 derivation and regimes](papers/notes/symbolic-a4.md) state the conditions and
 open cases. The older `analyze_io` interface stays unchanged.
+
+## Derive extent-aware bounds
+
+The unrestricted GEMM equality box has sides square root of S. For a
+short reduction axis this box cannot fit within the program domain.
+Add singleton-coordinate projections to the cover, not phantom memory
+charges. The solver derives an exact family of caps and their regimes.
+
+```python
+from deinsum import analyze_extents, gemm
+
+envelope = analyze_extents(gemm(100, 100, 4))
+assert envelope.report.extent_violations(324) == ("k",)
+assert str(envelope.report.intensity) == "1/2*S^(1/2)"
+thin, = envelope.active_intensities(324)
+assert str(thin.intensity) == "k"
+assert envelope.cap_at(100) == 192
+assert envelope.finite_bound(324).value == 10800
+```
+
+The symbolic branches, their exact inequalities and crossovers remain
+available even when one branch is not active at the declared shape. The
+linear branch has a limiting intensity, not an attaining infinite tile.
+The finite count uses the best member's integer phase bound and compulsory
+floor; the full-domain volume also caps every phase. This optimizes the
+enumerated certificate family, **not** the nonlinear clipped-box KKT
+problem or a legal schedule. See the [derivation](papers/notes/extent-envelope.md).
+
+### Declare both Jacobi sweeps
+
+```python
+from deinsum import jacobi1d, translated_inputs
+
+p = jacobi1d(5, 2)
+assert p.sweep_count == 4
+assert str(p.symbolic_work()) == "2*M*T"  # M = N-2
+projection, = translated_inputs(p.period[0], "B")
+assert projection.minimum(3) == 5
+```
+
+The fixed boundary words retain their physical identity across time.
+Per-sweep replay verifies values; it does not prove joint temporal I/O.
+The [stencil ticket](.scratch/tickets/13a-symbolic-terms/05-jacobi-space-time.md)
+records why the Table 2 coefficient still needs a version-aware proof.
 
 ## Use your own declaration
 
@@ -267,8 +313,8 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 
 ## Roadmap
 
-1. **Expand A3 source coverage.** The 3MM graphs and independent ledger are corrected; add the remaining source kernels and restore transformed versions and scaling as the model permits.
-2. **Extend one-statement formulas (A4–A5).** Exact domain and cover expressions now exist for a restricted class. Add active extent caps, shifted domains and the projections for LU and Cholesky. Keep explicit assumptions and a reason for every unsupported case.
+1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
+2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. Complete the Jacobi space-time version proof, then LU and Cholesky projections. Keep explicit assumptions and a reason for every unsupported case.
 3. **Analyze programs (A6–A9).** Use the symbolic dependence graph and SOAP Theorem 1 for 2MM and the PolyBench 3MM. Validate each row against the paper and the pinned implementation separately.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
