@@ -13,7 +13,7 @@ checks cover 21 declarations, not 21 paper coefficients.
 | Extent envelope | Augmented exact rational vertex caps, comparisons and finite specialization | Supported finite cover family, not an exact arbitrary nonlinear tile optimizer |
 | 1D Jacobi | Two sweeps, fixed boundaries, arbitrary bulk phase cap, finite boundary/last-phase correction | 2NT/S is bulk leading term in S/N -> 0, NT >> S²; strict physical replay only; optimal temporal schedule open |
 | In-place factor roles | Final-version test, disjointness, marked finite proof; LU matches | Single accumulating statement, unshifted coordinate pairs, sufficient order test; full LU/Cholesky omitted operations open |
-| Shared factor roles | Reflected strict half; weaker Cholesky and triangular SYRK | Cannot use three independent faces; counterexample; matching paper coefficient open |
+| Shared factor roles | Reflected strict half; weaker Cholesky and triangular SYRK | Separate [gap study](shared-factor-gap.md): Cholesky local panel only; SYRK whole-schedule asymptotic match of native lower/upper bounds. Source/contract reconciliation open |
 | Pair-affine image | Exact rectangular image and maximum fiber; bounds on arbitrary subsets | Not yet an Access; convolution phase cap not established |
 | Short joint products | One shared phase cap for two or three products, 2MM and 3MM coefficients | Each intermediate made once; other projection graphs/mixed supply/recomputation open; not general Theorem 1 |
 | Replay and tiles | Independent finite scalar replay and existing schedule families | A certificate does not imply attainment; no general optimal schedule |

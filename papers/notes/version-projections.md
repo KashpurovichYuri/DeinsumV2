@@ -105,8 +105,11 @@ updates to a proof that excludes them.
 | Triangular in-place SYRK | MN^2/sqrt(2S) | MN^2/sqrt(S) |
 | Right-looking bordered Cholesky control | N^3/(3 sqrt(S)) | not the original source |
 
-The differing Cholesky and SYRK terms are certified weaker
-bounds, not proof that the printed global bound is false.
+The differing Cholesky and SYRK terms are certified weaker lower bounds.
+The [separate discrepancy study](shared-factor-gap.md) distinguishes a local
+Cholesky panel-cap witness from an asymptotically attaining **whole SYRK
+schedule in the reduced ordered model**. It does not assert source or
+contract equivalence with the paper.
 
 ## Why we may not simply split the Cholesky factors
 
@@ -120,7 +123,8 @@ execute the 224 updates without a transfer or a finalization mark,
 store and release them, and finish the other updates. Thus even at
 X=93 with S=92 a legitimate counting phase violates the conjectured
 three-disjoint-role cap. This rules out that per-phase argument,
-not another whole-program proof with additional premises.
+not another whole-program proof with additional premises. The parameterized
+family and its asymptotic ratio are in the [discrepancy study](shared-factor-gap.md).
 
 ## Evidence and next cases
 

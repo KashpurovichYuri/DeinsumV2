@@ -125,42 +125,58 @@ class VersionProjectionTests(unittest.TestCase):
                 self.assertLessEqual(charged_words(r,phase),budget)
                 self.assertEqual(finals,r.artificial)
 
-    def test_disjoint_three_role_cap_is_false_for_a_shared_triangular_panel(self):
-        p = cholesky(20)
-        r = analyze_projections(p)
-        # Eight rows, eight preceding reduction levels, strict output half.
-        points = tuple(p.point("A",i=i,j=j,k=k) for i in range(9,17)
-                       for j in range(9,i) for k in range(8))
-        budget = charged_words(r,points)
-        self.assertEqual((len(points),budget),(224,92))
-        self.assertGreater(len(points)**2,F(budget**3,27))
-        self.assertLessEqual(len(points)**2,F(2*budget**3,27))
+    def test_shared_cholesky_panels_violate_the_disjoint_role_cap_locally(self):
+        # The parameterized panel occupies rows [r+1,2r] and r earlier levels.
+        # It disproves a pointwise phase cap, not a whole-program I/O bound.
+        for r in (4, 8):
+            with self.subTest(r=r):
+                p = cholesky(2*r+4)
+                proof = analyze_projections(p)
+                all_points = tuple(p.points("A"))
+                prefix = tuple(q for q in all_points if q.indices[1] < r+1)
+                panel = tuple(q for q in all_points
+                              if r+1 <= q.indices[1] < q.indices[0] <= 2*r and q.indices[2] < r)
+                excluded = set(prefix+panel)
+                remainder = tuple(q for q in all_points if q not in excluded)
+                words = tuple(sorted({w for q in panel for w in p.words(q)}, key=lambda w:w.indices))
+                dests = tuple(sorted({p.words(q)[-1] for q in panel}, key=lambda w:w.indices))
+                c = r*(r-1)//2
+                work, capacity = r*c, r*r+c
+                self.assertEqual((len(panel), charged_words(proof,panel)),(work,capacity))
+                self.assertGreater(27*work**2,(capacity+1)**3)
+                self.assertLessEqual(27*work**2,2*capacity**3)
 
-    def test_shared_panel_is_a_legal_segment_with_no_transfers_or_finalizations(self):
-        p = cholesky(20)
-        r = analyze_projections(p)
-        all_points = tuple(p.points("A"))
-        prefix = tuple(q for q in all_points if q.indices[1] < 9)
-        panel = tuple(q for q in all_points if 9 <= q.indices[1] < q.indices[0] < 17 and q.indices[2] < 8)
-        excluded = set(prefix+panel)
-        remainder = tuple(q for q in all_points if q not in excluded)
-        words = tuple(sorted({w for q in panel for w in p.words(q)},key=lambda w:w.indices))
-        dests = tuple(sorted({p.words(q)[-1] for q in panel},key=lambda w:w.indices))
-        def one(q):
-            touched = tuple(dict.fromkeys(p.words(q)))
-            return [*(Move("load",w) for w in touched),q,Move("store",touched[0]),
-                    *(Move("drop",w) for w in touched)]
-        # The listed accumulator is the first operand as well as the destination.
-        moves = [op for q in prefix for op in one(q)]
-        moves += [*(Move("load",w) for w in words),*panel,*(Move("store",w) for w in dests),
-                  *(Move("drop",w) for w in words)]
-        moves += [op for q in remainder for op in one(q)]
-        run = replay(p,None,92,moves,recomputation=False)
-        self.assertEqual((len(panel),len(words),run.peak,run.updates),(224,92,92,p.work))
-        self.assertTrue(all(p.reduction_step(q)+1 < p.chain_length(p.words(q)[-1]) for q in panel))
-        # With X=S+1 a phase runs after the last load until the first store.
-        self.assertGreater(len(panel)**2,F(93**3,27))
-        self.assertLessEqual(r.finite_bound(92,budget=93).value,run.traffic)
+                def one(q):
+                    touched = tuple(dict.fromkeys(p.words(q)))
+                    return [*(Move("load",w) for w in touched),q,Move("store",touched[0]),
+                            *(Move("drop",w) for w in touched)]
+
+                moves = [op for q in prefix for op in one(q)]
+                moves += [*(Move("load",w) for w in words),*panel,*(Move("store",w) for w in dests),
+                          *(Move("drop",w) for w in words)]
+                moves += [op for q in remainder for op in one(q)]
+                run = replay(p,None,capacity,moves,recomputation=False)
+                self.assertEqual((len(words),run.peak,run.updates),(capacity,capacity,p.work))
+                self.assertTrue(all(p.reduction_step(q)+1 < p.chain_length(p.words(q)[-1]) for q in panel))
+                self.assertLessEqual(proof.finite_bound(capacity,budget=capacity+1).value,run.traffic)
+
+    def test_affine_plane_syrk_schedule_covers_all_pairs_and_replays_at_predicted_traffic(self):
+        from papers.notes.syrk_affine_plane import counts, lines, trace
+        for q, d in ((2, 2), (3, 2), (5, 2), (3, 3)):
+            with self.subTest(q=q, dimension=d):
+                n, m = q**d, 4
+                pairs = [pair for line in lines(q,d) for pair in combinations(line,2)]
+                self.assertEqual(sorted(pairs),list(combinations(range(n),2)))
+                p = triangular_syrk(m,n)
+                s, a, c, w = counts(q,m,d)
+                # Exact numerical comparison with statement order for nontrivial operands.
+                data = {"A": [[(i+k)%5-2 for k in range(m)] for i in range(n)],
+                        "C": [[i-j for j in range(n)] for i in range(n)]}
+                run = replay(p,data,s,trace(q,m,d),recomputation=False)
+                baseline = replay(p,data,p.total_words,trace_in_statement_order(p),recomputation=False)
+                self.assertEqual(run.outputs,baseline.outputs)
+                self.assertEqual((run.peak,run.reads,run.writes,run.updates),(s,a+c,w,p.work))
+                self.assertLessEqual(analyze_projections(p).finite_bound(s).value,run.traffic)
 
     def test_tampered_certificate_refuses_finite_count(self):
         r = analyze_projections(lu(4))
