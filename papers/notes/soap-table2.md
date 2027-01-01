@@ -131,7 +131,7 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | gesummv | $2N^2$ | Listed | — |
 | gramschmidt | $MN^2/\sqrt S$ | Variants | — |
 | heat3d | $6N^3T/\sqrt[3]{S}$ | Listed | — |
-| jacobi1d | $2NT/S$ | Both DaCe sweeps declared | Exact work and 1D translated images; space-time proof open |
+| jacobi1d | $2NT/S$ | Both DaCe sweeps declared | Exact work, 1D translated images and compulsory floor; space-time proof open |
 | jacobi2d | $4N^2T/\sqrt S$ | Listed | — |
 | 2mm | $4N^3/\sqrt S$ | Listed | Two products, joint proof open |
 | 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), joint proof open |

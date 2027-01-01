@@ -1,7 +1,7 @@
 # A4 next: certify the Jacobi space-time phase
 
 Status: started, 2027-01-01. Ordered source versions and 1D shifted
-input images implemented; full I/O coefficient open.
+input images implemented. Symbolic compulsory/retained memory profile implemented; capacity-dependent space-time coefficient open.
 
 Pin: DaCe revision 7688e07e522aaeeae91d216bd856d3fcfa2b9a97,
 tests/polybench/jacobi-1d.py. Two sweeps per T: B from A, A from B,
@@ -27,6 +27,21 @@ declares D={0,1,2}; an interior sweep over m distinct points thus reads
 at least m+2 distinct input addresses. Tests enumerate arbitrary
 subsets and also cover nonconsecutive offsets, where offset span is
 not a valid lower bound.
+
+## All-retained branch
+
+The interval ledger splits each physical buffer at its affine access
+endpoints and records the endpoint order as inequalities. In a cell, the
+earliest read before any writer is an initial read; any written cell of a
+requested output requires a final store; all touched cells give a
+sufficient retained capacity. Repeating the same period cannot add an
+initial read or a new address and only the last output version is stored.
+This avoids materializing T sweeps, and no expected Table 2 coefficient
+is used. For the source declarations it derives reads M+4, writes M,
+retained capacity 2M+4. Thus Q_comp=2M+4=2N, attained by retaining all
+touched words whenever S>=2N, independent of T. Independent small
+word/version enumeration and a retained-buffer value check verify the
+counts. The retained capacity is sufficient, not claimed minimal.
 
 Next acceptance:
 

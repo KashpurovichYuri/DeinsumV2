@@ -151,17 +151,21 @@ problem or a legal schedule. See the [derivation](papers/notes/extent-envelope.m
 ### Declare both Jacobi sweeps
 
 ```python
-from deinsum import jacobi1d, translated_inputs
+from deinsum import jacobi1d, translated_inputs, sweep_memory
 
 p = jacobi1d(5, 2)
 assert p.sweep_count == 4
 assert str(p.symbolic_work()) == "2*M*T"  # M = N-2
 projection, = translated_inputs(p.period[0], "B")
 assert projection.minimum(3) == 5
+profile = sweep_memory(p)
+assert profile.specialize() == (7, 3, 10)  # reads, writes, retained words
 ```
 
 The fixed boundary words retain their physical identity across time.
-Per-sweep replay verifies values; it does not prove joint temporal I/O.
+The interval ledger derives compulsory traffic 2N and sufficient retained
+capacity 2N in symbolic form, independently of T. Per-sweep replay
+verifies values; it does not prove joint temporal I/O for smaller S.
 The [stencil ticket](.scratch/tickets/13a-symbolic-terms/05-jacobi-space-time.md)
 records why the Table 2 coefficient still needs a version-aware proof.
 

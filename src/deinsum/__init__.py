@@ -32,6 +32,7 @@ from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
 from .projections import Translation1D, translated_inputs
 from .sweeps import RepeatedAssignments, SweepPoint, jacobi1d
+from .sweep_memory import SweepMemory, sweep_memory
 from .schedules import (
     BOX_SIDE, STRATEGIES, BoxOrder, BoxSequence, Order, StatementOrder, best_feasible_candidate_by_replay, box_sides, box_spans, box_supplies,
     box_updates, candidate_orders, emit_moves_for_grouped_updates, least_cost, makes_once, replay_candidates,
@@ -58,5 +59,5 @@ __all__ = [
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
-    "each_intermediate_feeds_one_consumer", "Translation1D", "translated_inputs", "RepeatedAssignments", "SweepPoint", "jacobi1d", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
+    "each_intermediate_feeds_one_consumer", "Translation1D", "translated_inputs", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
 ]
