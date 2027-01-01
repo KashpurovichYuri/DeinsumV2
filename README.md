@@ -2,16 +2,16 @@
 
 DeinsumV2 analyzes **sequential data movement** for declared loop nests and tensor contractions. Given a program and a fast memory of `S` scalar words, it computes a lower bound, tries a family of schedules on request and checks each trace by independent replay. Inputs start in slow memory, fast memory starts empty and the cost is reads plus writes.
 
-**Current milestone — SOAP Table 2 (A3/A4).** The statement model, corrected
-3MM source graph and independent ledger are implemented; 21 declarations
-pass their loop checks. The [symbolic analyzer](#derive-a-symbolic-statement)
-derives four comparison terms and exact work for additional controls.
-The [extent envelope](#derive-extent-aware-bounds) now derives and checks
-active size regimes. Both Jacobi-1D sweeps and their translated input
-projections are declared, and a boundary-corrected space-time proof
-derives the Table 2 leading coefficient. Next: A5 projections, then
-joint 2MM/3MM and Deinsum. Full PolyBench
-coverage is a future extension, not the current gate.
+**Current milestone — SOAP Table 2 (A3–A6).** The independent source
+ledger checks 21 declarations. Exact symbolic certificates derive eight
+algebraic matches on declared models, including boundary-corrected Jacobi,
+reduced LU and compute-once 2MM/3MM. Three are transformed controls;
+triangular SYRK and Cholesky have weaker certified coefficients.
+The [extent envelope](#derive-extent-aware-bounds) checks active size
+regimes. A pair-affine image primitive is available; full convolution
+integration, general joint/recomputation accounting and attaining tiles
+remain open. Full PolyBench coverage is deferred.
+See the [capability and scope matrix](papers/notes/capabilities.md).
 
 - [Run an example](#run-the-examples) or [declare a program](#use-your-own-declaration).
 - [Check the Table 2 results](#soap-table-2) and [work through the symbolic derivation](papers/notes/soap-table2.md#derive-three-continuous-terms).
@@ -75,15 +75,15 @@ The first command compares **21 declarations**, including variants and auxiliary
 | Paper kernel | Native declaration | What the result covers |
 |---|---|---|
 | GEMM | `gemm(rows, cols, depth)` | Fresh output, unit product coefficient, ordered reduction. The PDF prints `2N²/√S`. The derivation and the [DaCe record](repro/upstream-soap/observed/gemm-open/summary.md) give `2N³/√S` for square matrices. |
-| 2MM | `two_mm(i, j, k, l)` | The two products share an intermediate. The [recorded upstream result](repro/upstream-soap/observed/2mm-open/summary.md) gives `4N³/√S` at equal sizes. A native joint proof remains open. |
-| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. |
-| SYRK | `syrk(m, n)`, `triangular_syrk(m, n)` | The square has a phase count. The in-place lower triangle currently returns its compulsory floor. |
+| 2MM | `two_mm(i, j, k, l)` | A [native joint proof](papers/notes/joint-products.md) derives `4N³/√S` at equal sizes under compute-once; arbitrary recomputation remains open. |
+| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. The joint compute-once proof gives `6N³/√S` for both. |
+| SYRK | `syrk(m, n)`, `triangular_syrk(m, n)` | The square has a phase count. The dedicated projection proof gives the weaker term `MN²/√(2S)` for the in-place triangle. |
 | SYMM | `symm(m, n)` | The dense control uses all of `A`. PolyBench reads one triangle and updates several outputs per loop nest. |
 | TRMM | `trmm(m, n)` | A fresh triangular sum with `k ≤ i`. The pinned in-place nest reads future rows of `B` and is outside the current version rule. |
-| LU | `lu(n)` | Trailing updates only. No pivot operations or divisions. |
-| Cholesky | `cholesky(n)` | Off-diagonal dot products with `k < j < i`. No division, diagonal reduction or square root. |
+| LU | `lu(n)` | Trailing updates only. The projection certificate derives `2N³/(3√S)`. No pivot operations or divisions. |
+| Cholesky | `cholesky(n)` | Off-diagonal dot products with `k < j < i`. The projection certificate gives `N³/(3√(2S))`. No division, diagonal reduction or square root. |
 
-For the last three rows the finite group report gives the compulsory floor and names the missing proof. The new single-statement symbolic API additionally certifies the fresh TRMM control and derives the exact LU and Cholesky work polynomials. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
+The older finite group report still withholds the new dedicated version and joint proofs. Use the explicit certificate APIs below; they do not silently alter the default execution scope. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
 
 ## Derive a symbolic statement
 
@@ -115,12 +115,31 @@ The equality box is only an unrestricted continuous candidate. The finite
 method retains rounding, the last-phase correction and the compulsory
 floor. Use the extent envelope below to account for dimension limits.
 
-Run `python papers/notes/table2_symbolic.py` for exact algebraic comparison
-with four Table 2 targets (GEMM with the corrected exponent, square SYRK,
-dense SYMM, and fresh TRMM). The last three are transformed controls, not
-proofs of the original PolyBench implementations. The [mathematical
-derivation and regimes](papers/notes/symbolic-a4.md) state the conditions and
-open cases. The older `analyze_io` interface stays unchanged.
+Run `python papers/notes/table2_symbolic.py` for exact algebraic comparison:
+eight matches on declared models, two known weaker bounds. The cubic GEMM
+corrects the printed exponent; square SYRK, dense SYMM and fresh TRMM are
+transformed controls. Jacobi-1D requires the bulk regime, and LU/2MM/3MM
+are reduced source declarations. See the [capability matrix](papers/notes/capabilities.md).
+
+### Certify in-place and joint phases
+
+For in-place versions and two or three linked products, use the dedicated
+certificates (the default `analyze_io` interface remains unchanged):
+
+```python
+from deinsum import analyze_projections, analyze_joint_products, lu, two_mm
+
+lu_proof = analyze_projections(lu(8))
+assert str(lu_proof.candidates[0].term.leading) == "(2/3*N^3)*S^(-1/2)"
+joint = analyze_joint_products(two_mm(8, 8, 8, 8), dimensions=dict.fromkeys("ijkl", "N"))
+assert str(joint.term) == "(4*N^3)*S^(-1/2)"
+assert joint.finite_bound(8).scope.made_once == ("X",)
+```
+
+The [version proof](papers/notes/version-projections.md) checks finalization
+and overlapping role unions. The [joint proof](papers/notes/joint-products.md)
+counts all updates at one shared phase budget under compute-once, without
+summing overlapping I/O bounds.
 
 ## Derive extent-aware bounds
 
@@ -325,8 +344,8 @@ At `8⁴, S=8` the MTTKRP mixed proof gives 1,551 transfers; making each `x` onc
 ## Roadmap
 
 1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
-2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. Next LU and Cholesky projections. Keep explicit assumptions and a reason for every unsupported case.
-3. **Analyze programs (A6–A9).** Use the symbolic dependence graph and SOAP Theorem 1 for 2MM and the PolyBench 3MM. Validate each row against the paper and the pinned implementation separately.
+2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. LU and weaker Cholesky/SYRK projection certificates and a pair-affine primitive are implemented. Extend the affine representation and close the coefficient gaps; keep scope explicit.
+3. **Analyze programs (A6–A9).** Short product paths have a joint compute-once cap. Extend to mixed supply/recomputation, general SDG enumeration, and checked proof selection before RI-TK. Validate against the paper and pin separately.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
 The [review](papers/notes/soap-table2.md#proposed-work-and-acceptance-checks) gives the proposed order and acceptance checks. The [engine plan](.scratch/plans/soap-engine.md) tracks the stages and the [longer roadmap](.scratch/plans/09-20.md) covers later work.

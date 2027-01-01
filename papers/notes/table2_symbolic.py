@@ -6,15 +6,16 @@ outside the engine. Work-only rows and transformed kernels remain visible.
 
 from fractions import Fraction
 from deinsum import (
-    Polynomial, PowerProduct, SymbolicTerm, analyze_symbolic, cholesky, gemm, lu,
+    Polynomial, PowerProduct, SymbolicTerm, analyze_symbolic, analyze_projections,
+    analyze_space_time, analyze_joint_products, cholesky, gemm, jacobi1d, lu,
     polybench_three_mm, symm, syrk, triangular_syrk, trmm, two_mm,
 )
 
 
-def target(symbols, coefficient):
+def target(symbols, coefficient=1, *, radicand=1, root=1, exponent=Fraction(-1, 2)):
     """Spell an independent Table 2 comparison monomial."""
     return SymbolicTerm(Polynomial.monomial(tuple(symbols), coefficient),
-                        PowerProduct(Fraction(1), 1, (("S", Fraction(-1, 2)),)))
+                        PowerProduct(Fraction(radicand), root, (("S", exponent),)))
 
 
 def cases():
@@ -28,12 +29,6 @@ def cases():
          "different access/updates from PolyBench"),
         ("TRMM fresh", trmm(7, 11), {}, target("MMN", 1),
          "fresh triangular product; source version proof open"),
-        ("SYRK triangle", triangular_syrk(7, 11), {}, None,
-         "work only; versions"),
-        ("LU", lu(7), {}, None, "work only; versions"),
-        ("Cholesky", cholesky(7), {}, None, "work only; versions"),
-        ("2MM", two_mm(2, 3, 4, 5), {}, None, "joint accounting"),
-        ("3MM fork", polybench_three_mm(2, 3, 2, 4, 3), {}, None, "joint accounting"),
     )
 
 
@@ -55,7 +50,48 @@ def main():
         print(f"  χ(X) = {report.cap}; X0 = {report.budget_factor}*S; ρ = {report.intensity}")
         leading = report.term.leading if report.term is not None else report.reasons
         print(f"  leading = {leading}; target = {expected}: {'MATCH' if equal else 'DIFFERS'}")
-    print(f"{matches} algebraic matches on declared models, {failed} differences.")
+    # Dedicated analyzers have different proof scopes. Use the same exact
+    # comparison, with independently specified paper and certified targets.
+    stencil = analyze_space_time(jacobi1d(17, 9))
+    expected = target("MT", 2, exponent=Fraction(-1))
+    equal = stencil.term.leading.equivalent(expected)
+    matches += equal
+    failed += not equal
+    print(f"Jacobi-1D: M=N-2, bulk asymptote; {stencil.term.leading}: "
+          f"{'MATCH' if equal else 'DIFFERS'}")
+    weaker = 0
+    for label, program, paper, certified in (
+        ("LU", lu(7), target("NNN", Fraction(2, 3)), None),
+        ("Cholesky", cholesky(7), target("NNN", Fraction(1, 3)),
+         target("NNN", radicand=Fraction(1, 18), root=2)),
+        ("SYRK triangle", triangular_syrk(7, 11), target("MNN"),
+         target("MNN", radicand=Fraction(1, 2), root=2)),
+    ):
+        report = analyze_projections(program)
+        candidate = report.candidates[-1]
+        term = candidate.term.leading
+        equal = term.equivalent(paper)
+        known = certified is not None and term.equivalent(certified)
+        matches += equal
+        weaker += not equal and known
+        failed += not (equal or known)
+        print(f"{label}: reduced source domain; {candidate.kind}; "
+              f"χ(X) = {candidate.cap}; X0 = {candidate.budget_factor}*S; ρ = {candidate.intensity}")
+        print(f"  leading = {term}; target = {paper}: "
+              f"{'MATCH' if equal else 'CERTIFIED WEAKER' if known else 'DIFFERS'}")
+    for label, program, expected in (
+        ("2MM", two_mm(5, 5, 5, 5), target("NNN", 4)),
+        ("3MM fork", polybench_three_mm(5, 5, 5, 5, 5), target("NNN", 6)),
+    ):
+        report = analyze_joint_products(program, dimensions=dict.fromkeys(program.extents, "N"))
+        equal = report.term.leading.equivalent(expected)
+        matches += equal
+        failed += not equal
+        print(f"{label}: shared budget, compute-once only; "
+              f"χ(X) = {report.cap}; X0 = {report.budget_factor}*S; ρ = {report.intensity}")
+        print(f"  leading = {report.term.leading}; target = {expected}: {'MATCH' if equal else 'DIFFERS'}")
+    print(f"{matches} algebraic matches on declared models, {weaker} known weaker bounds, "
+          f"{failed} unexpected differences.")
     return int(bool(failed))
 
 

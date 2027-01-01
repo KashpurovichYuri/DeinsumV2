@@ -7,7 +7,7 @@ Review of [DeinsumV2 at 126c759](https://github.com/KashpurovichYuri/DeinsumV2/t
 [Findings](#review-findings) · [Symbolic worksheet](#derive-three-continuous-terms) · [Table 2 targets](#table-2-targets) · [DaCe](#what-to-take-from-dace) · [Plan](#proposed-work-and-acceptance-checks)
 
 > A3/A4 follow-up: the source graph and independent ledger are corrected,
-> and the native symbolic API now derives four continuous comparison terms.
+> and dedicated certificate APIs now derive eight algebraic matches on declared models. See [current scope](capabilities.md).
 > See [the new certificate and proof](symbolic-a4.md) for current results and
 > limitations. Findings below retain the original review context.
 
@@ -118,7 +118,7 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | adi | $12N^2T/\sqrt S$ | Missing | — |
 | atax | $MN$ | Listed | — |
 | bicg | $MN$ | Listed | — |
-| cholesky | $N^3/(3\sqrt S)$ | Listed | Exact update polynomial; version proof open |
+| cholesky | $N^3/(3\sqrt S)$ | Listed | [Weaker certified bound](version-projections.md), factor overlap |
 | correlation | $M^2N/\sqrt S$ | Listed | — |
 | covariance | $M^2N/\sqrt S$ | Variants | — |
 | deriche | $3HW$ | Variants | — |
@@ -133,16 +133,16 @@ The [DaCe fixture](https://github.com/spcl/dace/blob/7688e07e522aaeeae91d216bd85
 | heat3d | $6N^3T/\sqrt[3]{S}$ | Listed | — |
 | jacobi1d | $2NT/S$ | Both DaCe sweeps declared | [Boundary-corrected coefficient derived](jacobi-space-time.md); strict replay, no attaining tile claim |
 | jacobi2d | $4N^2T/\sqrt S$ | Listed | — |
-| 2mm | $4N^3/\sqrt S$ | Listed | Two products, joint proof open |
-| 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), joint proof open |
-| lu | $2N^3/(3\sqrt S)$ | Listed | Trailing updates, floor |
+| 2mm | $4N^3/\sqrt S$ | Listed | [Matching joint compute-once coefficient](joint-products.md) |
+| 3mm | $6N^3/\sqrt S$ | Listed | [Source fork and separate chain](#check-the-3mm-graph), [joint compute-once coefficient](joint-products.md) |
+| lu | $2N^3/(3\sqrt S)$ | Listed | [Matching reduced trailing-update coefficient](version-projections.md) |
 | ludcmp | $2N^3/(3\sqrt S)$ | Listed | — |
 | mvt | $N^2$ | Listed | — |
 | nussinov | $N^3/(3\sqrt S)$ | Variants | — |
 | seidel2d | $4N^2T/\sqrt S$ | Listed | — |
 | symm | $2M^2N/\sqrt S$ | Variants | Dense coefficient derived; source proof open |
 | syr2k | $2MN^2/\sqrt S$ | Fixture only | — |
-| syrk | $MN^2/\sqrt S$ | Fixture only | Square coefficient derived; triangular version proof open |
+| syrk | $MN^2/\sqrt S$ | Fixture only | Square coefficient derived; [weaker triangular bound](version-projections.md) |
 | trisolv | $N^2/2$ | Listed | — |
 | trmm | $M^2N/\sqrt S$ | Listed | Fresh triangle coefficient derived; in-place proof open |
 

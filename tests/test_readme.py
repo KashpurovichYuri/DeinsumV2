@@ -25,7 +25,8 @@ class ReadmeExampleTests(unittest.TestCase):
         exec(compile(python_block("## Derive a symbolic statement"), str(README), "exec"), {})
 
     def test_extent_and_sweep_examples_run_as_printed(self):
-        for heading in ("## Derive extent-aware bounds", "### Declare both Jacobi sweeps"):
+        for heading in ("## Derive extent-aware bounds", "### Declare both Jacobi sweeps",
+                        "### Certify in-place and joint phases"):
             with self.subTest(heading=heading):
                 exec(compile(python_block(heading), str(README), "exec"), {})
 

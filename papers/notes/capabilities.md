@@ -1,0 +1,44 @@
+# Current proof scope (A3–A6)
+
+The result is a lower bound for the stated sequential scalar-word model,
+not a schedule, an MPI communication measurement, or a proof of source
+equivalence. Check a continuous term only in its unsaturated growth
+regime; specialize finite certificates separately. Independent loop
+checks cover 21 declarations, not 21 paper coefficients.
+
+| Feature | Certified result | Boundary of applicability |
+|---|---|---|
+| Declaration/ledger | Work, accessed words, ordered versions, initial/final identity; source fork vs chain | Reduced controls; multiple interleaved writers and omitted scalar operators open |
+| Fresh symbolic product | Coordinate covers, exact domain polynomials, continuous cap and finite count | One fresh unshifted statement; no general affine or in-place proof in this API |
+| Extent envelope | Augmented exact rational vertex caps, comparisons and finite specialization | Supported finite cover family, not an exact arbitrary nonlinear tile optimizer |
+| 1D Jacobi | Two sweeps, fixed boundaries, arbitrary bulk phase cap, finite boundary/last-phase correction | 2NT/S is bulk leading term in S/N -> 0, NT >> S²; strict physical replay only; optimal temporal schedule open |
+| In-place factor roles | Final-version test, disjointness, marked finite proof; LU matches | Single accumulating statement, unshifted coordinate pairs, sufficient order test; full LU/Cholesky omitted operations open |
+| Shared factor roles | Reflected strict half; weaker Cholesky and triangular SYRK | Cannot use three independent faces; counterexample; matching paper coefficient open |
+| Pair-affine image | Exact rectangular image and maximum fiber; bounds on arbitrary subsets | Not yet an Access; convolution phase cap not established |
+| Short joint products | One shared phase cap for two or three products, 2MM and 3MM coefficients | Each intermediate made once; other projection graphs/mixed supply/recomputation open; not general Theorem 1 |
+| Replay and tiles | Independent finite scalar replay and existing schedule families | A certificate does not imply attainment; no general optimal schedule |
+| Parallel Deinsum | Roadmap and pinned references | Grid ownership, collective traffic, redistribution, virtual ranks and MPI validation still ahead |
+
+## Independent comparison
+
+Run `python papers/notes/table2_rows.py` and
+`python papers/notes/table2_symbolic.py` after package installation.
+The latter reports eight algebraic matches on declared models:
+GEMM (corrected printed exponent), square SYRK, dense SYMM, fresh TRMM,
+Jacobi-1D, reduced LU and reduced compute-once 2MM/3MM. The three
+transformed controls do not prove the source variants. It reports two
+known weaker bounds separately (Cholesky and triangular SYRK),
+rather than accepting them as paper matches.
+
+## Solvers and evidence
+
+The existing default exact cover proposer enumerates rational vertices
+of a small LP. SciPy HiGHS is an optional proposal adapter; a rational
+primal/dual certificate is checked independently. The cap arithmetic,
+volumes and comparisons use exact standard-library rational algebra.
+The new proofs use closed-form inequalities and the finite integer
+phase optimizer, not numeric fitting. SymPy may assist with symbolic
+manipulation/independent derivation; SciPy and CVXPY are appropriate
+future proposal tools for suitable constrained optimization classes.
+No generic nonlinear optimizer is implemented, and a numerical
+candidate or local optimum is not an upper-bound certificate.
