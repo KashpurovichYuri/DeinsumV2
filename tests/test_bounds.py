@@ -328,13 +328,18 @@ class PhaseCountTests(unittest.TestCase):
         self.assertEqual((bound.stop.rule, bound.stop.through), ("envelope", 7))
         self.assertEqual(bound.stop.evaluated, sum(x <= 7 for x in terms))  # 3 through 7; winner at 4.
 
-    def test_a_count_with_artificial_charges_must_name_what_a_trace_makes_once(self):
-        # Subtracting artificial charges is exact only where each marked tensor is made once: the scope must say so.
+    def test_a_count_with_artificial_charges_must_name_a_justified_marking_rule(self):
+        # Either protect all executions or name the selected-lineage proof.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))
         with self.assertRaisesRegex(ValueError, "artificial charges needs a scope"):
             phase_bound(3, 10, (linear,), artificial=17)
         charged = phase_bound(3, 10, (linear,), artificial=17, scope=Scope(made_once=("x",)))
         self.assertEqual((charged.scope.covers(frozenset({"x"})), charged.scope.covers(frozenset())), (False, True))
+        selected = phase_bound(3,10,(linear,),artificial=17,lineage_marks=("x",))
+        self.assertEqual(selected.lineage_marks,("x",))
+        self.assertTrue(selected.scope.covers(frozenset({"x"})))
+        with self.assertRaisesRegex(ValueError,"distinct tensors"):
+            phase_bound(3,10,(linear,),artificial=17,lineage_marks=("x","x"))
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):

@@ -7,7 +7,7 @@ outside the engine. Work-only rows and transformed kernels remain visible.
 from fractions import Fraction
 from deinsum import (
     Polynomial, PowerProduct, SymbolicTerm, analyze_symbolic, analyze_projections,
-    analyze_space_time, analyze_joint_products, cholesky, gemm, jacobi1d, lu,
+    analyze_space_time, analyze_joint_products, analyze_joint_supply, cholesky, gemm, jacobi1d, lu,
     polybench_three_mm, symm, syrk, triangular_syrk, trmm, two_mm,
 )
 
@@ -84,11 +84,14 @@ def main():
         ("3MM fork", polybench_three_mm(5, 5, 5, 5, 5), target("NNN", 6)),
     ):
         report = analyze_joint_products(program, dimensions=dict.fromkeys(program.extents, "N"))
-        equal = report.term.leading.equivalent(expected)
+        mixed = analyze_joint_supply(program, dimensions=dict.fromkeys(program.extents, "N"))
+        equal = report.term.leading.equivalent(expected) and mixed.bulk_term.leading.equivalent(expected)
         matches += equal
         failed += not equal
-        print(f"{label}: shared budget, compute-once only; "
+        print(f"{label}: shared budget, compute-once cap; "
               f"χ(X) = {report.cap}; X0 = {report.budget_factor}*S; ρ = {report.intensity}")
+        print(f"  mixed supply, native recomputation permitted, long-reduction regime: {mixed.bulk_term.leading}")
+        print("  cap classes: " + " + ".join(str(c.cap) for c in mixed.classes))
         print(f"  leading = {report.term.leading}; target = {expected}: {'MATCH' if equal else 'DIFFERS'}")
     print(f"{matches} algebraic matches on declared models, {weaker} known weaker bounds, "
           f"{failed} unexpected differences.")
