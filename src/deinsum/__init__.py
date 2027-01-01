@@ -30,7 +30,7 @@ from .kernels.mttkrp import (
 )
 from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .replay import Replay, replay
-from .projections import Translation1D, translated_inputs
+from .projections import AffinePairProjection, Translation1D, translated_inputs
 from .sweeps import RepeatedAssignments, SweepPoint, jacobi1d
 from .sweep_memory import SweepMemory, sweep_memory
 from .sweep_replay import replay_sweeps, trace_sweeps
@@ -62,5 +62,5 @@ __all__ = [
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
-    "each_intermediate_feeds_one_consumer", "ProjectionCandidate", "ProjectionReport", "analyze_projections", "Translation1D", "translated_inputs", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
+    "each_intermediate_feeds_one_consumer", "ProjectionCandidate", "ProjectionReport", "analyze_projections", "Translation1D", "translated_inputs", "AffinePairProjection", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
 ]
