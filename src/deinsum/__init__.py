@@ -45,13 +45,14 @@ from ._phase_algebra import PowerProduct, SymbolicTerm
 from .symbolic import StatementVolume, SymbolicReport, analyze_symbolic
 from .version_projections import ProjectionCandidate, ProjectionReport, analyze_projections
 from .proofs import CapacityWitness, ProofCandidate, ProofRefusal, ProofSelection, analyze_certified
+from .tiling import TileSeed, propose_tile_seeds
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
-    "STRATEGIES", "Stop", "Strategy", "StatementGroup", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io", "analyze_certified", "CapacityWitness", "ProofCandidate", "ProofRefusal", "ProofSelection", "UnsupportedProof",
+    "STRATEGIES", "Stop", "Strategy", "StatementGroup", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io", "analyze_certified", "CapacityWitness", "ProofCandidate", "ProofRefusal", "ProofSelection", "TileSeed", "propose_tile_seeds", "UnsupportedProof",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
     "cholesky", "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer", "deinsum_chain",
