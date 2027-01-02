@@ -13,6 +13,10 @@ from .model import Access, Move, Point, Program, Statement, Word
 THREE_PROJECTIONS = (Fraction(1, 2),) * 3
 
 
+class UnsupportedProof(ValueError):
+    """Signal a missing structural proof rule, not a failed certificate check."""
+
+
 @dataclass(frozen=True)
 class PhaseLocal:
     """Name a phase-local premise: every consumed word of ``product`` is made in its consumer's counting phase at ``budget`` words.

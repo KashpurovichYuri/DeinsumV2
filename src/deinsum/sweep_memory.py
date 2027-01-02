@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from ._symbolic_domain import Polynomial, dimension_map
 from .sweeps import RepeatedAssignments
+from .bounds import UnsupportedProof
 
 
 @dataclass(frozen=True)
@@ -75,10 +76,10 @@ def sweep_memory(program: RepeatedAssignments) -> SweepMemory:
         statement = p.statement(name)
         mapping = dict(dimension_map(p, None))
         if statement.bounds or any(len(a.axes) != 1 for a in statement.accesses):
-            raise ValueError("the interval ledger requires rectangular one-dimensional accesses")
+            raise UnsupportedProof("the interval ledger requires rectangular one-dimensional accesses")
         for axis, symbol in mapping.items():
             if values.setdefault(symbol, p.extents[axis]) != p.extents[axis]:
-                raise ValueError("a dimension symbol must retain its extent across sweeps")
+                raise UnsupportedProof("a dimension symbol must retain its extent across sweeps")
         for access in statement.accesses:
             start = Endpoint("", access.offsets[0])
             end = Endpoint(mapping[access.axes], access.offsets[0])

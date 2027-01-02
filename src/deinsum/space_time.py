@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from ._symbolic_domain import dimension_map
-from .bounds import EVERY_TRACE, STATED, PhaseBound, Stop
+from .bounds import EVERY_TRACE, STATED, PhaseBound, Stop, UnsupportedProof
 from .sweep_memory import sweep_memory
 from .sweeps import RepeatedAssignments, SweepPoint
 from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity
@@ -155,23 +155,23 @@ def _geometry(program: RepeatedAssignments):
         raise ValueError("a space-time certificate requires repeated assignments")
     names = tuple(next(iter(p.statements)) for p in program.period)
     if names[-1] not in program.outputs:
-        raise ValueError("the last sweep's output must be requested")
+        raise UnsupportedProof("the last sweep's output must be requested")
     geometry = None
     for step, p in enumerate(program.period):
         s = p.statement(names[step])
         axis = s.output.axes
         if len(axis) != 1 or s.bounds or set(p.extents) != {axis}:
-            raise ValueError("each sweep must have a rectangular one-dimensional domain")
+            raise UnsupportedProof("each sweep must have a rectangular one-dimensional domain")
         if any(a.name != names[step-1] or a.axes != axis for a in s.operands):
-            raise ValueError("every read must be a translation of the preceding output")
+            raise UnsupportedProof("every read must be a translation of the preceding output")
         offsets = tuple(sorted({a.offsets[0] - s.output.offsets[0] for a in s.operands}))
         if len(offsets) < 2 or 0 not in offsets:
-            raise ValueError("the stencil requires a centre dependence and a nonzero translation")
+            raise UnsupportedProof("the stencil requires a centre dependence and a nonzero translation")
         candidate = (p.extents[axis], s.output.offsets[0], offsets, dict(dimension_map(p, None))[axis])
         if geometry is None:
             geometry = candidate
         if geometry != candidate:
-            raise ValueError("the stencil geometry must remain fixed across sweeps")
+            raise UnsupportedProof("the stencil geometry must remain fixed across sweeps")
     width, _, offsets, _ = geometry
     return width, offsets
 

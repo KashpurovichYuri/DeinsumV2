@@ -7,7 +7,7 @@ from itertools import combinations
 from math import lcm
 
 from ._symbolic_domain import Polynomial
-from .bounds import EVERY_TRACE, PhaseBound, Scope, phase_bound
+from .bounds import EVERY_TRACE, PhaseBound, Scope, UnsupportedProof, phase_bound
 from .covers import FaceSumWorkCap, MonomialWorkCap
 from .model import Program
 from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity
@@ -78,7 +78,7 @@ def analyze_joint_products(program: Program, *, dimensions=None) -> JointProduct
     """
     faces = []
     if len(program.statements) < 2:
-        raise ValueError("joint proof requires at least two product statements")
+        raise UnsupportedProof("joint proof requires at least two product statements")
     for name, st in program.statements.items():
         axes = program.axes[name]
         accesses = st.accesses
@@ -89,7 +89,7 @@ def analyze_joint_products(program: Program, *, dimensions=None) -> JointProduct
                 or any(a.has_offsets or len(a.axes) != 2 for a in accesses)
                 or {frozenset(a.axes) for a in accesses} != pairs
                 or program.updates_in_place(name) or program.same_statement_reads(name)):
-            raise ValueError(f"{name}: not a fresh coordinate matrix product")
+            raise UnsupportedProof(f"{name}: not a fresh coordinate matrix product")
         faces.append(tuple(a.name for a in accesses))
     # Adding a fresh statement node and its three edges to three tensor
     # components creates a cycle exactly when two components coincide.
@@ -105,7 +105,7 @@ def analyze_joint_products(program: Program, *, dimensions=None) -> JointProduct
     for triple in faces:
         roots = tuple(representative(n) for n in triple)
         if len(set(roots)) != 3:
-            raise ValueError("projection incidence graph must be a forest (no cycles)")
+            raise UnsupportedProof("projection incidence graph must be a forest (no cycles)")
         for root in roots[1:]:
             components[root] = roots[0]
     multiplicities = Counter(n for triple in faces for n in triple)
@@ -202,15 +202,15 @@ def analyze_joint_supply(program: Program, *, dimensions=None) -> JointSupplyCer
     base = analyze_joint_products(program, dimensions=dimensions)
     if (len(program.statements) not in (2, 3)
             or set(base.shared) != set(program.intermediates)):
-        raise ValueError("shallow supply requires two or three products sharing only intermediates")
+        raise UnsupportedProof("shallow supply requires two or three products sharing only intermediates")
     if len(program.outputs) != 1:
-        raise ValueError("joint supply requires a single final consumer")
+        raise UnsupportedProof("joint supply requires a single final consumer")
     consumer, = program.outputs
     producers = tuple(program.intermediates)
     if (not producers or set(producers) != {a.name for a in program.statement(consumer).operands
                                              if a.name in producers}
             or any(a.name not in program.inputs for n in producers for a in program.statement(n).operands)):
-        raise ValueError("joint supply requires immutable-input producers feeding the final consumer")
+        raise UnsupportedProof("joint supply requires immutable-input producers feeding the final consumer")
     symbols = dict(base.dimensions)
     classes = [SupplyCap((), base.cap)]
     for size in range(1,len(producers)+1):

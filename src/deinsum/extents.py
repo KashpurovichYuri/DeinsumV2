@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm
 
-from .bounds import PhaseBound, phase_bound
+from .bounds import PhaseBound, UnsupportedProof, phase_bound
 from .covers import Cover, MonomialWorkCap, tensor_weights
 from .model import Program
 from .solvers import extent_vertices
@@ -206,7 +206,7 @@ def analyze_extents(program: Program, *, dimensions=None, solver=None) -> Extent
     """
     report = analyze_symbolic(program, dimensions=dimensions, solver=solver)
     if report.cover is None:
-        raise ValueError("no extent envelope: " + "; ".join(report.reasons))
+        raise UnsupportedProof("no extent envelope: " + "; ".join(report.reasons))
     native = report.cover.weights + (Fraction(0),) * len(report.cover.powers)
     weights = (native,) + tuple(w for w in extent_vertices(report.cover.incidence) if w != native)
     caps = tuple(_derive(report, w, "native cover" if w == native else "extent vertices") for w in weights)

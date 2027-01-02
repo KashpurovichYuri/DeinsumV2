@@ -11,7 +11,7 @@ from fractions import Fraction
 from itertools import product
 
 from ._symbolic_domain import Polynomial, dimension_map, ordered_constraints, ordered_volume
-from .bounds import PhaseBound, Scope, phase_bound
+from .bounds import PhaseBound, Scope, UnsupportedProof, phase_bound
 from .covers import Cover, MonomialWorkCap, optimal_cover
 from .model import Access, Program
 from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity, monomial_cap
@@ -202,30 +202,30 @@ def analyze_projections(program: Program, *, dimensions=None, solver=None) -> Pr
 def _derive_projections(program: Program, *, dimensions=None, solver=None, cover=None) -> ProjectionReport:
     """Check the role premises and derive caps for a proposed or existing cover."""
     if len(program.statements) != 1:
-        raise ValueError("version projection scope requires one statement")
+        raise UnsupportedProof("version projection scope requires one statement")
     name, = program.statements
     s = program.statement(name)
     factors = tuple(a for a in s.operands if a != s.output)
     roles = (*factors,s.output)
     if (not program.updates_in_place(name) or name not in program.outputs or
         not s.accumulates or len(factors) != 2 or any(a.has_offsets for a in roles)):
-        raise ValueError("require one final in-place accumulation with two unshifted factors")
+        raise UnsupportedProof("require one final in-place accumulation with two unshifted factors")
     axes = tuple(program.axes[name])
     edges = ordered_constraints(program, name)
     mapping = dimension_map(program, dimensions)
     dims = dict(mapping)
     if edges is None:
-        raise ValueError("the ordered-domain constraints are not supported")
+        raise UnsupportedProof("the ordered-domain constraints are not supported")
     work = ordered_volume(axes, dims, edges)
     if work is None:
-        raise ValueError("symbolic volume is not certified")
+        raise UnsupportedProof("symbolic volume is not certified")
     values = {symbol: program.extents[axis] for axis,symbol in mapping}
     if work.evaluate(values) != program.work:
         raise ValueError("symbolic volume disagrees with the declared domain")
     relations = _closure(axes,edges)
     same = tuple(a for a in factors if a.name == name)
     if not all(_completed(program,name,a,relations) for a in same):
-        raise ValueError("cannot prove that every same-storage factor reads a completed version")
+        raise UnsupportedProof("cannot prove that every same-storage factor reads a completed version")
     groups = ((0,), (1,), (2,)) if _disjoint(*factors,relations) else ((0,1),(2,))
     incidence = tuple(tuple(int(axis in access.axes) for axis in axes) for access in roles)
     if cover is None:
@@ -236,7 +236,7 @@ def _derive_projections(program: Program, *, dimensions=None, solver=None, cover
             raise ValueError("cover does not match the projection incidence")
         cover = Cover.certify(incidence,powers,cover.weights,cover.lengths,cover.proposer)
     if cover is None:
-        raise ValueError("no certified fractional cover")
+        raise UnsupportedProof("no certified fractional cover")
     weights = tuple(sum((cover.weights[i] for i in g),Fraction(0)) for g in groups)
     candidates = (ProjectionCandidate("ordinary roles", work, monomial_cap(weights,"X")),)
     sym = _symmetric_candidate(program,roles,groups,cover,dims,edges,relations)
