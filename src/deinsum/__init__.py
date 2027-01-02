@@ -15,8 +15,8 @@ from .covers import Cover, WorkCap, cover_family, optimal_cover, rational_power,
 from .extents import ExtentBound, ExtentCap, ExtentEnvelope, Inequality, analyze_extents
 from .exact import Threshold, legal_orders, live_counts, min_capacity_at_compulsory_traffic, peak_histogram
 from .graphs import (
-    AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
-    symbolic_graph,
+    AccessEdge, DagExcerpt, Dependency, StatementGroup, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
+    statement_group, symbolic_graph,
 )
 from .joint_products import JointProductCertificate, JointSupplyCertificate, LocalAvailability, RecursiveSupplyCertificate, RecursiveSupplyClass, SupplyCap, analyze_joint_products, analyze_joint_supply, analyze_recursive_supply
 from .kernels.controls import (
@@ -51,7 +51,7 @@ __all__ = [
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
-    "STRATEGIES", "Stop", "Strategy", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io", "analyze_certified", "CapacityWitness", "ProofCandidate", "ProofRefusal", "ProofSelection", "UnsupportedProof",
+    "STRATEGIES", "Stop", "Strategy", "StatementGroup", "SymbolicGraph", "Threshold", "VertexProposer", "Word", "analyze_io", "analyze_certified", "CapacityWitness", "ProofCandidate", "ProofRefusal", "ProofSelection", "UnsupportedProof",
     "best_feasible_candidate_by_replay", "box_sides", "box_spans", "box_supplies", "box_updates", "candidate_groups", "candidate_orders", "candidate_schedules",
     "cholesky", "consume_each_h",
     "cover_counts", "cover_family", "cover_proposer", "deinsum_chain",
@@ -61,7 +61,7 @@ __all__ = [
     "min_capacity_at_compulsory_traffic", "mttkrp", "one_extra_read_witness", "optimal_cover", "peak_histogram",
     "phase_bound", "phase_bounds", "polybench_three_mm", "phase_local_holds", "rational_power", "recompute_h_after_split",
     "recompute_h_in_place", "recompute_x_in_box", "replay", "replay_candidates", "reuse_each_x_across_rows", "ri_tk", "right_looking_cholesky",
-    "schedule_in_statement_order", "short_inner", "st1", "store_x_then_tile_u", "symmetrized_product", "symm", "syrk", "symbolic_graph",
+    "schedule_in_statement_order", "short_inner", "st1", "store_x_then_tile_u", "symmetrized_product", "symm", "syrk", "statement_group", "symbolic_graph",
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",

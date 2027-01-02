@@ -48,6 +48,103 @@ def symbolic_graph(program: Program) -> SymbolicGraph:
     return SymbolicGraph(tuple(AccessEdge(access.name, access, target) for access, target in program.array_edges()))
 
 
+@dataclass(frozen=True)
+class StatementGroup:
+    """View a subset of statements without changing the program's storage roles.
+
+    Boundary edges describe accesses, not a fabricated executable subprogram.
+    In particular an exported intermediate is not a required final store;
+    an imported intermediate need not reside in slow memory.
+
+    >>> from deinsum import three_mm
+    >>> g = statement_group(three_mm(2, 3, 4, 5, 6), ("Y",))
+    >>> g.imports, g.exports, g.intermediates, g.final_outputs
+    (('X',), ('Y',), ('X', 'Y'), ())
+    """
+    program: Program
+    statements: tuple[str, ...]
+
+    def __post_init__(self):
+        """Check membership and normalize to the original declaration order."""
+        names = tuple(self.statements)
+        if not names or len(set(names)) != len(names) or not set(names) <= self.program.statements.keys():
+            raise ValueError("a group requires nonempty distinct declared statements")
+        object.__setattr__(self, "statements", tuple(n for n in self.program.statements if n in names))
+
+    @property
+    def incoming(self) -> tuple[AccessEdge, ...]:
+        """List reads whose storage writer is outside the group (or absent)."""
+        return tuple(e for e in symbolic_graph(self.program).edges
+                     if e.target in self.statements and e.source not in self.statements)
+
+    @property
+    def outgoing(self) -> tuple[AccessEdge, ...]:
+        """List outside consumers of the group's produced storage."""
+        return tuple(e for e in symbolic_graph(self.program).edges
+                     if e.source in self.statements and e.target not in self.statements)
+
+    @property
+    def imports(self) -> tuple[str, ...]:
+        """Return external produced arrays, including potential in-place roles."""
+        read = {e.source for e in self.incoming}
+        return tuple(n for n in self.program.statements if n in read)
+
+    @property
+    def exports(self) -> tuple[str, ...]:
+        """Return the group's arrays read by outside statements."""
+        read = {e.source for e in self.outgoing}
+        return tuple(n for n in self.statements if n in read)
+
+    @property
+    def final_outputs(self) -> tuple[str, ...]:
+        """Return only actual requested final outputs produced by the group."""
+        return tuple(n for n in self.program.outputs if n in self.statements)
+
+    @property
+    def touched(self) -> tuple[str, ...]:
+        """Return the original storage names accessed by group statements."""
+        return tuple(dict.fromkeys(a.name for n in self.statements for a in self.program.statement(n).accesses))
+
+    @property
+    def immutable_inputs(self) -> tuple[str, ...]:
+        """Return touched storage without a writer anywhere in the original program."""
+        return tuple(n for n in self.touched if n not in self.program.statements)
+
+    @property
+    def intermediates(self) -> tuple[str, ...]:
+        """Return all touched original intermediate tensors, not just destinations."""
+        return tuple(n for n in self.program.intermediates if n in self.touched)
+
+    @property
+    def produced_intermediates(self) -> tuple[str, ...]:
+        """Return intermediate destinations whose work is counted in the group."""
+        return tuple(n for n in self.program.intermediates if n in self.statements)
+
+    @property
+    def work(self) -> int:
+        """Count only the declared updates in the selected group."""
+        return sum(self.program.work_of(n) for n in self.statements)
+
+    def supply_support(self) -> "StatementGroup":
+        """Close over intermediate producers, stopping at immutable or protected outputs.
+
+        This is a structural candidate support; proof rules still check
+        access patterns, ordered dependencies and any mutable roles.
+        The extra producer updates are not necessarily counted.
+        """
+        needed = set(self.statements)
+        intermediate = set(self.program.intermediates)
+        for name in reversed(self.program.statements):
+            if name in needed:
+                needed.update(a.name for a in self.program.statement(name).operands if a.name in intermediate)
+        return StatementGroup(self.program, tuple(n for n in self.program.statements if n in needed))
+
+
+def statement_group(program: Program, statements: Iterable[str] | None = None) -> StatementGroup:
+    """Keep the original Program and select its named statements (all by default)."""
+    return StatementGroup(program, tuple(program.statements if statements is None else statements))
+
+
 def candidate_groups(program: Program) -> tuple[tuple[str, ...], ...]:
     """List the statement groups a report counts: each statement alone, then each connected set of them, by size.
 

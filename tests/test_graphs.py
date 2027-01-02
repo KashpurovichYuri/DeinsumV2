@@ -4,7 +4,7 @@ import unittest
 
 from deinsum import (
     Access, AccessEdge, Dependency, Point, Program, Statement, Word, candidate_groups, dependency_excerpt,
-    each_intermediate_feeds_one_consumer, fusion, gemm, mttkrp, symbolic_graph,
+    each_intermediate_feeds_one_consumer, fusion, gemm, mttkrp, statement_group, symbolic_graph, three_mm,
 )
 
 
@@ -59,6 +59,32 @@ class CandidateGroupTests(unittest.TestCase):
             Statement(Access("c", "i"), Access("d", "i"), Access("y", "i"), ""),
         ], ("x", "y"))
         self.assertEqual(candidate_groups(apart), (("x",), ("y",)))
+
+
+    def test_statement_group_preserves_global_storage_roles_and_support(self):
+        p = three_mm(2,3,4,5,6)
+        group = statement_group(p, ("C","Y"))
+        self.assertIs(group.program,p)
+        self.assertEqual(group.statements,("Y","C"))
+        self.assertEqual(group.imports,("X",))
+        self.assertEqual(group.final_outputs,("C",))
+        self.assertEqual(group.intermediates,("X","Y"))
+        self.assertEqual(group.produced_intermediates,("Y",))
+        self.assertEqual(group.immutable_inputs,("D","E"))
+        self.assertEqual(group.work,2*4*5+2*5*6)
+        self.assertEqual(group.supply_support().statements,("X","Y","C"))
+        # An exported value is still an intermediate, even when one
+        # reader is counted and another is outside the group.
+        fanout = Program(dict(p.extents,n=2), (*p.statements.values(),
+                         Statement(Access("Y","il"),Access("F","ln"),Access("Z","in"),"l")), ("C","Z"))
+        group = statement_group(fanout,("Y","C"))
+        self.assertEqual(group.exports,("Y",))
+        self.assertEqual(group.outgoing,(AccessEdge("Y",Access("Y","il"),"Z"),))
+        self.assertEqual(group.final_outputs,("C",))
+        self.assertIn("Y",group.produced_intermediates)
+        for invalid in ((),("Y","Y"),("not_declared",)):
+            with self.assertRaisesRegex(ValueError,"distinct declared statements"):
+                statement_group(p,invalid)
 
 
 class IndexedGraphTests(unittest.TestCase):
