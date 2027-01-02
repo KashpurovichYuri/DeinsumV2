@@ -13,7 +13,8 @@ from heapq import merge
 from math import prod
 from types import MappingProxyType
 
-from ._domain_count import count, reaches
+from ._domain_count import NoFormula, count, reaches
+from ._domain_image import projection
 from ._domain_rules import nested_points, parse_rule
 from .model import Point, Program, Statement, Word, _default_order
 from ._symbolic_domain import dimension_map, domain_volume
@@ -145,6 +146,36 @@ class OrderedProgram:
             if volume is not None and volume.evaluate(values)!=self.work_of(name):
                 raise ValueError(f"symbolic work disagrees with domain of {name}")
         return volumes
+
+    def compulsory_floor(self) -> int:
+        """Bound compulsory traffic by exact individual image sizes, without a graph.
+
+        For initially backed storage whose writers all consume their prior
+        version, each accessed address must ultimately read its input.
+        Every updated final address must be stored. Take maxima within
+        each array (not sums of potentially overlapping images). If a
+        projection has no counting formula, omit that image.
+        """
+        reads, writes = {}, {}
+        initial = set(self.inputs) - {s.output.name for s in self.statements.values()
+                                      if not s.accumulates}
+        def image(name, access):
+            rule = self._rules[name]
+            selected = tuple(rule.loop_order.index(a) for a in set(access.axes))
+            try:
+                projected = projection(rule, selected)
+                return 0 if projected is None else count(projected)
+            except NoFormula:
+                return 0
+        for name,s in self.statements.items():
+            accesses = (*s.operands,s.output) if s.accumulates else s.operands
+            for a in accesses:
+                if a.name in initial:
+                    reads[a.name] = max(reads.get(a.name,0),image(name,a))
+            if s.output.name in self.outputs:
+                a = s.output
+                writes[a.name] = max(writes.get(a.name,0),image(name,a))
+        return sum(reads.values())+sum(writes.values())
 
     def loop_order(self, name: str) -> str:
         """Return the reference loop order of a named statement."""

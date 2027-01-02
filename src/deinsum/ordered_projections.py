@@ -92,7 +92,7 @@ class OrderedProjectionCertificate:
                       exact_compulsory: bool = False) -> tuple[PhaseBound,...]:
         """Specialize each cap, optionally enumerate the exact compulsory floor.
 
-        By default use the phase count with a zero floor so large shapes
+        By default use a conservative individual-image floor so large shapes
         need not materialize the reference graph. exact_compulsory=True
         uses the finite version oracle (small controls only).
         """
@@ -101,7 +101,7 @@ class OrderedProjectionCertificate:
         if type(capacity) is not int or capacity<3 or type(exact_compulsory) is not bool:
             raise ValueError("require capacity of at least three words and a Boolean floor option")
         values = {symbol:self.program.extents[a] for a,symbol in self.dimensions}
-        floor = compile_versions(self.program).compulsory if exact_compulsory else 0
+        floor = compile_versions(self.program).compulsory if exact_compulsory else self.program.compulsory_floor()
         return tuple(phase_bound(capacity,int(c.work.evaluate(values)),
                                  (MonomialWorkCap(c.cap.radicand,c.cap.root,c.cap.powers[0][1]),),
                                  artificial=self.artificial,floor=floor,budget=budget,

@@ -33,6 +33,7 @@ from .kernels.mttkrp import (
 from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .ordered import OrderedProgram, Version, VersionGroup, VersionLedger, VersionUpdate, compile_versions
 from .ordered_projections import OrderedProjectionCertificate, analyze_ordered_projections
+from .vertex_projections import VertexProjectionCertificate, analyze_vertex_projections
 from .vertex_replay import Occurrence, VertexMove, VertexReplay, lift_physical_trace, replay_vertices
 from .ordered_replay import replay_ordered, trace_ordered
 from .replay import Replay, replay
@@ -57,6 +58,7 @@ from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, co
 __all__ = [
     "EinsumDeclaration", "declare_einsum",
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
+    "VertexProjectionCertificate", "analyze_vertex_projections",
     "Occurrence", "VertexMove", "VertexReplay", "lift_physical_trace", "replay_vertices",
     "scaled_gemm", "ordered_lu", "ordered_cholesky", "OrderedProjectionCertificate", "analyze_ordered_projections",
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
