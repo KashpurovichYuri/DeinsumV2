@@ -328,6 +328,38 @@ class PhaseCountTests(unittest.TestCase):
         self.assertEqual((bound.stop.rule, bound.stop.through), ("envelope", 7))
         self.assertEqual(bound.stop.evaluated, sum(x <= 7 for x in terms))  # 3 through 7; winner at 4.
 
+    def test_half_power_class_floors_sum_and_optimizer_matches_scan(self):
+        from deinsum.covers import HalfPowerWorkCap
+        # At X=4 first term is 2/3 and second is 1: flooring
+        # before summing happens to agree. At X=3 both are <1,
+        # but their sum is >1: it is one integer work class.
+        mixed = HalfPowerWorkCap(((2, Fraction(1, 6)), (3, Fraction(1, 8))))
+        self.assertEqual(mixed.floor(3), 1)
+        self.assertEqual(mixed.floor(4), 1)
+        # Independent exact comparison for A+B sqrt(X) >= n.
+        for x in range(1, 100):
+            a,b = Fraction(x,6), Fraction(x,8)
+            n = mixed.floor(x)
+            self.assertTrue(n <= a or (n-a)**2 <= b*b*x)
+            self.assertTrue(n+1 > a and (n+1-a)**2 > b*b*x)
+        base = WorkCap.from_weights((Fraction(1,2),)*3)
+        for caps in ((mixed,), (base,mixed), (HalfPowerWorkCap(((2,Fraction(1,3)),)),)):
+            for capacity in (3,7,11):
+                for work in (31,113,517):
+                    with self.subTest(caps=caps, capacity=capacity, work=work):
+                        terms = {}
+                        for x in range(capacity+1, 2000):
+                            size = sum(c.floor(x) for c in caps)
+                            if size:
+                                terms[x] = (x-capacity)*((work-1)//size)
+                            if size >= work:
+                                break
+                        best = phase_bound(capacity, work, caps)
+                        self.assertEqual(best.term, max(terms.values()))
+                        self.assertEqual(terms[best.budget], best.term)
+        with self.assertRaises(ValueError):
+            HalfPowerWorkCap(((3,0.5),))
+
     def test_a_count_with_artificial_charges_must_name_a_justified_marking_rule(self):
         # Either protect all executions or name the selected-lineage proof.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))

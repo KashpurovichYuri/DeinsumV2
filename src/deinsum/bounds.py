@@ -6,7 +6,7 @@ from fractions import Fraction
 from itertools import product
 from math import ceil, prod
 
-from .covers import Cover, MonomialWorkCap, WorkCap, cover_family, tensor_weights, uncovered_axes
+from .covers import Cover, HalfPowerWorkCap, MonomialWorkCap, WorkCap, cover_family, tensor_weights, uncovered_axes
 from .model import Access, Move, Point, Program, Statement, Word
 
 # A cover weights the three projections of a statement equally; the standalone three-projection count takes it.
@@ -196,7 +196,7 @@ class PhaseBound:
 
 
 def phase_bound(
-    capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap], *, artificial: int = 0, floor: int = 0,
+    capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap | HalfPowerWorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
     covers: tuple[Cover, ...] = (), classes: Sequence[tuple[Sequence[Access], Cover, Sequence[tuple[str, str]]]] = (),
     lineage_marks: tuple[str, ...] = (),
@@ -204,7 +204,8 @@ def phase_bound(
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
 
     A phase holds at most the sum of the exact floors of the ``caps`` at
-    ``X``. All but the last counting phase carry ``X - capacity`` marks, and
+    ``X``. A polynomial cap is one class, floored after summing its terms.
+    All but the last counting phase carry ``X - capacity`` marks, and
     each mark is a transfer except for the ``artificial`` ones. So the
     ``work`` updates need ``(X - S) * (ceil(work / cap(X)) - 1) - artificial``
     transfers, and no estimate lowers the compulsory ``floor``. ``scope``
@@ -271,8 +272,12 @@ def phase_bound(
         if work and not cap(budget):
             raise ValueError("a zero work cap cannot certify a phase for positive work")
         return certify(at(budget, Stop(STATED, 1, budget)))
-    if all(limit.exponent == 1 for limit in caps):
-        return certify(_linear(capacity, work, artificial, caps, cap, at))
+    # Grouped half-power caps must be rounded as one class. Flatten only
+    # the continuous envelope, never the integer work count.
+    monomials = tuple(m for limit in caps
+                      for m in (limit.monomials if isinstance(limit, HalfPowerWorkCap) else (limit,)))
+    if all(limit.exponent == 1 for limit in monomials):
+        return certify(_linear(capacity, work, artificial, monomials, cap, at))
     x = capacity + 1
     while work and not cap(x):
         x += 1
@@ -284,13 +289,13 @@ def phase_bound(
         evaluated += 1
         if candidate.term > best.term:
             best = candidate
-        fallen = _fallen_estimate(caps, capacity, work, artificial, x, best.term)
+        fallen = _fallen_estimate(monomials, capacity, work, artificial, x, best.term, classes=len(caps))
         if fallen is not None:
             return certify(replace(best, stop=Stop(ENVELOPE, evaluated, x, fallen)))
     return certify(replace(best, stop=Stop(FITS, evaluated, x)))
 
 
-def _fallen_estimate(caps: Sequence[WorkCap | MonomialWorkCap], capacity: int, work: int, artificial: int, x: int, best: int) -> tuple[Fraction, Fraction] | None:
+def _fallen_estimate(caps: Sequence[WorkCap | MonomialWorkCap], capacity: int, work: int, artificial: int, x: int, best: int, *, classes: int) -> tuple[Fraction, Fraction] | None:
     """Enclose ``U(x) - A`` when the envelope is non-increasing from ``x`` and the enclosure has fallen to ``best``; else ``None``."""
     low = high = slope = Fraction(0)
     for limit in caps:
@@ -298,7 +303,7 @@ def _fallen_estimate(caps: Sequence[WorkCap | MonomialWorkCap], capacity: int, w
         factor = limit.exponent * capacity - (limit.exponent - 1) * x
         low, high = low + lo, high + hi
         slope += (hi if factor >= 0 else lo) * factor / x
-    k = len(caps)
+    k = classes
     if slope > 0 or low - k <= 0:
         return None
     span = Fraction(work * (x - capacity))

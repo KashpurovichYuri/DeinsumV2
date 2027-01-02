@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import lcm, prod
+from math import isqrt, lcm, prod
 
 from .model import Access
 from .solvers import cover_proposer, solve_exact
@@ -178,6 +178,49 @@ class MonomialWorkCap:
     def enclosure(self, budget: int | Fraction) -> tuple[Fraction, Fraction]:
         """Enclose the specialized work cap by certified rationals."""
         return rational_power(self._raised(budget), Fraction(1, self.root))
+
+@dataclass(frozen=True)
+class HalfPowerWorkCap:
+    """Cap one integer work class by a positive polynomial in sqrt(X).
+
+    Each term is (degree in sqrt(X), rational coefficient), with degree
+    at least two. Floor the sum, not the individual terms. At integer X
+    the sum is a rational A + B sqrt(X), so no numeric solver is needed.
+
+    >>> cap = HalfPowerWorkCap(((2, Fraction(1, 6)), (3, Fraction(1, 8))))
+    >>> cap.floor(4)
+    1
+    """
+
+    terms: tuple[tuple[int, Fraction], ...]
+
+    def __post_init__(self):
+        """Normalize exact nonnegative coefficients and require positive work."""
+        collected = defaultdict(Fraction)
+        for degree, coefficient in self.terms:
+            if (type(degree) is not int or degree < 2 or
+                    not isinstance(coefficient, (int, Fraction)) or isinstance(coefficient, bool)
+                    or coefficient < 0):
+                raise ValueError("half-power terms need degree >= 2 and nonnegative rational coefficient")
+            collected[degree] += coefficient
+        if not any(collected.values()):
+            raise ValueError("a half-power cap requires positive work")
+        object.__setattr__(self, "terms", tuple(sorted((d, c) for d, c in collected.items() if c)))
+
+    @property
+    def monomials(self) -> tuple[MonomialWorkCap, ...]:
+        """Expose positive continuous terms for the optimizer's envelope."""
+        return tuple(MonomialWorkCap(c*c, 2, Fraction(d, 2)) for d, c in self.terms)
+
+    def floor(self, budget: int) -> int:
+        """Floor A + B sqrt(X) exactly, including perfect-square budgets."""
+        if type(budget) is not int or budget < 0:
+            raise ValueError("the budget is a nonnegative integer")
+        a = sum((c * budget**(d//2) for d,c in self.terms if not d%2), Fraction(0))
+        b = sum((c * budget**(d//2) for d,c in self.terms if d%2), Fraction(0))
+        den = lcm(a.denominator, b.denominator)
+        return (int(a*den) + isqrt(int(b*den)**2 * budget)) // den
+
 
 def rational_power(rational: Fraction, exponent: Fraction) -> tuple[Fraction, Fraction]:
     """Enclose a rational power of a nonnegative rational between dyadic rationals of ``BITS`` places.
