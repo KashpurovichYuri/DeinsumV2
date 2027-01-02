@@ -53,7 +53,7 @@ def _clipped_floor(length: PowerProduct, capacity: int, extent: int) -> int:
     return low
 
 
-def propose_tile_seeds(selection: ProofSelection) -> tuple[TileSeed, ...]:
+def propose_tile_seeds(selection: ProofSelection, *, compute_once: bool = False) -> tuple[TileSeed, ...]:
     """Specialize the available applicable equality boxes as geometric hints.
 
     Inspect all applicable candidates, not merely the selected strongest
@@ -61,7 +61,9 @@ def propose_tile_seeds(selection: ProofSelection) -> tuple[TileSeed, ...]:
     Recognize explicit symbolic boxes and certified single-statement
     covers in a group or ordered report. Only unruled coordinate boxes
     with distinct storage roles are eligible. Empty results mean no
-    supported seed, not scheduling infeasibility.
+    supported seed, not scheduling infeasibility. With compute_once=True,
+    a native planner may also use certificates valid for its stricter
+    compute-once schedule; the original selection and bound do not change.
 
     >>> from deinsum import analyze_certified, gemm
     >>> seed, = propose_tile_seeds(analyze_certified(gemm(8, 8, 3), 16))
@@ -70,11 +72,15 @@ def propose_tile_seeds(selection: ProofSelection) -> tuple[TileSeed, ...]:
     >>> seed.free_sides, seed.reduction_axes
     ((('i', 4), ('j', 4)), ('k',))
     """
-    if not isinstance(selection.program, (Program,OrderedProgram)) or selection.capacity < 1:
+    if type(compute_once) is not bool:
+        raise ValueError("compute_once must be Boolean")
+    if not isinstance(selection.program, (Program,OrderedProgram)) or selection.capacity < 1 or selection.infeasible is not None:
         return ()
     program = selection.program
     seeds,seen = [],set()
-    for candidate in selection.applicable:
+    candidates = (tuple(c for c in selection.candidates if c.scope.covers(frozenset()))
+                  if compute_once and isinstance(program,Program) else selection.applicable)
+    for candidate in candidates:
         proof = candidate.proof
         if len(candidate.statements)!=1:
             continue
