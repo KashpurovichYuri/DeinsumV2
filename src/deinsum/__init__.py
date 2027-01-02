@@ -50,10 +50,12 @@ from ._phase_algebra import PowerProduct, SymbolicTerm
 from .symbolic import StatementVolume, SymbolicReport, analyze_symbolic
 from .version_projections import ProjectionCandidate, ProjectionReport, analyze_projections
 from .proofs import CapacityWitness, ProofCandidate, ProofRefusal, ProofSelection, analyze_certified
+from .einsum import EinsumDeclaration, declare_einsum
 from .tiling import TileSeed, propose_tile_seeds
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
+    "EinsumDeclaration", "declare_einsum",
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
     "Occurrence", "VertexMove", "VertexReplay", "lift_physical_trace", "replay_vertices",
     "scaled_gemm", "ordered_lu", "ordered_cholesky", "OrderedProjectionCertificate", "analyze_ordered_projections",
