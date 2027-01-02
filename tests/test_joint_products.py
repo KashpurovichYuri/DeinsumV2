@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from itertools import combinations
+from fractions import Fraction
 import unittest
 
 from deinsum import (
-    Move, Point, analyze_joint_products, analyze_joint_supply, emit_moves_for_grouped_updates, fusion,
+    Access, Move, Point, Program, Statement, analyze_joint_products, analyze_joint_supply, analyze_recursive_supply,
+    emit_moves_for_grouped_updates, fusion,
     group_counts, polybench_three_mm, replay, three_mm, two_mm,
 )
 
@@ -62,13 +64,12 @@ def checked_lineages(p, trace):
             continue
         words = p.words(op)
         w = words[-1]
+        reads[position] = {x:fast[x] for x in words[:-1] if x in fast}
         if w.array in p.intermediates:
             step = p.reduction_step(op)
             fast[w] = (*(fast[w] if step else ()),position)
             if step+1 == p.chain_length(w):
                 first.setdefault(w,fast[w])
-        else:
-            reads[position] = {x:fast[x] for x in words[:-1] if x in fast}
     return first, reads
 
 
@@ -90,7 +91,7 @@ def phase_evidence(p, trace, capacity, budget, certificate):
             if i in selected:
                 buckets[()].append(i)
                 charges[()].update(p.words(op))
-            elif i in reads:
+            elif i in reads and op.statement in p.outputs:
                 local = tuple(n for n in p.intermediates
                               if any(w.array==n and path[0]>=start for w,path in reads[i].items()))
                 buckets[local].append(i)
@@ -117,6 +118,143 @@ def phase_evidence(p, trace, capacity, budget, certificate):
         marks += mark
     count += check(len(trace))
     return count,boundaries,seen,len(roots)
+
+
+def recursive_trace(p, *, reverse=False):
+    """Recompute nested producers with restored old prefixes, holding live operands."""
+    resident = set()
+
+    def load(word):
+        if word not in resident:
+            yield Move("load", word)
+            resident.add(word)
+
+    def drop(word):
+        yield Move("drop", word)
+        resident.remove(word)
+
+    def supply(word):
+        if word in resident:
+            return
+        if word.array not in p.intermediates:
+            yield from load(word)
+            return
+        for step in range(p.chain_length(word)):
+            point = p.producer(word,step)
+            operands = p.words(point)[:-1]
+            before = resident.copy()
+            for operand in (reversed(operands) if reverse else operands):
+                yield from supply(operand)
+            yield point
+            resident.add(word)
+            if step == 0 and p.chain_length(word)>1:
+                yield Move("store",word)
+                yield from drop(word)
+                yield point
+                resident.add(word)
+                yield from drop(word)
+                yield from load(word)
+            for operand in operands:
+                if operand not in before:
+                    yield from drop(operand)
+
+    for output in p.outputs:
+        for point in p.points(output):
+            words = p.words(point)
+            before = resident.copy()
+            for operand in (reversed(words[:-1]) if reverse else words[:-1]):
+                yield from supply(operand)
+            yield point
+            resident.add(words[-1])
+            for operand in words[:-1]:
+                if operand not in before:
+                    yield from drop(operand)
+            if p.reduction_step(point)+1 == p.chain_length(words[-1]):
+                yield Move("store",words[-1])
+                yield from drop(words[-1])
+
+
+def recursive_phase_evidence(p, trace, capacity, budget, certificate):
+    """Audit all executed supply uses and counted update classes independently."""
+    first, reads = checked_lineages(p,trace)
+    roots = {path[0] for path in first.values()}
+    selected = {i for path in first.values() for i in path}
+    selected |= {i for i,op in enumerate(trace) if isinstance(op,Point) and op.statement in p.outputs}
+    caps = {(c.statement,c.local): c.cap for c in certificate.classes}
+    resident, charged = set(), set()
+    start = marks = phases = total = 0
+    seen = set()
+
+    def check(end):
+        local_addresses = {n:set() for n in p.intermediates}
+        buckets = {key:[] for key in caps}
+        base = []
+        for i, op in enumerate(trace[start:end],start):
+            if not isinstance(op,Point):
+                continue
+            words = p.words(op)
+            local = tuple(w.array for w in words[:-1] if w in reads[i] and reads[i][w][0]>=start)
+            for w in words[:-1]:
+                if w.array in local:
+                    path = reads[i][w]
+                    assert len(path)==p.chain_length(w) and all(start<=j<i for j in path)
+                    local_addresses[w.array].add(w)
+                else:
+                    assert w in charged, (w,start,end)
+            if i in selected:
+                assert words[-1] in charged
+                if local:
+                    buckets[(op.statement,local)].append(i)
+                else:
+                    base.append(i)
+        assert len(charged)<=budget
+        assert 27*len(base)**2<=budget**3
+        # Check complete stripes against the available charged/local
+        # unions; this uses actual executed reductions, not the caps.
+        for name, addresses in local_addresses.items():
+            st = p.statement(name)
+            a,b = (len({w for w in charged if w.array==f.name} |
+                       local_addresses.get(f.name,set())) for f in st.operands)
+            assert len(addresses)*p.extents[st.reduction]**2<=a*b
+        for key, points in buckets.items():
+            assert len(points)<=caps[key].floor(budget), (key,len(points),caps[key].floor(budget))
+            if points:
+                seen.add(key)
+        return len(base)+sum(map(len,buckets.values()))
+
+    for i,op in enumerate(trace):
+        mark = (isinstance(op,Move) and op.action=="load") or i in roots or (
+            isinstance(op,Point) and op.statement in p.outputs and p.reduction_step(op)==0)
+        if mark and marks==budget-capacity:
+            total += check(i)
+            phases += 1
+            start,marks,charged = i,0,resident.copy()
+        if mark:
+            marks += 1
+            charged.add(op.word if isinstance(op,Move) else p.words(op)[-1])
+        if isinstance(op,Point):
+            resident.add(p.words(op)[-1])
+        elif op.action=="load":
+            resident.add(op.word)
+        elif op.action=="drop":
+            resident.remove(op.word)
+    total += check(len(trace))
+    return total,phases,seen,len(roots)
+
+
+def forest_controls():
+    """Declare longer chain, fan-out and nested fork trees."""
+    p = three_mm(2,3,2,3,2)
+    yield Program(dict(p.extents,n=2), (*p.statements.values(),
+                  Statement(Access("C","im"),Access("F","mn"),Access("Z","in"),"m")), ("Z",))
+    p = two_mm(2,3,2,3)
+    yield Program(dict(p.extents,n=2), (*p.statements.values(),
+                  Statement(Access("X","ik"),Access("F","kn"),Access("Z","in"),"k")), ("C","Z"))
+    p = polybench_three_mm(2,3,2,3,2)
+    yield Program(dict(p.extents,n=2), (
+        Statement(Access("A0","in"),Access("A1","nj"),Access("A","ij"),"n"),
+        *p.statements.values()), p.outputs)
+
 
 
 class JointProductsTests(unittest.TestCase):
@@ -205,6 +343,73 @@ class JointProductsTests(unittest.TestCase):
             analyze_joint_supply(three_mm(2,3,4,5,6))
         with self.assertRaisesRegex(ValueError,"disagrees"):
             replace(c, classes=c.classes[:1]).finite_bound(8)
+
+    def test_recursive_caps_reduce_to_shallow_and_preserve_depths(self):
+        for p in (two_mm(3,4,5,6),polybench_three_mm(3,4,5,6,7)):
+            shallow = analyze_joint_supply(p)
+            recursive = analyze_recursive_supply(p)
+            caps = {c.local:c.cap for c in recursive.classes}
+            for c in shallow.classes[1:]:
+                for x in (5,16,31,100):
+                    self.assertEqual(c.specialize(shallow.values).floor(x),caps[c.local].floor(x))
+        p = three_mm(3,4,5,6,7)
+        proof = analyze_recursive_supply(p)
+        self.assertEqual([c.cap.terms for c in proof.classes], [
+            ((4,Fraction(1,4)),),
+            ((4,Fraction(1,5)),(5,Fraction(1,20)))])
+        with self.assertRaisesRegex(ValueError,"disagrees"):
+            replace(proof, classes=()).finite_bound(8)
+        for p,n in zip(forest_controls(),(4,3,4)):
+            # Alias dimensions only after changing the declaration to equal sizes.
+            equal = Program(dict.fromkeys(p.extents,8), p.statements.values(),p.outputs)
+            self.assertEqual(str(analyze_recursive_supply(equal,dimensions=dict.fromkeys(p.extents,"N")).bulk_term),
+                             f"({2*n}*N^3)*S^(-1/2)")
+
+    def test_recursive_supply_audits_nested_checkpoints_and_fanout(self):
+        for p in (three_mm(2,3,2,3,2), *forest_controls(), polybench_three_mm(2,3,2,3,2)):
+            proof = analyze_recursive_supply(p)
+            ordinary = tuple(emit_moves_for_grouped_updates(p, [(pt,) for n in p.statements for pt in p.points(n)]))
+            data = {n:[[2+i-j for j in range(p.tensors[n].shape[1])]
+                       for i in range(p.tensors[n].shape[0])] for n in p.inputs}
+            expected = replay(p,data,p.total_words,ordinary,recomputation=False)
+            seen = set()
+            for ops in (tuple(recursive_trace(p)),tuple(recursive_trace(p,reverse=True)),ordinary):
+                measured = replay(p,data,p.total_words,ops,recomputation=ops is not ordinary)
+                self.assertEqual(measured.outputs,expected.outputs)
+                if ops is not ordinary:
+                    self.assertGreater(measured.updates,p.work)
+                for x in (measured.peak+1,2*measured.peak,3*measured.peak,3*measured.peak+1,measured.traffic+p.work+measured.peak):
+                    work,phases,classes,marks = recursive_phase_evidence(p,ops,measured.peak,x,proof)
+                    seen.update(classes)
+                    self.assertEqual(work,p.work)
+                    self.assertEqual(marks,sum(p.tensors[n].size for n in p.intermediates))
+                    bound = proof.finite_bound(measured.peak,budget=x)
+                    self.assertLessEqual(bound.full_phases,phases)
+                    self.assertLessEqual(bound.value,measured.traffic)
+                self.assertLessEqual(proof.finite_bound(measured.peak).value,measured.traffic)
+            self.assertEqual(seen,{(c.statement,c.local) for c in proof.classes})
+            self.assertTrue(proof.scope.covers(frozenset(p.intermediates)))
+
+    def test_forest_base_shared_input_and_refuse_incidence_cycles(self):
+        p = Program(dict(i=2,j=2,k=2,l=2,m=2), (
+            Statement(Access("A","ij"),Access("B","jk"),Access("X","ik"),"j"),
+            Statement(Access("A","ij"),Access("D","jl"),Access("Y","il"),"j"),
+            Statement(Access("A","ij"),Access("E","jm"),Access("Z","im"),"j")), ("X","Y","Z"))
+        q = analyze_recursive_supply(p)
+        self.assertEqual(q.base.shared,("A",))
+        self.assertEqual(q.classes,())
+        # The common cap must cover arbitrary projections, including
+        # phase sets containing points from all three users of A.
+        points = tuple(pt for n in p.statements for pt in tuple(p.points(n))[:4])
+        for size in range(1,len(points)+1):
+            for chosen in combinations(points,size):
+                union = {w for pt in chosen for w in p.words(pt)}
+                self.assertLessEqual(27*size**2,len(union)**3)
+        # Reusing A and B simultaneously connects the same component twice.
+        cyclic = Program(p.extents,(*p.statements.values(),
+            Statement(Access("A","ij"),Access("B","jk"),Access("C","ik"),"j")),("X","Y","Z","C"))
+        with self.assertRaisesRegex(ValueError,"forest"):
+            analyze_recursive_supply(cyclic)
 
     def test_refuse_other_graphs_and_forged_certificate(self):
         with self.assertRaisesRegex(ValueError,"not a fresh"):

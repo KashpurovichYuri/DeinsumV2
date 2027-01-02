@@ -18,7 +18,7 @@ from .graphs import (
     AccessEdge, DagExcerpt, Dependency, SymbolicGraph, candidate_groups, dependency_excerpt, each_intermediate_feeds_one_consumer,
     symbolic_graph,
 )
-from .joint_products import JointProductCertificate, JointSupplyCertificate, SupplyCap, analyze_joint_products, analyze_joint_supply
+from .joint_products import JointProductCertificate, JointSupplyCertificate, LocalAvailability, RecursiveSupplyCertificate, RecursiveSupplyClass, SupplyCap, analyze_joint_products, analyze_joint_supply, analyze_recursive_supply
 from .kernels.controls import (
     cholesky, deinsum_chain, example_one, fixed_tap_filter, lu, polybench_three_mm, ri_tk, right_looking_cholesky, short_inner, st1, symmetrized_product, symm,
     syrk, three_mm, three_tap_filter, triangular_syrk, triangular_sum, trmm, two_mm, uneven_split,
@@ -64,5 +64,5 @@ __all__ = [
     "tensor_weights", "three_mm", "three_projection_bound", "three_tap_filter", "triangular_syrk",
     "tile_constants", "tile_gemm_output", "trace_in_statement_order", "triangular_sum", "trmm", "two_mm", "uneven_split", "uncovered_axes",
     "WorkCap", "Polynomial", "PowerProduct", "StatementVolume", "SymbolicReport", "SymbolicTerm", "analyze_symbolic",
-    "each_intermediate_feeds_one_consumer", "ProjectionCandidate", "ProjectionReport", "analyze_projections", "JointProductCertificate", "analyze_joint_products", "JointSupplyCertificate", "SupplyCap", "analyze_joint_supply", "Translation1D", "translated_inputs", "AffinePairProjection", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
+    "each_intermediate_feeds_one_consumer", "ProjectionCandidate", "ProjectionReport", "analyze_projections", "JointProductCertificate", "analyze_joint_products", "JointSupplyCertificate", "SupplyCap", "analyze_joint_supply", "LocalAvailability", "RecursiveSupplyCertificate", "RecursiveSupplyClass", "analyze_recursive_supply", "Translation1D", "translated_inputs", "AffinePairProjection", "RepeatedAssignments", "SweepPoint", "jacobi1d", "SweepMemory", "sweep_memory", "SpaceTimeBound", "SpaceTimeCertificate", "analyze_space_time", "incoming_versions", "replay_sweeps", "trace_sweeps", "ExtentBound", "ExtentCap", "ExtentEnvelope", "Inequality", "analyze_extents",
 ]
