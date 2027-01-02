@@ -210,3 +210,16 @@ return has no reply, no variables and empty tile fields.
   pinned run is the evidence. The stand-in includes a public generator of the same shape, whose
   program is checked against the replayed sampling, and a run in which it stops before its
   program, which has that stage recorded as the failure.
+
+## Targeted shared-role source audit
+
+`python repro/upstream-soap/audit_shared_roles.py /path/to/dace`
+(from the repository root) runs unmodified original method bodies
+on explicit SYRK and Cholesky access records. It prints source
+hashes, dominator/work expressions, exact open solver replies and
+numerical checks. For both records Dom=ij+ik+jk, H=ijk, rho=sqrt(S)/2,
+X=3S. This charges the two A roles separately; the native union
+model does not assume their physical addresses are disjoint.
+This is **not** a full pinned capture: no SDFG extraction, SSA
+or actual MATLAB answer is asserted. See the
+[shared-factor study](../../papers/notes/shared-factor-gap.md).

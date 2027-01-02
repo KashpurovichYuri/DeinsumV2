@@ -1,11 +1,11 @@
 # Open coefficient discrepancy: shared-factor projections (SOAP §5, Table 2)
 
 **Status.** Two distinct results: an asymptotically tight lower/upper
-pair for the **reduced triangular SYRK declaration under our ordered
-scalar-word contract**, and only a local phase-cap counterexample plus
+pair for both the reduced and full scaled **triangular SYRK declaration
+under our ordered scalar-word contract**, and only a local phase-cap counterexample plus
 a certified weaker lower bound for **reduced Cholesky**. Neither
 establishes the meaning of every assumption in the published Table 2
-or the full pinned source. The discrepancy is not silently resolved by
+or the full pinned SDFG extraction. The discrepancy is not silently resolved by
 matching a printed coefficient. See [role proof](version-projections.md).
 
 ## Source trail and possible explanation
@@ -25,8 +25,8 @@ matching a printed coefficient. See [role proof](version-projections.md).
 - The supplied DaCe SOAP archive, `tests/polybench/syrk.py:35–53`,
   scales C, then performs the symmetric rank-k update; alpha and beta
   are scalar inputs. `tests/polybench/cholesky.py:34–61` includes
-  off-diagonal updates, divide, diagonal updates and sqrt. Our
-  declarations omit these operators. The archive's
+  off-diagonal updates, divide, diagonal updates and sqrt. The scaled SYRK and full ordered factorization
+  controls include these operators. The archive's
   `tests/transformations/soap/polybench_results.py:42,64` expects the
   Table 2 expressions, but a fixture is not a proof.
 - In the archive's `dace/transformation/estimator/soap/soap.py`,
@@ -34,9 +34,8 @@ matching a printed coefficient. See [role proof](version-projections.md).
   accesses to the same array and adds each access size after offset
   and SSA/reduction adjustments. Thus separate base components can
   contribute separately instead of using an exact cross-component
-  address union. This is a concrete mechanism to investigate, not
-  yet a verified explanation of every step of the Cholesky/SYRK
-  estimator. The repository's [pinned reproduction](../../repro/upstream-soap/README.md)
+  address union. The independent source-method audit below verifies
+  this mechanism on explicit access records, not the complete estimator. The repository's [pinned reproduction](../../repro/upstream-soap/README.md)
   has no full captures of these two cases. For the fixed ordered reduced SYRK CDAG, a selected final-output lineage
 argument also covers repeated version vertices (see [contracts](recomputation-contracts.md));
 native version-level replay remains open. Next capture the actual
@@ -122,12 +121,46 @@ does not on its own attribute an error to the paper or the full DaCe
 source: first check whether the two are using the same CDAG,
 memory/traffic unit, legal schedules (in particular any restrictions
 on output-pair tiles), scalar operations and growth regime.
-The full SYRK source could plausibly be extended by a separate
-in-place beta pass and retaining alpha during the updates. These
-would cost O(N²) traffic and O(1) additional words in the growing-q
-regime, but such a multi-writer source-equivalent replay is not
-implemented here. For Cholesky the additional operations interact
-with dependencies differently; no whole-schedule claim transfers.
+The full SYRK source is now covered by the separate ordered
+`scaled_syrk(M,N)` declaration. Execute the beta pass once, retain
+alpha for the affine-line updates, and count both rank-zero scalars
+as real memory words. For d=2 and M=N=q², the same explicit schedule
+has peak S=q(q+1)/2+1 and traffic
+
+    Q_full = Q_witness + N*(N+1) + 2
+           = q^5 + 4*q^4 + 2*q² + 2.
+
+The lower-bound proof ignores scalar inputs in its phase cap (which
+can only weaken that bound) and selects the off-diagonal product
+updates. Its leading term is still MN²/sqrt(2S). Hence the normalized
+ratio tends to 1/sqrt(2) for the full scaled arithmetic as well.
+Numeric replay at q=2,3,5 independently checks arithmetic, peak and
+traffic; the asymptotic result follows from the formula. For
+Cholesky, a small source-loop reference and the full ordered replay
+now agree exactly, including divide and diagonal sqrt. Those
+operators interact with dependencies differently; no whole-schedule
+claim transfers.
+
+### Direct probe of the original DaCe implementation
+
+Run from the repository root using the supplied archive checkout:
+
+    python repro/upstream-soap/audit_shared_roles.py /path/to/dace
+
+The script compiles the original method bodies directly from
+`soap.py` and `utils.py`; its access records are explicit (zero
+offsets and no SSA axes). For A[i,k], A[j,k], and destination
+C[i,j] (or the same A for Cholesky), the original method returns
+Dom=ij+ik+jk and H=ijk in both cases. The open solver derives
+rho=sqrt(S)/2 and X=3S; the independent numerical check passes.
+This is precisely the independent-role expression, whereas actual
+physical factor words can overlap. This explains the sqrt(2)
+difference between those phase models, not every detail of the pin
+or the paper's conclusion. The full import on Python 3.12 failed
+for lack of aenum; the pinned Python 3.10/SymPy 1.9 environment and
+SDFG extraction, SSA records and actual MATLAB solver response are
+still required for a full end-to-end comparison. The audit prints
+hashes of the source files and the installed SymPy version.
 
 **Next acceptance gate:** reproduce or account for the paper/pin
 difference with a named execution contract. Keep both results visible;

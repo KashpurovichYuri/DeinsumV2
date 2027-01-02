@@ -38,13 +38,15 @@ hand-written control:
     d = declare_einsum("ijk,ja,ka,al->il", dict(i=5,j=3,k=2,a=7,l=11),
                       path=((1,2),(0,2),(1,0)))
     assert d.program.work == 637
-    assert d.analyze(8,recomputation=False,all_groups=True).lower_bound == 245
+    assert d.analyze(8,recomputation=False,all_groups=True).lower_bound == 385
     assert d.analyze(8,all_groups=True).lower_bound == 197
 
-Those results match the existing explicit control (197 compulsory
-words). With native intermediate recomputation the current proof
-returns only that floor at this instance: mixed-rank group supply
-remains an important next milestone, not a path-frontend failure.
+The generalized half-covered forest proof now improves the strict
+finite bound from 245 to 385 (197 compulsory words). With native
+intermediate recomputation the current proof returns only that floor
+at this instance: the reduction-free outer product has depth one, so
+the long-reduction bulk term is not supplied. This is a limitation
+of the current supply cap, not a rank limit of the frontend.
 
 The report's proof candidates and refusals retain the original
 statement IDs and contract. The tile-seed adapter only specializes
@@ -60,7 +62,7 @@ multiple reduction axes, scalar results, positive integral extents,
 binary paths and distinct storage names. Unsupported: implicit
 output, ellipsis/broadcasting, repeated labels within an operand,
 aliased operand storage, generalized offsets, automatic path selection
-by I/O, general n-ary fusion and process grids. Declare aliasing,
+by I/O, automatic general n-ary fusion and process grids. Declare aliasing,
 ordered updates or ruled domains directly through the model APIs.
 There are no separate hand-coded kernel formulas in this frontend.
 

@@ -70,12 +70,12 @@ dimensions, a failed certificate, unsupported sweep geometry and
 a genuinely infeasible capacity.
 
 Subgroup views preserve external consumers and intermediate marking
-semantics. In the three-product chain with a nonreducing X producer,
+semantics. In the three-product chain with X reducing an axis present in only one factor (extent one),
 only Y,C form a supported coordinate-product pair. At N=S=8 the
 protected-import certificate gives 532 under X-once, Y-repeat; strict
 gives 620. With X-repeat allowed, neither applies, and the expanded
 support is refused. Next: generalize beyond incidence forests and
-coordinate matrix products, and to versioned writers.
+half-covered binary coordinate forests, and to versioned writers.
 Consolidate the report selection and proof-only interface only after
 these contracts stabilize; keep the schedule generator as a consumer
 of validated candidate data, not an input to the proof.

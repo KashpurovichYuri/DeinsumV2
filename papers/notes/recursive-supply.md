@@ -1,7 +1,7 @@
 # A6/A8: recursive supply on product forests
 
 **Status:** certified under all native recomputation permissions for
-fresh, rectangular, ordered coordinate matrix products. Extends the
+fresh, rectangular, ordered binary coordinate products of arbitrary rank. Extends the
 [short path proof](joint-products.md) and [shallow supply proof](joint-mixed-supply.md).
 This is a native shared-phase route to the multi-statement question in
 SOAP §6 (including the Table 2 2MM/3MM coefficients), not a proof of
@@ -12,7 +12,12 @@ a schedule or tightness proof.
 
 Construct the bipartite incidence graph with a node for each statement
 and each storage tensor, and an edge for every distinct projection.
-Each product has three edges. Recognize an undirected forest by
+Each product has three distinct storage edges. Each axis must occur in
+at least two roles among the two factors and the destination. The
+fractional half-cover then gives the same bound on update sets,
+regardless of the number of axes. Partition axes into the two
+free-factor bundles, shared reduction bundle, and shared free (batch)
+bundle. Any bundle may be empty. Recognize an undirected forest by
 checking that adding a statement connects three previously distinct
 tensor components. This condition is on storage incidence, not just
 the directed dependence graph: reading both A and B in two different
@@ -60,8 +65,10 @@ whose actual fully completed lineage starts within the phase. Let
 a_T be the charged addresses of T and E_T an upper bound on
 sqrt(|L_T|). For immutable inputs and protected final outputs E=0,
 since all their uses have charges. For a producer T=AB with full
-reduction depth J_T, every fully local T address needs a complete
-row of A and column of B. The possible A and B addresses lie in
+reduction depth J_T (the product of all reduction extents), every fully
+local T address needs a complete stripe of each factor. Each reduction
+axis occurs in both factors. The pair of projected free-axis coordinates
+identifies T uniquely, even if some free axes are shared (batch). The possible A and B addresses lie in
 their charged sets union their available local sets, so
 
     |L_T| <= (a_A + |L_A|)*(a_B + |L_B|)/J_T^2
@@ -129,7 +136,9 @@ with all intermediate reduction depths J_T/sqrt(S) tending to
 infinity and W/S^(3/2) tending to infinity, they are lower order.
 Also A/W <= 1/min J_T, so the artificial correction and the
 last-phase correction are lower order. The leading lower-bound
-term is 2W/sqrt(S). Equal-N products in the regime 1 << S << N^2
+term is 2W/sqrt(S). If an expanded producer has no reduction,
+its depth is identically one; no long-depth bulk term is supplied.
+The finite recurrence still applies. Equal-N products in the regime 1 << S << N^2
 give 2r N^3/sqrt(S) for r products. This is a lower bound, not
 a claim that every forest can attain that coefficient.
 
@@ -140,9 +149,14 @@ bound is 722 words under all native rules (strict-only: 994),
 not the unsaturated continuous expression. A graph with incidence
 cycles needs a different shared cap or a certified subgraph rule,
 not this forest proof. The current API analyzes the whole declared
-forest; subgraph extraction, mixed-rank products, offsets, in-place
-multiwriter versions and general vertex-level recomputation remain
-separate tasks.
+forest; general subgraph combination, non-half-covered and n-ary forests, offsets,
+in-place multiwriter versions and general vertex-level recomputation remain
+separate tasks. Half-covered mixed-rank forests (including batched and
+reduction-free stages) now pass the same structural and phase checks.
+On the Deinsum §II chain ijk,ja,ka,al->il at the sample extents and S=8,
+the strict finite selected bound is 385 (previously 245); under native
+recomputation it is 197, the compulsory floor. The outer-product
+producer makes the long-depth premise impossible.
 
 ## Reproduce
 
@@ -180,7 +194,7 @@ Alternatively, `expand_imports=False` stops at intermediate imports.
 Their roots are then marked once and subtracted in the correction,
 with an explicit compute-once restriction on those names. This
 alternative can apply even when an external producer is not a fresh
-matrix product, or when expanding it would create an incidence cycle.
+half-covered binary product, or when expanding it would create an incidence cycle.
 Both rules refuse touched in-place storage. All bounds are on traffic
 of the *whole original trace*, at its original compulsory floor;
 taking a maximum is valid, adding them is not justified.
