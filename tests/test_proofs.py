@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from deinsum import (
     Access, Program, RepeatedAssignments, Statement, analyze_certified, analyze_io,
-    gemm, jacobi1d, lu, mttkrp, three_mm, three_tap_filter,
+    gemm, group_counts, jacobi1d, lu, mttkrp, three_mm, three_tap_filter,
 )
 
 
@@ -60,6 +60,17 @@ class ProofSelectionTests(unittest.TestCase):
         self.assertNotIn(protected.selected,repeated.applicable)
         self.assertTrue(any(r.statements==("Y","C") and r.method=="recursive supply"
                             and "not a fresh" in r.reason for r in repeated.refusals))
+
+    def test_external_mutable_storage_is_not_a_fresh_input(self):
+        # A is overwritten rather than made as an immutable projection.
+        p = Program(dict(i=8,j=8,k=8),(
+            Statement(Access("a","i"),Access("b","j"),Access("A","ij"),""),
+            Statement(Access("A","ij"),Access("B","jk"),Access("C","ik"),"j")),
+            ("A","C"),in_place=("A",))
+        self.assertEqual(group_counts(p,("C",),8),())
+        report = analyze_certified(p,8,all_groups=True)
+        self.assertFalse(any(c.statements==("C",) for c in report.candidates))
+        self.assertTrue(any(r.statements==("C",) and "after an in-place" in r.reason for r in report.refusals))
 
     def test_specialized_witnesses_and_finite_corrections_survive_selection(self):
         extent = analyze_certified(gemm(100,100,4),324)

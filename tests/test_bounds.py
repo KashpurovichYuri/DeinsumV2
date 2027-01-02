@@ -89,6 +89,15 @@ def count(budget, work, cap, artificial=0, floor=0, capacity=8):
 
 
 class PhaseCountTests(unittest.TestCase):
+    def test_supply_mapping_refuses_unchecked_producer_offsets(self):
+        p = mttkrp(8,8,8,8)
+        x,u = p.statements.values()
+        shifted = replace(x,operands=(Access("v","jl",offsets=(1,0)),x.operands[1]))
+        q = Program(p.extents,(shifted,u),p.outputs,shapes={"v":(9,8)})
+        counts = phase_bounds(q,"u",8)
+        self.assertEqual(len(counts),1)
+        self.assertEqual(counts[0].scope.made_once,("x",))
+
     def test_strongest_integer_budget_agrees_with_an_exhaustive_scan(self):
         # Every budget from S+1 up to one past the point where the cap covers the work, scanned directly.
         p = mttkrp(8, 8, 8, 8)

@@ -3,7 +3,7 @@
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
 
-from .bounds import EVERY_TRACE, PhaseBound, Scope, group_counts, supply_counts
+from .bounds import EVERY_TRACE, PhaseBound, Scope, _post_update_reads, group_counts, supply_counts
 from .model import Program
 
 
@@ -14,6 +14,7 @@ ONE_OPERAND = "one operand"
 RULED_DOMAIN = "a ruled domain"
 UPDATE_IN_PLACE = "an update in place"
 SAME_STATEMENT_READ = "a same-statement read"
+POST_UPDATE_READ = "a read after an in-place update"
 
 
 @dataclass(frozen=True)
@@ -124,4 +125,5 @@ def underived(program: Program, group: Sequence[str]) -> tuple[_Feature, ...]:
             features.append(_Feature(UPDATE_IN_PLACE, name))
         if program.same_statement_reads(name):
             features.append(_Feature(SAME_STATEMENT_READ, name))
+        features.extend(_Feature(POST_UPDATE_READ, n) for n in _post_update_reads(program, statement))
     return tuple(features)

@@ -406,6 +406,13 @@ def cover_counts(
     return group_counts(program, (statement,), capacity, budget=budget, solver=solver)
 
 
+def _post_update_reads(program: Program, statement: Statement) -> tuple[str, ...]:
+    """Name operand storage written in place before this statement."""
+    prior = tuple(program.statements)[:tuple(program.statements).index(statement.output.name)]
+    return tuple(dict.fromkeys(a.name for a in statement.operands
+                               if a.name in prior and program.updates_in_place(a.name)))
+
+
 def group_counts(
     program: Program, group: Sequence[str], capacity: int, *, budget: int | None = None, solver=None,
 ) -> tuple[PhaseBound, ...]:
@@ -431,6 +438,8 @@ def group_counts(
     True
     """
     members = tuple(program.statement(name) for name in group)
+    if any(_post_update_reads(program, statement) for statement in members):
+        return ()  # Earlier mutable writes are not covered by the fresh-root accounting.
     families = [cover_family(program.incidence(statement.output.name), solver=solver) for statement in members]
     if not all(families):
         return ()
@@ -555,7 +564,11 @@ def _supply_classes(
     value, not anything the statement made; or a producer that is not a
     product of two inputs.
     """
-    if len(consumer.operands) != 2:
+    if (len(consumer.operands) != 2 or consumer.bounds or
+            any(a.has_offsets for a in consumer.accesses) or
+            program.updates_in_place(consumer.output.name) or
+            program.same_statement_reads(consumer.output.name) or
+            _post_update_reads(program, consumer)):
         return None
     read = [access for access in consumer.operands if access.name in program.statements]
     if len(read) != 1 or consumer.output.name not in program.outputs:
@@ -566,7 +579,9 @@ def _supply_classes(
         return None
     factors = maker.operands
     direct = consumer.operands[1] if product == consumer.operands[0] else consumer.operands[0]
-    if program.updates_in_place(product.name) or maker.reduction or any(factor.name not in program.inputs for factor in factors):
+    if (program.updates_in_place(product.name) or maker.reduction or maker.bounds or
+            any(a.has_offsets for a in maker.accesses) or program.same_statement_reads(product.name) or
+            any(factor.name in program.statements for factor in factors)):
         return None
 
     # Dimension h of the read selects dimension h of the producer's output,
@@ -619,6 +634,8 @@ def _three_projection_statement(program: Program, statement: str, capacity: int)
     if type(capacity) is not int or capacity < 3:
         raise ValueError("the three distinct words require capacity of at least three")
     consumer = program.statement(statement)
+    if _post_update_reads(program, consumer):
+        raise UnsupportedProof("three-projection bound does not account for a read after an in-place update")
     if len({access.name for access in consumer.accesses}) != 3 or uncovered_axes(program.axes[statement], consumer.accesses, THREE_PROJECTIONS):
         raise ValueError("statement does not admit the three distinct half-weight projections")
     return consumer
