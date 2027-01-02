@@ -24,7 +24,8 @@ because other notes, tests, the README and external links refer to them.
 |---|---|
 | [Jacobi space–time](jacobi-space-time.md) | Proven bulk lower bound for supported 1D stencil with finite correction |
 | [In-place version roles](version-projections.md) | Proven sufficient rule; reduced LU and shared-factor bounds |
-| [Shared-factor coefficient discrepancy](shared-factor-gap.md) | SYRK whole-schedule full scaled model; Cholesky local cap only; original access-method probe and open end-to-end capture |
+| [Shared-factor coefficient discrepancy](shared-factor-gap.md) | SYRK full scaled model; historical Cholesky local cap and new full witness; original access-method probe and open end-to-end capture |
+| [Cholesky panel-pair schedule](cholesky-panel-pairs.md) | Complete-factorization matching native leading terms on a growth family; pin reconciliation open |
 | [Pair-affine projections](affine-projections.md) | Proven image/fiber primitive; full declaration integration open |
 | [Joint product paths](joint-products.md) | Original short path shared cap under compute-once |
 | [Selected lineages and mixed supply](joint-mixed-supply.md) | Original shallow 2MM/fork under native recomputation |
@@ -44,6 +45,7 @@ because other notes, tests, the README and external links refer to them.
 | [Table 2 review](soap-table2.md) | Source census, original review findings, printed targets and links to current proofs |
 | [Loop ledger](table2_rows.py) · [Symbolic comparison](table2_symbolic.py) | Independent declaration and exact coefficient checks |
 | [SYRK affine-line schedule](syrk_affine_plane.py) | Whole-program witness for the shared-factor discrepancy |
+| [Shared factor symbolic checks](shared_factor_symbolic_checks.py) | Optional SymPy independent algebra and limit checks |
 | [GEMM](gemm.tex) · [PDF](gemm.pdf) · [views](gemm-views.pdf) · [script](gemm_figure.py) | Control derivations and executable figures |
 | [Fusion](fusion.tex) · [PDF](fusion.pdf) · [SDG](fusion-sdg.pdf) · [script](fusion_figure.py) | Reuse and recomputation controls |
 | [MTTKRP](mttkrp.tex) · [PDF](mttkrp.pdf) · [graph](mttkrp-graph.pdf) · [script](mttkrp_figure.py) | Higher-rank contraction control |

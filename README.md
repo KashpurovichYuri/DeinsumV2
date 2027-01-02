@@ -8,7 +8,8 @@ algebraic matches on declared models, including boundary-corrected Jacobi,
 reduced LU and 2MM/3MM (compute-once and recursive mixed supply with
 native intermediate recomputation in the long-reduction regime).
 Three are transformed controls;
-triangular SYRK and Cholesky have weaker certified coefficients.
+triangular SYRK and Cholesky have weaker certified coefficients,
+with matching native whole-program schedules on specified growth families.
 The [extent envelope](#derive-extent-aware-bounds) checks active size
 regimes. A pair-affine image primitive is available; fresh coordinate covers and half-covered binary forests support arbitrary
 rank. [Physical streamed tiles](#plan-and-replay-physical-tiles) now
@@ -337,12 +338,18 @@ assert selection.lower_bound <= run.traffic <= plan.traffic_upper
 ```
 
 The same API accepts the declaration from a new binary einsum path.
+Each tile reports both free and contiguous reduction sides;
+`plan.intermediate_blocks` describes full and resident intermediate
+shapes and scalar word counts.
 See [streamed tiles](papers/notes/streamed-tiles.md) for exact counts,
 matching lower/upper leading terms in specified growth regimes, and
 limits: materialized stages, no fusion, general ordered-domain or
 in-place schedules yet, no general optimality claim. The SYRK
 [affine-line witness](papers/notes/shared-factor-gap.md) is a separate
-full scaled ordered-control schedule, including scalar memory costs.
+full scaled ordered-control schedule, including scalar memory costs. The separate [Cholesky panel-pair witness](papers/notes/cholesky-panel-pairs.md)
+preserves the complete ordered factorization and attains its weaker
+native coefficient along a growing family. These are research witnesses,
+not outputs of the general planner.
 
 
 ## Derive extent-aware bounds

@@ -39,9 +39,9 @@ analysis, affine/multi-writer coverage, and replayable legal tiles.
 Do not prioritize the RI-TK application yet. Keep representative
 SOAP controls rather than requiring a full PolyBench census. The
 [shared-factor gap study](../../papers/notes/shared-factor-gap.md) is
-an open source/pin reconciliation: native SYRK has a whole-schedule
-asymptotic witness, Cholesky only a local cap witness. Preserve both
-under their named models.
+an open source/pin reconciliation: native full SYRK and Cholesky have
+matching whole-schedule asymptotics along specified growing families.
+Preserve both under their named models.
 
 **2027-01-02 checkpoint.** The proof-only selector now supports native
 unique-writer programs, strict ordered physical versions, fixed-CDAG
@@ -55,16 +55,23 @@ bundles and depth-one producers (finite cap, no long-depth bulk term).
 The [original-method audit](../../papers/notes/shared-factor-gap.md)
 reproduces independent-role charging on explicit records, while full
 scaled SYRK has matching native lower/upper asymptotics under the stated
-contract. Cholesky still has only a local cap witness.
+contract. [First-terminal marks](../../papers/notes/vertex-projections.md)
+recover the strict LU and Cholesky coefficients under fixed-CDAG vertex
+repeats. The [panel-pair Cholesky schedule](../../papers/notes/cholesky-panel-pairs.md)
+now attains the weaker native term on a growing family, without
+recomputation or reassociation.
 [Physical streamed tiles](../../papers/notes/streamed-tiles.md) implement
-materialized stages with independent replay and leading-term proof on
-GEMM and a bundled contraction.
+materialized stages, full/intermediate and resident block sizes,
+contiguous reduction blocks and independent replay, leading-term
+proof on GEMM and a bundled contraction, and the right order (not
+exact coefficient) on a short-inner-axis three-factor growth family.
 
-Next: (1) dependency-compatible reduction blocking and fusion, with
-analytic traffic and actual trace checks, generalize group supply beyond
-the half-covered forest; (2) full pinned SDFG access/SSA/solver capture,
-whole Cholesky and 2020 LU reuse lemma, versioned/multiwriter and affine
-projections; (3) define Deinsum grid ownership and redistribution records
+Next: (1) partial accumulator and invariant operand lifetimes and fusion,
+with analytic traffic and actual trace checks; generalize group supply
+beyond the half-covered forest and strengthen depth-one local supply;
+(2) full pinned SDFG access/SSA/solver capture, general generated-data
+reuse, versioned/multiwriter and affine projections; (3) define Deinsum
+grid ownership and redistribution records
 and validate on virtual ranks. Keep RI deferred and don't claim general
 SOAP optimality from this initial physical policy.
 
@@ -257,8 +264,8 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | A6 | Multi-statement generalization | pilot (partial) | A2, R1, R2 | [Joint product path proof](../../papers/notes/joint-products.md) derives 2MM and 3MM terms under compute-once at one common X. [Mixed supply](../../papers/notes/joint-mixed-supply.md) now covers native intermediate recomputation for the shallow 2MM/fork and obtains the same leading coefficients under long reductions. [Recursive supply](../../papers/notes/recursive-supply.md) now derives those caps on arbitrary-depth coordinate product incidence forests, including shared intermediates and inputs; arbitrary-rank half-covered bundles now supported; cyclic incidence, non-half-covered/n-ary forests, general SDG combination, vertex-level contract and Theorem 1 remain open. |
 | A7 | SDG engine and enumeration | prototype | A6, A3 | Original-program subgroup views and connected product-forest proofs now implemented ([ticket 13a/11](../tickets/13a-symbolic-terms/11-sdg-boundaries.md)); expanded support versus protected import scopes, no fabricated compulsory outputs. General SDG enumeration beyond dependency-connected sets and mixed rank/versions remain open. RI-TK deferred. |
 | A8 | Program-level accounting | prototype (typed native selection) | A6, A7 | [Proof-only selector](../../papers/notes/proof-selection.md) chooses applicable finite counts with provenance; selects supported connected subgroups on demand; general SOAP Theorem 1 remains open. Absorbs [09/14](../tickets/09-analysis-and-ri/14-proof-selection.md) |
-| A9 | Several statements writing one physical array | prototype (strict ordered versions) | A3, A7 | [Ordered writers](../tickets/13a-symbolic-terms/12-ordered-writers.md) implemented: separate IDs, address/version, shared outer prefix, diagonal geometry, finite source/replay oracle. [Full LU/Cholesky proof](../../papers/notes/ordered-writers.md) derives symbolic stage work and checks finality against all writers; LU matches its leading coefficient and Cholesky retains the known gap. The [2020 LU §6 comparison](../../papers/notes/recomputation-contracts.md) generated-data reuse argument and unrestricted vertex recomputation, general affine source/compulsory analysis and complete PolyBench declarations remain open. Next: fixed-CDAG vertex contract, then extend phase and tile policies. |
-| B1 | Tiles to legal schedules | partial | A4, A8 | [Architecture](../../papers/notes/tiling-architecture.md) and [physical streamed tiles](../../papers/notes/streamed-tiles.md) implemented with exact footprint, traffic and replay; dependency-aware blocking/fusion, in-place and general attaining schedules remain open |
+| A9 | Several statements writing one physical array | prototype (strict ordered versions) | A3, A7 | [Ordered writers](../tickets/13a-symbolic-terms/12-ordered-writers.md) implemented: separate IDs, address/version, shared outer prefix, diagonal geometry, finite source/replay oracle. [Full LU/Cholesky proof](../../papers/notes/ordered-writers.md) derives symbolic stage work and checks finality against all writers; LU matches its leading coefficient and Cholesky retains the known gap. Separate first-terminal certificates now recover the strict role cap under fixed-CDAG vertex repeats. The [2020 LU §6 comparison](../../papers/notes/recomputation-contracts.md) general generated-data reuse and per-rank argument, general affine source/compulsory analysis and complete PolyBench declarations remain open. Native Cholesky has a panel-pair attaining growth family. |
+| B1 | Tiles to legal schedules | partial | A4, A8 | [Architecture](../../papers/notes/tiling-architecture.md) and [physical streamed tiles](../../papers/notes/streamed-tiles.md) implemented with exact footprint, traffic and replay; contiguous reduction blocking and tensor block ledgers implemented; general dependency-aware fusion, in-place planning and attaining schedules remain open |
 | B2 | Decomposition as data | prototype | R2, A7 | Grid, local domain, ownership, reduction sets and redistribution points for both chains, equal to the pin's record or different with the reason |
 | B3 | Grids and communication cost | research, then prototype | B2 | Whether grids are chosen jointly or independently; what each collective and redistribution costs; what is charged |
 | C1 | Einsum front end | prototype | A7 | Text and opt_einsum as a convenience; records equal to the pin's. Not needed by phase A |

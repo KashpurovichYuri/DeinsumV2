@@ -9,13 +9,20 @@ single-statement covers handle arbitrary operand count and rank;
 half-covered binary incidence forests handle free/reduction/batch
 bundles, including depth-one producers (finite cap, no bulk term).
 Use `plan_streamed_tiles(selection)` then
-`replay_streamed_tiles(plan)` for fresh rectangular stages. Leading
-GEMM and bundled-product asymptotics are checked by exact formulas.
+`replay_streamed_tiles(plan)` for fresh rectangular stages. Contiguous
+reduction blocks preserve actual chain order; `intermediate_blocks`
+reports full and resident tensor shapes. Leading GEMM/bundled-product
+terms and correct direct-three-factor exponent in a stated growth
+regime are verified; the latter has a nonunit coefficient gap.
+First-terminal role marks recover the strict LU and Cholesky leading
+coefficients even under mandatory fixed-CDAG vertex repeats.
 The original DaCe method probe verifies separate role charging on
-explicit records; full scaled SYRK attains the weaker native
-coefficient, full Cholesky schedule and actual SDFG capture remain open.
-Next dependency-compatible blocking/fusion, general group supply,
-versioned/affine analysis and LU reuse, then parallel plan records.
+explicit records. Full scaled SYRK and the independent panel-pair
+Cholesky schedule attain the weaker native terms on growing families.
+The actual end-to-end pinned SDFG/SSA/solver capture remains open.
+Next partial-accumulator and invariant lifetimes/fusion, general
+composed group supply and affine/versioned analysis, then Deinsum
+virtual ranks and per-processor bounds.
 Keep individual commits small; do not expand to full PolyBench or RI
 before representative SOAP coverage. Historical entries below explain
 old milestones but do not describe the current branch or HEAD.
