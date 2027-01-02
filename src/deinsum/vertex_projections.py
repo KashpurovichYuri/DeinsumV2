@@ -4,7 +4,10 @@ Initial-backed addresses are paid for by a resident or loaded version:
 follow the actual same-address predecessor chain until it leaves the phase.
 Fresh, sole-writer final accumulators instead select the actual lineage
 of one final store per address, with at most one artificial root per address.
-No final-factor separation across versions is assumed.
+No final-factor separation across versions is assumed. The same proof
+also holds for strict physical replay: every initial-backed address
+has the same within-phase prior ancestry, and a fresh final has a
+unique lineage; the budget counts physical words in both cases.
 """
 
 from dataclasses import dataclass

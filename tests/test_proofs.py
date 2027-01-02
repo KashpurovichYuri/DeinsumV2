@@ -120,3 +120,38 @@ class ProofSelectionTests(unittest.TestCase):
         self.assertIsNone(report.infeasible)
         self.assertEqual(report.lower_bound,0)
         self.assertEqual({r.method for r in report.refusals},{"sweep compulsory ledger","space-time"})
+
+
+class OrderedSelectionTests(unittest.TestCase):
+    def test_explicit_recomputation_contracts_not_mixed(self):
+        from deinsum import OrderedProgram, ordered_lu, ordered_cholesky, compile_versions
+        for p in (ordered_lu(100),ordered_cholesky(100)):
+            with patch.object(OrderedProgram,"points",side_effect=AssertionError("version enumeration")):
+                strict = analyze_certified(p,16)
+                vertex = analyze_certified(p,16,contract="vertex",all_groups=True)
+            self.assertEqual(strict.contract,"strict physical ordered versions")
+            self.assertEqual(vertex.contract,"fixed CDAG vertices")
+            self.assertFalse(strict.exact_compulsory)
+            self.assertGreater(strict.lower_bound,vertex.lower_bound)
+            self.assertTrue(all(c.method.startswith("address union") for c in vertex.candidates))
+            self.assertTrue(any(r.method=="ordered group cover" for r in vertex.refusals))
+        p = ordered_lu(4)
+        physical = analyze_certified(p,3,exact_compulsory=True)
+        vertex = analyze_certified(p,3,contract="vertex",exact_compulsory=True)
+        self.assertTrue(physical.exact_compulsory)
+        self.assertEqual(physical.compulsory,compile_versions(p).compulsory)
+        self.assertIsNone(physical.infeasible)
+        self.assertEqual(len(vertex.infeasible.versions),4)
+        self.assertEqual(len(set(vertex.infeasible.words)),3)
+        self.assertEqual(vertex.applicable,())
+        with self.assertRaises(ValueError):
+            analyze_certified(p,8,recomputation=True)
+
+    def test_new_general_coordinate_program_in_both_contracts(self):
+        from deinsum import OrderedProgram, declare_einsum
+        d = declare_einsum("abk,kcd->abcd",dict(a=20,b=30,k=40,c=10,d=20))
+        for contract in ("physical","vertex"):
+            report = d.analyze(32,contract=contract)
+            self.assertIsInstance(report.program,OrderedProgram)
+            self.assertGreater(report.lower_bound,report.compulsory)
+            self.assertTrue(any(c.continuous is not None for c in report.candidates))
