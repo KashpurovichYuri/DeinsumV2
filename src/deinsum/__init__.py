@@ -54,13 +54,13 @@ from .version_projections import ProjectionCandidate, ProjectionReport, analyze_
 from .proofs import CapacityWitness, ProofCandidate, ProofRefusal, ProofSelection, analyze_certified
 from .einsum import EinsumDeclaration, declare_einsum
 from .tiling import TileSeed, propose_tile_seeds
-from .tile_planning import StreamTile, StreamPlan, certify_stream_tile, plan_streamed_tiles
+from .tile_planning import TensorBlock, StreamTile, StreamPlan, certify_stream_tile, plan_streamed_tiles
 from .tile_schedules import trace_streamed_tiles, replay_streamed_tiles
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
     "EinsumDeclaration", "declare_einsum",
-    "StreamTile", "StreamPlan", "certify_stream_tile", "plan_streamed_tiles", "trace_streamed_tiles", "replay_streamed_tiles",
+    "TensorBlock", "StreamTile", "StreamPlan", "certify_stream_tile", "plan_streamed_tiles", "trace_streamed_tiles", "replay_streamed_tiles",
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
     "VertexProjectionCertificate", "analyze_vertex_projections",
     "VertexTerminalCertificate", "analyze_vertex_terminal_roles",

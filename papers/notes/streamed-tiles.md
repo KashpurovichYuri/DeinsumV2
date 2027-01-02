@@ -9,18 +9,25 @@ source stencils, and fusion require different lowering policies.
 
 ## Exact sufficient peak and traffic
 
-Let F be the free axes, n_a their extents, b_a an integer tile side
-(1 <= b_a <= n_a), R the reduction axes, D the product of their
-extents, and f a factor projection. Keep the output tile resident,
-load the union of factor strips for one ordered reduction tuple,
-execute the updates, drop the factor words and repeat. Store completed
-outputs once. Materialize stages between statements. Sufficient peak,
-upper bound on reads, and exact writes are respectively
+Let F be the free axes, R the reductions in actual declared
+chain order, n_a their extents, b_a integer sides (1 <= b_a <= n_a)
+and f a factor projection. Hold the output tile across all reduction
+blocks. To preserve the exact chain order, all reduction axes preceding
+a chosen blocked axis have side one, and its inner suffix must span
+the full extents. The unit-reduction policy is also retained. A block
+loads all projected factor words needed for its contiguous interval,
+runs the ordered updates, and drops those inputs. Store the completed
+output once; materialize stages between statements.
 
-    P = prod_F b_a + sum_f prod_(F intersect f) b_a
-    L = D * sum_f [prod_(F intersect f) n_a *
-                    prod_(F minus f) ceil(n_a/b_a)]
+    P = prod_F b_a + sum_f prod_((F union R) intersect f) b_a
+    L = sum_f [prod_((F union R) intersect f) n_a *
+               prod_((F union R) minus f) ceil(n_a/b_a)]
     W = prod_F n_a.
+
+For a unit reduction block these reduce to the previous formula
+with D=prod_R n_a. Each `TensorBlock` records its array, role axes,
+full storage shape/words, and resident shape/words. The plan's
+`intermediate_blocks` lists the materialized intermediate outputs.
 
 Summing individual operand projections is conservative if they alias.
 Both formulas include partial boundary tiles; the read formula follows
@@ -28,8 +35,9 @@ by summing all clipped strip cardinalities. NoFit for this policy is
 not an infeasibility proof about all policies.
 
 The planner tries scaled analytical seeds plus axis/role-bundle
-balanced candidates, shrinks by integer bisection, and grows axes in
-two orders within the sufficient peak. It ranks by the proved upper
+balanced candidates; where a factor omits reduction axes it also
+tries each permissible full-suffix family. It shrinks by integer
+bisection and grows axes in two orders within the sufficient peak. It ranks by the proved upper
 bound. The lower-bound certificate is unchanged. This is a proposal
 search, not a global nonlinear optimization or a claim to find the
 best tile even in this family. The lowering independently validates
@@ -58,9 +66,23 @@ long-depth regime similarly sum the stage upper bounds and have
 lower-order intermediate stores. General shapes, batches and direct
 n-ary expressions are not automatically tight: for the direct
 ij,jk,kl->il statement the cover derives a term 4*I*J*K*L/S.
-Output-stationary single-reduction-tuple streaming has not been
-shown to attain that exponent. Dependency-compatible reduction
-blocking, partial accumulator lifetimes and fusion are next.
+For the direct three-factor CDAG, let I=J=L=q², K=q,
+S=4q², with reduction order j,k. Choose all four sides q, so k
+spans its entire extent and each j-block is contiguous. The four
+resident role projections have q² words each. The exact traffic is
+
+    Q = 3*q^5 + q^4,    Q_lower,leading = q^5.
+
+The finite lower term approaches q^5 (exact budget X=2S, four
+projection cap (X/4)^2, incomplete phase correction O(S)).
+The ratio of this explicit policy to the leading lower term
+tends to 3, not 1. Unit reduction streaming, by contrast, must
+reload at least 2 W / sqrt(S)=q^6 across the two outer factor
+roles: b_i*b_l<=S implies 1/b_i+1/b_l>=2/sqrt(S).
+Thus the block policy achieves the right **order** on this family,
+removing an asymptotic factor q, but not the optimal coefficient.
+General noncontiguous reduction geometry, partial-accumulator
+lifetimes, invariant operand retention and fusion remain open.
 
 ## Reproduce
 

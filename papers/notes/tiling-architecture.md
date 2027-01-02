@@ -123,8 +123,10 @@ nonintegral rounding, extent clipping and missing geometry.
    Add the new path in isolation and preserve old reference comparisons.
 2. Complete version-aware SDG and proof work (A9), then add generic
    tile footprint/policy and legal B1 lowering (fresh rectangular
-   stages now implemented); next reduction blocking, fusion and
-   dependencies of multiwriter and stencil controls. Compare with exhaustive tiny cases and the exact lower
+   stages and contiguous reduction blocks now implemented); next
+   partial accumulators, fusion and generic dependencies of multiwriter
+   and stencil controls. The Cholesky panel-pair witness is not a
+   generic planner rule. Compare with exhaustive tiny cases and the exact lower
    bound under the same contract; report upper/lower gap, not optimality
    by construction. Consolidate legacy adapter only after parity.
 3. Develop outer decomposition separately. For memory-independent
