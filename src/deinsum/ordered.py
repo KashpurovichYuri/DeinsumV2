@@ -2,26 +2,31 @@
 
 This is the correctness oracle for the multiwriter model, not a new
 symbolic bound or a replacement for Program. It shares Statement, Access,
-Point, Word and the affine domain parser. Only compile_versions enumerates
-all updates; geometric queries do not build the graph.
+Point, Word and the affine domain parser. Only compile_versions materializes the reference graph; geometric
+queries do not build it.
 """
 
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from heapq import merge
 from math import prod
 from types import MappingProxyType
 
 from ._domain_count import count, reaches
 from ._domain_rules import nested_points, parse_rule
 from .model import Point, Program, Statement, Word, _default_order
+from ._symbolic_domain import dimension_map, domain_volume
 
 
 class OrderedProgram:
     """Declare statements in reference order, independently of storage names.
 
     Inputs name the arrays with initial values; outputs name requested
-    final arrays. An accumulation into fresh storage initializes to zero
+    final arrays. A common outer loop prefix interleaves the statements
+    at each coordinate of that prefix; it defines sources, not a barrier
+    for other verified schedules. Repeated access labels denote diagonal
+    projections, not additional iteration axes. An accumulation into fresh storage initializes to zero
     only when its own output has no previous version. All ordinary reads
     must see an initial or produced value.
 
@@ -34,12 +39,25 @@ class OrderedProgram:
     """
 
     def __init__(self, extents: Mapping[str, int], statements: Mapping[str, Statement],
-                 *, inputs, outputs, shapes=None):
+                 *, inputs, outputs, shapes=None, outer="", dimension_aliases=None):
         """Check domains and storage without enumerating reference updates."""
         self.extents = MappingProxyType(dict(extents))
         if any(not isinstance(a,str) or len(a)!=1 or not a.isalpha() or
                type(n) is not int or n<1 for a,n in self.extents.items()):
             raise ValueError("expected single-letter axes with positive integral extents")
+        aliases = dict(dimension_aliases or {})
+        if (aliases.keys()-self.extents.keys() or any(not isinstance(s,str) or not s.isidentifier()
+                    or s in ("S","X") for s in aliases.values())):
+            raise ValueError("name declared axes with symbolic identifiers other than S and X")
+        sizes = {}
+        if any(sizes.setdefault(symbol,self.extents[a])!=self.extents[a] for a,symbol in aliases.items()):
+            raise ValueError("axes with the same symbolic name must have equal extents")
+        self.dimension_aliases = MappingProxyType(aliases)
+        if (not isinstance(outer,str) or len(set(outer))!=len(outer) or not set(outer)<=self.extents.keys()):
+            raise ValueError("name distinct declared outer axes")
+        self.outer = outer
+        if not isinstance(statements,Mapping):
+            raise ValueError("statements must map distinct IDs to statements")
         self.statements = MappingProxyType(dict(statements))
         if not self.statements or any(not isinstance(n,str) or not n or not isinstance(s,Statement)
                                       for n,s in self.statements.items()):
@@ -64,19 +82,21 @@ class OrderedProgram:
             raise ValueError("state shapes for offset storage")
         rules, axes, works, tensors = {}, {}, {}, {}
         for name,s in self.statements.items():
-            domain = s.output.axes+s.reduction
+            domain = "".join(dict.fromkeys(s.output.axes))+s.reduction
             if len(domain)!=len(set(domain)) or not set(domain)<=self.extents.keys():
                 raise ValueError(f"invalid free or reduction axes of {name}")
             domain_axes = s.order or "".join(a for a in self.extents if a in domain)
             if sorted(domain_axes)!=sorted(domain):
                 raise ValueError(f"invalid loop order of {name}")
             loop = s.order or _default_order(domain_axes,s.reduction)
+            if not loop.startswith(self.outer):
+                raise ValueError(f"{name}: loop order must start with common outer prefix {self.outer!r}")
             rule = parse_rule(name,domain,loop,self.extents,s.bounds)
             rules[name], axes[name], works[name] = rule,domain_axes,count(rule)
             image = reaches(rule)
             for access in s.accesses:
                 if (not isinstance(access.name,str) or not access.name or
-                        not isinstance(access.axes,str) or len(set(access.axes))!=len(access.axes) or
+                        not isinstance(access.axes,str) or
                         not set(access.axes)<=set(domain)):
                     raise ValueError(f"invalid access in {name}: {access}")
                 derived = tuple(self.extents[a] for a in access.axes)
@@ -96,7 +116,7 @@ class OrderedProgram:
     def from_program(cls, program: Program) -> "OrderedProgram":
         """Adapt the existing unique-writer declaration without renaming storage."""
         return cls(program.extents,program.statements,inputs=program.inputs,outputs=program.outputs,
-                   shapes={n:t.shape for n,t in program.tensors.items()})
+                   shapes={n:t.shape for n,t in program.tensors.items()},dimension_aliases=program.dimension_aliases)
 
     @property
     def work(self) -> int:
@@ -107,12 +127,44 @@ class OrderedProgram:
         """Return the exact cardinality of one statement's domain."""
         return self._work[name]
 
+    def statement(self, name: str) -> Statement:
+        """Return the statement with the given independent ID."""
+        return self.statements[name]
+
+    def symbolic_work(self, *, dimensions=None):
+        """Derive supported domain polynomials before enumerating versions.
+
+        Reuse the exact ordered-domain counter; return None for unsupported
+        domains and verify every polynomial at the declared specialization.
+        No projection cap or I/O coefficient is asserted.
+        """
+        aliases = dict(dimension_map(self,dimensions))
+        values = {symbol:self.extents[a] for a,symbol in aliases.items()}
+        volumes = {n:domain_volume(self,n,aliases) for n in self.statements}
+        for name,volume in volumes.items():
+            if volume is not None and volume.evaluate(values)!=self.work_of(name):
+                raise ValueError(f"symbolic work disagrees with domain of {name}")
+        return volumes
+
+    def _points(self, name: str):
+        """Enumerate a statement in its own reference loop order."""
+        rule = self._rules[name]
+        positions = tuple(rule.loop_order.index(a) for a in self.axes[name])
+        for indices in nested_points(rule,positions):
+            yield Point(name,indices)
+
     def points(self):
-        """Enumerate points in the declared reference order."""
-        for name,rule in self._rules.items():
-            positions = tuple(rule.loop_order.index(a) for a in self.axes[name])
-            for indices in nested_points(rule,positions):
-                yield Point(name,indices)
+        """Interleave statements per common outer prefix, without sorting all updates."""
+        if not self.outer:
+            for name in self.statements:
+                yield from self._points(name)
+            return
+        stages = {name:i for i,name in enumerate(self.statements)}
+        def key(point):
+            """Order by outer coordinates and then by the declared statement stage."""
+            axes = self.axes[point.statement]
+            return (*[point.indices[axes.index(a)] for a in self.outer],stages[point.statement])
+        yield from merge(*(self._points(n) for n in self.statements),key=key)
 
     def words(self, point: Point) -> tuple[Word,...]:
         """Return operand words and the written word at a valid point."""

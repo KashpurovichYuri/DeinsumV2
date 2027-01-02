@@ -4,23 +4,13 @@ import unittest
 
 from deinsum import (
     Access, OrderedProgram, Point, Statement, Version, Word, compile_versions,
-    gemm, lu, right_looking_cholesky, three_tap_filter, two_mm,
+    gemm, lu, right_looking_cholesky, three_tap_filter, two_mm, scaled_gemm,
 )
-
-
-def scaled_gemm(i=2,j=3,k=2,alpha=2,beta=3):
-    """Declare scaling and multiply-accumulate as separate writers of C."""
-    c = Access("C","ij")
-    return OrderedProgram(dict(i=i,j=j,k=k),{
-        "scale":Statement(output=c,operands=(c,),reduction="",function=lambda x:beta*x),
-        "product":Statement(output=c,operands=(Access("A","ik"),Access("B","kj"),c),
-                            reduction="k",function=lambda a,b,x:x+alpha*a*b),
-    },inputs=("A","B","C"),outputs=("C",))
 
 
 class OrderedVersionsTests(unittest.TestCase):
     def test_scaling_plus_product_preserves_physical_storage_and_edges(self):
-        p = scaled_gemm()
+        p = scaled_gemm(2,3,2,alpha=2,beta=3)
         ledger = compile_versions(p)
         self.assertEqual((p.work_of("scale"),p.work_of("product"),ledger.compulsory),(6,12,22))
         # Construct the expected versions from explicit loop coordinates, not the ledger.
@@ -76,7 +66,7 @@ class OrderedVersionsTests(unittest.TestCase):
 class OrderedReplayTests(unittest.TestCase):
     def test_scaled_gemm_replays_without_boundary_spill_and_matches_numeric_loop(self):
         from deinsum import replay_ordered, trace_ordered
-        p = scaled_gemm()
+        p = scaled_gemm(2,3,2,alpha=2,beta=3)
         inputs = {"A":[[1,2],[3,4]],"B":[[1,3,5],[2,4,6]],"C":[[1,2,3],[4,5,6]]}
         expected = [[3*inputs["C"][i][j]+2*sum(inputs["A"][i][k]*inputs["B"][k][j] for k in range(2))
                      for j in range(3)] for i in range(2)]
@@ -119,3 +109,62 @@ class OrderedReplayTests(unittest.TestCase):
         trace = tuple(trace_in_statement_order(p))
         self.assertEqual(replay_ordered(q,data,p.total_words,trace),
                          replay(p,data,p.total_words,trace,recomputation=False))
+
+
+class InterleavedFactorizationTests(unittest.TestCase):
+    def test_lu_full_source_versions_work_and_exact_factors(self):
+        from fractions import Fraction
+        from deinsum import ordered_lu, replay_ordered, trace_ordered
+        p = ordered_lu(4)
+        ledger = compile_versions(p)
+        self.assertEqual((p.work_of("divide"),p.work_of("update"),ledger.compulsory),(6,14,28))
+        self.assertEqual(tuple(str(v) for v in p.symbolic_work().values()),("1/2*N^2 - 1/2*N","1/3*N^3 - 1/2*N^2 + 1/6*N"))
+        # Explicit last-writer map from the paper's nested loops (no model queries).
+        last = {(i,j):Version(Word("A",(i,j))) for i in range(4) for j in range(4)}
+        expected = {}
+        for k in range(4):
+            for i in range(k+1,4):
+                point = Point("divide",(k,i))
+                expected[point] = (last[i,k],last[k,k])
+                last[i,k] = Version(Word("A",(i,k)),point)
+            for i in range(k+1,4):
+                for j in range(k+1,4):
+                    point = Point("update",(k,i,j))
+                    expected[point] = (last[i,j],last[i,k],last[k,j])
+                    last[i,j] = Version(Word("A",(i,j)),point)
+        self.assertEqual(tuple(ledger.records),tuple(expected))
+        self.assertEqual({q:r.reads for q,r in ledger.records.items()},expected)
+        # Build nonsingular A from independent factors, then demand reconstruction.
+        L = [[1,0,0,0],[2,1,0,0],[-1,3,1,0],[4,0,2,1]]
+        U = [[2,3,1,-1],[0,3,5,2],[0,0,4,1],[0,0,0,5]]
+        a = [[sum(L[i][k]*U[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+        packed = [[Fraction(L[i][j] if i>j else U[i][j]) for j in range(4)] for i in range(4)]
+        for s in (3,16):
+            run = replay_ordered(p,{"A":a},s,trace_ordered(p,s))
+            self.assertEqual(run.outputs,{"A":packed})
+            self.assertLessEqual(ledger.compulsory,run.traffic)
+        self.assertEqual(run.traffic,ledger.compulsory)
+
+    def test_cholesky_lower_only_diagonal_and_final_factor_versions(self):
+        from deinsum import ordered_cholesky, replay_ordered, trace_ordered
+        p = ordered_cholesky(4)
+        ledger = compile_versions(p)
+        self.assertEqual(tuple(p.work_of(n) for n in p.statements),(4,6,10))
+        self.assertEqual(tuple(str(v) for v in p.symbolic_work().values()),("N","1/2*N^2 - 1/2*N","1/6*N^3 - 1/6*N"))
+        self.assertEqual(ledger.compulsory,20)
+        L = [[2,0,0,0],[1,3,0,0],[-1,2,4,0],[2,1,3,5]]
+        a = [[sum(L[i][k]*L[j][k] for k in range(4)) for j in range(4)] for i in range(4)]
+        expected = [[L[i][j] if i>=j else a[i][j] for j in range(4)] for i in range(4)]
+        for point,r in ledger.records.items():
+            if point.statement=="divide":
+                k,i = point.indices
+                self.assertEqual(r.reads[1],Version(Word("A",(k,k)),Point("sqrt",(k,))))
+            elif point.statement=="update":
+                k,i,j = point.indices
+                self.assertEqual(r.reads[1:],(Version(Word("A",(i,k)),Point("divide",(k,i))),
+                                              Version(Word("A",(j,k)),Point("divide",(k,j)))))
+        for s in (3,16):
+            run = replay_ordered(p,{"A":a},s,trace_ordered(p,s))
+            self.assertEqual(run.outputs,{"A":expected})
+            self.assertLessEqual(ledger.compulsory,run.traffic)
+        self.assertEqual(run.traffic,ledger.compulsory)

@@ -24,6 +24,7 @@ from .kernels.controls import (
     syrk, three_mm, three_tap_filter, triangular_syrk, triangular_sum, trmm, two_mm, uneven_split,
 )
 from .kernels.fusion import consume_each_h, fusion, recompute_h_after_split, recompute_h_in_place
+from .kernels.ordered import scaled_gemm, ordered_lu, ordered_cholesky
 from .kernels.gemm import gemm, tile_gemm_output
 from .kernels.mttkrp import (
     candidate_schedules, mttkrp, one_extra_read_witness, recompute_x_in_box, reuse_each_x_across_rows,
@@ -52,6 +53,7 @@ from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, co
 
 __all__ = [
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
+    "scaled_gemm", "ordered_lu", "ordered_cholesky",
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
