@@ -40,6 +40,27 @@ class ProofSelectionTests(unittest.TestCase):
             self.assertNotIn(conditional,selected.applicable)
             self.assertNotIn(conditional, (selected.selected,))
 
+    def test_connected_subgroup_proofs_preserve_external_import_scope(self):
+        p = three_mm(8,8,8,8,8)
+        p = Program(p.extents, (
+            Statement(Access("A","ik"),Access("B","ik"),Access("X","ik"),""),
+            p.statement("Y"),p.statement("C")),p.outputs)
+        default = analyze_certified(p,8)
+        repeated = analyze_certified(p,8,all_groups=True)
+        protected = analyze_certified(p,8,all_groups=True,recomputation={"X":False,"Y":True})
+        strict = analyze_certified(p,8,all_groups=True,recomputation=False)
+        self.assertEqual(default.lower_bound,repeated.lower_bound)
+        self.assertEqual((protected.lower_bound,protected.selected.statements,protected.selected.method),
+                         (532,("Y","C"),"recursive supply (protected imports)"))
+        self.assertEqual((strict.lower_bound,strict.selected.statements,strict.selected.method),
+                         (620,("Y","C"),"joint compute-once"))
+        self.assertEqual(protected.selected.count.compulsory,p.compulsory)
+        self.assertEqual(protected.selected.work,p.work_of("Y")+p.work_of("C"))
+        self.assertEqual(protected.selected.scope.made_once,("X",))
+        self.assertNotIn(protected.selected,repeated.applicable)
+        self.assertTrue(any(r.statements==("Y","C") and r.method=="recursive supply"
+                            and "not a fresh" in r.reason for r in repeated.refusals))
+
     def test_specialized_witnesses_and_finite_corrections_survive_selection(self):
         extent = analyze_certified(gemm(100,100,4),324)
         thin, = (c for c in extent.candidates if c.method=="extent cover")

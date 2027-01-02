@@ -120,8 +120,8 @@ def analyze_certified(program: Program | RepeatedAssignments, capacity: int, *,
     Try dedicated declaration-wide rules and the old per-statement
     group covers (including mixed and conditional supply). With
     all_groups=True also enumerate the connected SDG groups, which
-    can be combinatorial. The joint forest rule itself always counts
-    the whole declaration without this enumeration. The existing
+    can be combinatorial, and try the forest rules for each proper
+    group. The whole declaration is tried without this enumeration. The existing
     analyze_io report and its schedule families remain unchanged.
 
     For Program, None defaults to the native rule allowing intermediate
@@ -161,13 +161,33 @@ def analyze_certified(program: Program | RepeatedAssignments, capacity: int, *,
             raise ValueError("proof count disagrees with the requested capacity or compulsory floor")
         candidates.append(ProofCandidate(method, statements, work, count, proof, continuous, regime, witness))
 
-    def derive(method, analyzer, **parameters):
+    def derive(method, analyzer, *, selected=names, **parameters):
         """Catch only unsupported structure, not mathematical or solver failures."""
         try:
             return analyzer(program, dimensions=mapping, **parameters)
         except UnsupportedProof as exc:
-            refusals.append(ProofRefusal(method, names, str(exc)))
+            refusals.append(ProofRefusal(method, selected, str(exc)))
             return None
+
+    def offer_forest(members):
+        joint = derive("joint compute-once", analyze_joint_products,
+                       selected=members, statements=members)
+        if joint is None:
+            refusals.append(ProofRefusal("recursive supply", members, "requires a certified product incidence forest"))
+            return
+        work = joint.group.work
+        offer("joint compute-once", work, joint.finite_bound(capacity), joint,
+              joint.term, "unsaturated shared cap before creation and phase corrections", statements=members)
+        boundary_modes = [("recursive supply", True)]
+        if set(joint.group.imports) & set(joint.group.intermediates):
+            boundary_modes.append(("recursive supply (protected imports)", False))
+        for method, expand in boundary_modes:
+            recursive = derive(method, analyze_recursive_supply, selected=members,
+                               statements=members, expand_imports=expand)
+            if recursive is not None:
+                offer(method, work, recursive.finite_bound(capacity), recursive,
+                      recursive.bulk_term, "fixed forest, expanded producer depths >> sqrt(S), "
+                      "W >> S**(3/2), marking correction o(W/sqrt(S))", statements=members)
 
     if infeasible is None and capacity:
         if len(names) == 1:
@@ -189,18 +209,11 @@ def analyze_certified(program: Program | RepeatedAssignments, capacity: int, *,
                     offer("version roles: "+candidate.kind, int(candidate.work.evaluate(roles.values)),
                           count, roles, candidate.term, "unsaturated role cap before finalization and phase corrections", candidate)
         else:
-            joint = derive("joint compute-once", analyze_joint_products)
-            if joint is not None:
-                offer("joint compute-once", program.work, joint.finite_bound(capacity), joint,
-                      joint.term, "unsaturated shared cap before creation and phase corrections")
-                recursive = derive("recursive supply", analyze_recursive_supply)
-                if recursive is not None:
-                    offer("recursive supply", program.work, recursive.finite_bound(capacity), recursive,
-                          recursive.bulk_term, "fixed forest, producer depths >> sqrt(S), W >> S**(3/2)")
-            else:
-                refusals.append(ProofRefusal("recursive supply", names, "requires a certified product incidence forest"))
+            offer_forest(names)
         groups = candidate_groups(program) if all_groups else tuple((name,) for name in names)
         for group in groups:
+            if all_groups and group != names:
+                offer_forest(group)
             proof = certify_group(program, group, capacity, solver=solver)
             for reason in proof.reasons:
                 refusals.append(ProofRefusal("group cover", group, reason))

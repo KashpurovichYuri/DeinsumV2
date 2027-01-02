@@ -33,17 +33,19 @@ floor with its refusal, not an invented ledger.
 
 ## Families and cost
 
-- Dedicated fresh coordinate, extent, in-place role, whole product
+- Dedicated fresh coordinate, extent, in-place role, product
   forest (strict and recursive), and 1D space-time proof rules.
 - Existing per-statement group covers, reduction-free mixed supply
   and conditional phase-local supply. Their derivation and structural
   guards now live in `_group_proofs.py`, shared with the old report.
 - `all_groups=True` enumerates the existing connected SDG groups in
   addition to singletons. Default to singletons so arbitrary-depth
-  forests need not enumerate every connected subgroup. The selector
-  does not yet apply the new forest proof to arbitrary induced
-  subgraphs of an unsupported whole program; the old group covers
-  remain available in that case.
+  forests need not enumerate every connected subgroup. Each proper connected group is also tried using the forest rules,
+  with both expanded and protected intermediate imports where relevant.
+  All candidates bound the original complete trace. For an explicit
+  subset (including disconnected shared-input siblings), use the joint
+  proof APIs with `statements=...`; automatic enumeration currently
+  follows directed producer/consumer edges only.
 - For RepeatedAssignments accept only the physical sweep contract;
   recomputation permission requests are refused. Retain the existing
   finite budget choice and boundary correction. General vertex replay
@@ -67,9 +69,13 @@ Tests also exercise an extent witness, LU version roles, invalid
 dimensions, a failed certificate, unsupported sweep geometry and
 a genuinely infeasible capacity.
 
-Next: define extraction of a subgraph in the full SDG, preserving
-external consumers and intermediate marking semantics; extend joint
-proofs beyond incidence forests and coordinate matrix products.
+Subgroup views preserve external consumers and intermediate marking
+semantics. In the three-product chain with a nonreducing X producer,
+only Y,C form a supported coordinate-product pair. At N=S=8 the
+protected-import certificate gives 532 under X-once, Y-repeat; strict
+gives 620. With X-repeat allowed, neither applies, and the expanded
+support is refused. Next: generalize beyond incidence forests and
+coordinate matrix products, and to versioned writers.
 Consolidate the report selection and proof-only interface only after
 these contracts stabilize; keep the schedule generator as a consumer
 of validated candidate data, not an input to the proof.
