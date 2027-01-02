@@ -4,13 +4,18 @@
 branch, not main. See [current plan](plans/soap-engine.md#current-core-checkpoint)
 and [capabilities](../papers/notes/capabilities.md). Implemented
 `declare_einsum`, actual-occurrence vertex replay, vertex projection
-proofs, conservative ordered compulsory floor, ordered proof selection
-and per-stage geometry. For a new expression use
-`declare_einsum(...).analyze(S, ...)`; explicit path choice is separate
-from I/O analysis and from executable scheduling. The strict LU
-coefficient is not a claim for all vertex traces. Next generalize
-mixed-rank and multiwriter group supply, derive the 2020 LU reuse
-lemma, then build physical tile policies and parallel plan records.
+proofs, ordered proof selection and per-stage geometry. Fresh
+single-statement covers handle arbitrary operand count and rank;
+half-covered binary incidence forests handle free/reduction/batch
+bundles, including depth-one producers (finite cap, no bulk term).
+Use `plan_streamed_tiles(selection)` then
+`replay_streamed_tiles(plan)` for fresh rectangular stages. Leading
+GEMM and bundled-product asymptotics are checked by exact formulas.
+The original DaCe method probe verifies separate role charging on
+explicit records; full scaled SYRK attains the weaker native
+coefficient, full Cholesky schedule and actual SDFG capture remain open.
+Next dependency-compatible blocking/fusion, general group supply,
+versioned/affine analysis and LU reuse, then parallel plan records.
 Keep individual commits small; do not expand to full PolyBench or RI
 before representative SOAP coverage. Historical entries below explain
 old milestones but do not describe the current branch or HEAD.

@@ -48,13 +48,25 @@ unique-writer programs, strict ordered physical versions, fixed-CDAG
 recomputation and strict sweeps. The [einsum frontend](../../papers/notes/einsum-front-end.md)
 lowers new binary contraction paths; the [vertex proof](../../papers/notes/vertex-projections.md)
 establishes address-union caps and selected fresh final lineages.
-Applicable single-stage covers yield tile seeds, not legal schedules.
-Next: (1) general mixed-rank group supply and initial/intermediate
-boundary accounting, (2) derive the 2020 S1 LU reuse lemma with actual
-occurrences and investigate shared-factor gaps and affine projections,
-(3) implement physical tile policies and independent whole-program
-replay, (4) design Deinsum process-grid ownership and redistribution
-records, then validate on virtual ranks. Keep RI deferred.
+Fresh coordinate single-statement covers now support arbitrary rank and
+operand count; repeated incidence columns are compressed exactly.
+Half-covered binary forests support arbitrary free/reduction/batch
+bundles and depth-one producers (finite cap, no long-depth bulk term).
+The [original-method audit](../../papers/notes/shared-factor-gap.md)
+reproduces independent-role charging on explicit records, while full
+scaled SYRK has matching native lower/upper asymptotics under the stated
+contract. Cholesky still has only a local cap witness.
+[Physical streamed tiles](../../papers/notes/streamed-tiles.md) implement
+materialized stages with independent replay and leading-term proof on
+GEMM and a bundled contraction.
+
+Next: (1) dependency-compatible reduction blocking and fusion, with
+analytic traffic and actual trace checks, generalize group supply beyond
+the half-covered forest; (2) full pinned SDFG access/SSA/solver capture,
+whole Cholesky and 2020 LU reuse lemma, versioned/multiwriter and affine
+projections; (3) define Deinsum grid ownership and redistribution records
+and validate on virtual ranks. Keep RI deferred and don't claim general
+SOAP optimality from this initial physical policy.
 
 ## What should be achieved
 
@@ -242,11 +254,11 @@ finite expressions say nothing about arbitrary sets. A2 states this precisely.
 | A3 | General statement model | prototype (partial row coverage) | A2 (A1 deferred) | Access vectors with offsets, n-ary statements, accumulate versions, parametric and triangular domains; the ordered replay still checks ordered traces. Specified on 2026-12-26 as [13 — Declare general statements](../specs/13-domains-and-accesses.md), approved by the user, with seven tickets; 01, 02 and 03 closed on 2026-12-27, 04 on 2026-12-28 and 05 on 2026-12-29, then 07 and 06. **Follow-up in progress:** the actual 3MM source fork and independent value ledger are verified (21 declarations); only eight PolyBench names currently have related controls. See [census](../../papers/notes/soap-table2.md#table-2-targets) and [13a](../specs/13a-symbolic-terms.md). [Expanding all 38 source rows](../tickets/13a-symbolic-terms/04-source-census.md) is deferred; target representative projection and version cases first |
 | A4 | General single-statement solver | prototype (partial) | A3 | [13a](../specs/13a-symbolic-terms.md): exact symbolic work, cover cap and continuous budget/intensity for a fresh unshifted statement, finite phase check. Four comparison terms match on declared models. [Extent-aware caps](../tickets/13a-symbolic-terms/03-extent-aware-envelope.md) implemented: exact augmented-cover vertices, dominance conditions and finite counts. [Jacobi sweeps](../tickets/13a-symbolic-terms/05-jacobi-space-time.md) and 1D translated input images, symbolic compulsory and retained capacity implemented; [space-time proof](../../papers/notes/jacobi-space-time.md) derives the coefficient with finite boundary correction and strict replay. General affine domains and coefficient-optimal tie selection remain open. See [proof and comparison](../../papers/notes/symbolic-a4.md). |
 | A5 | Projections | prototype (partial) | A3 | [Version roles](../../papers/notes/version-projections.md): LU coefficient, weaker Cholesky/triangular SYRK and explicit overlap counterexample. [Affine pair image](../../papers/notes/affine-projections.md): exact multiplicity and rectangular image, arbitrary-subset bounds. Full affine declarations and convolution phase analysis remain open. |
-| A6 | Multi-statement generalization | pilot (partial) | A2, R1, R2 | [Joint product path proof](../../papers/notes/joint-products.md) derives 2MM and 3MM terms under compute-once at one common X. [Mixed supply](../../papers/notes/joint-mixed-supply.md) now covers native intermediate recomputation for the shallow 2MM/fork and obtains the same leading coefficients under long reductions. [Recursive supply](../../papers/notes/recursive-supply.md) now derives those caps on arbitrary-depth coordinate product incidence forests, including shared intermediates and inputs; cyclic incidence, mixed ranks, general SDG combination, vertex-level contract and Theorem 1 remain open. |
+| A6 | Multi-statement generalization | pilot (partial) | A2, R1, R2 | [Joint product path proof](../../papers/notes/joint-products.md) derives 2MM and 3MM terms under compute-once at one common X. [Mixed supply](../../papers/notes/joint-mixed-supply.md) now covers native intermediate recomputation for the shallow 2MM/fork and obtains the same leading coefficients under long reductions. [Recursive supply](../../papers/notes/recursive-supply.md) now derives those caps on arbitrary-depth coordinate product incidence forests, including shared intermediates and inputs; arbitrary-rank half-covered bundles now supported; cyclic incidence, non-half-covered/n-ary forests, general SDG combination, vertex-level contract and Theorem 1 remain open. |
 | A7 | SDG engine and enumeration | prototype | A6, A3 | Original-program subgroup views and connected product-forest proofs now implemented ([ticket 13a/11](../tickets/13a-symbolic-terms/11-sdg-boundaries.md)); expanded support versus protected import scopes, no fabricated compulsory outputs. General SDG enumeration beyond dependency-connected sets and mixed rank/versions remain open. RI-TK deferred. |
 | A8 | Program-level accounting | prototype (typed native selection) | A6, A7 | [Proof-only selector](../../papers/notes/proof-selection.md) chooses applicable finite counts with provenance; selects supported connected subgroups on demand; general SOAP Theorem 1 remains open. Absorbs [09/14](../tickets/09-analysis-and-ri/14-proof-selection.md) |
 | A9 | Several statements writing one physical array | prototype (strict ordered versions) | A3, A7 | [Ordered writers](../tickets/13a-symbolic-terms/12-ordered-writers.md) implemented: separate IDs, address/version, shared outer prefix, diagonal geometry, finite source/replay oracle. [Full LU/Cholesky proof](../../papers/notes/ordered-writers.md) derives symbolic stage work and checks finality against all writers; LU matches its leading coefficient and Cholesky retains the known gap. The [2020 LU §6 comparison](../../papers/notes/recomputation-contracts.md) generated-data reuse argument and unrestricted vertex recomputation, general affine source/compulsory analysis and complete PolyBench declarations remain open. Next: fixed-CDAG vertex contract, then extend phase and tile policies. |
-| B1 | Tiles to legal schedules | prototype | A4, A8 | [Architecture and first integer seed adapter](../../papers/notes/tiling-architecture.md) implemented; physical footprint/policy, dependency-aware lowering and a cost formula checked by replay on small inputs remain open |
+| B1 | Tiles to legal schedules | partial | A4, A8 | [Architecture](../../papers/notes/tiling-architecture.md) and [physical streamed tiles](../../papers/notes/streamed-tiles.md) implemented with exact footprint, traffic and replay; dependency-aware blocking/fusion, in-place and general attaining schedules remain open |
 | B2 | Decomposition as data | prototype | R2, A7 | Grid, local domain, ownership, reduction sets and redistribution points for both chains, equal to the pin's record or different with the reason |
 | B3 | Grids and communication cost | research, then prototype | B2 | Whether grids are chosen jointly or independently; what each collective and redistribution costs; what is charged |
 | C1 | Einsum front end | prototype | A7 | Text and opt_einsum as a convenience; records equal to the pin's. Not needed by phase A |
@@ -292,7 +304,7 @@ it has in the project instructions.
 - Extent caps in the supported cover family are now certified (A4). Exact
   clipped equality tiles, integrality and non-monomial objectives remain open
   (A4/B1); a valid cap is not an attaining tile.
-- Physical tile fit, policy and legality under ordered reductions (B1); the X versus S distinction and layer boundaries are recorded in the tiling architecture.
+- General physical tile fit, policy and legality under ordered reductions (B1); a first fresh-stage streamed policy with exact counts and replay is implemented; dependency-aware reduction blocking and fusion remain open.
 - Joint or independent grids, and what is charged (B3).
 - Whether the loop-nest front end reuses DaCe's (C2).
 - Which RI variations follow RI-TK, and in which contract each is stated.

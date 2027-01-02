@@ -4,8 +4,8 @@
 geometry to schedule generation to validation. Do not construct schedules
 inside `analyze_certified`, and do not weaken a certified lower bound
 when a schedule family has no fit. The first geometry adapter is
-`deinsum.tiling.propose_tile_seeds`; executable planning remains a
-separate future milestone. This applies to all controls, not just GEMM.
+`deinsum.tiling.propose_tile_seeds`; executable planning now has a separate first materialized-stage policy
+in `tile_planning.py` and independent lowering in `tile_schedules.py`. This applies to all controls, not just GEMM.
 
 ## What to take from SOAP and the original DaCe implementation
 
@@ -43,16 +43,16 @@ can generate a seed but cannot certify a global analytical envelope.
 
 ## Proposed interfaces and invariants
 
-Names of the first two public operations are implemented; names of
-subsequent records/operations below are design, not yet API promises.
+Proof, geometry and fresh-stage streaming are implemented; fusion,
+general ordered-domain schedules and distributed planning below remain design.
 
 | Layer | Responsibility | Output / invariant |
 |---|---|---|
 | Declaration and SDG (`model.py`, `graphs.py`) | Define domains, actual access versions, full storage roles and boundaries | Original Program and StatementGroup view; not a synthesized program |
 | Proof (`proofs.py`, certificate modules) | Derive phase cap, budget, finite bound and valid scope; optional continuous equality geometry | ProofSelection; no schedule, no residency claim, no fit search |
 | Geometry (`tiling.py`) | Specialize candidate equality shapes at S, record extent regime, propose integer sides | TileSeed references its exact ProofCandidate; never edits it. Adapter implemented for supported single-statement and per-stage group/ordered coordinate boxes |
-| Physical tile proposal (B1, next) | Choose per-statement free-axis box, stream/order-preserving cuts, local supply, and keep/spill choices; use geometry as hints, consider degree/extent constraints and shrink/alternative shapes | Candidate tile policies with provenance, clipping, intended residency, and requested permissions; distinguish analytic sufficient fit from measured peak |
-| Schedule lowering (`schedules.py`, later new policy adapter) | Instantiate policy over original full domains and preserve values across group boundaries | Whole-program Order / trace; existing BoxOrder and BoxSequence are starting points, not dependencies of the proof |
+| Physical tile proposal (B1, initial policy) | Choose per-statement free-axis box, stream/order-preserving cuts, local supply, and keep/spill choices; use geometry as hints, consider degree/extent constraints and shrink/alternative shapes | Candidate tile policies with provenance, clipping, intended residency, and requested permissions; distinguish analytic sufficient fit from measured peak |
+| Schedule lowering (`tile_schedules.py`, legacy `schedules.py`) | Instantiate policy over original full domains and preserve values across group boundaries | Whole-program Order / trace; existing BoxOrder and BoxSequence are starting points, not dependencies of the proof |
 | Validation and selection (`replay.py`, schedule evaluation) | Independently check update versions, completeness, permissions, peak, reads/writes and (on finite controls) numerical result | Validated upper bound; NoFit only describes searched family, Infeasible requires a witness |
 | Parallel partition (B2/B3, later) | Assign iteration domains and storage ownership to ranks; choose outer grid, reduce and redistribute; then request physical local tiles at each rank's S | Explicit partition and collective plan; separate local I/O, aggregate and max-per-rank sends; replay/rank validation before tightness claim |
 
@@ -67,9 +67,10 @@ premise checking, never promotion to unconditional proofs.
 
 The [einsum frontend](einsum-front-end.md) now builds arbitrary-rank
 contraction declarations and supplies these proof and geometry records.
-The planner will take a ProofSelection and a set of optional seeds,
-plus a search budget/policy; it should not require a particular proof
-type to generate baseline statement orders. Use full or clipped edge
+The initial planner takes a ProofSelection and uses its seeds plus
+incidence-bundle and axis-balanced candidates. It does not require a
+particular proof type. See [physical streamed tiles](streamed-tiles.md)
+for its resident-word proof, lowering and asymptotic tests. Use full or clipped edge
 tiles, record support and imports/exports against the original SDG.
 Boundary traffic depends on the actual plan: retain, send, spill or
 recreate values under a checked permission. A counted subgraph is
@@ -121,9 +122,9 @@ nonintegral rounding, extent clipping and missing geometry.
    DaCe-compatible reference geometry directly into a BoxOrder hint).
    Add the new path in isolation and preserve old reference comparisons.
 2. Complete version-aware SDG and proof work (A9), then add generic
-   tile footprint/policy and legal B1 lowering for fresh products,
-   reduction-free fusion, dependencies of multiwriter and stencil
-   controls. Compare with exhaustive tiny cases and the exact lower
+   tile footprint/policy and legal B1 lowering (fresh rectangular
+   stages now implemented); next reduction blocking, fusion and
+   dependencies of multiwriter and stencil controls. Compare with exhaustive tiny cases and the exact lower
    bound under the same contract; report upper/lower gap, not optimality
    by construction. Consolidate legacy adapter only after parity.
 3. Develop outer decomposition separately. For memory-independent

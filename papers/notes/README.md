@@ -24,7 +24,7 @@ because other notes, tests, the README and external links refer to them.
 |---|---|
 | [Jacobi space–time](jacobi-space-time.md) | Proven bulk lower bound for supported 1D stencil with finite correction |
 | [In-place version roles](version-projections.md) | Proven sufficient rule; reduced LU and shared-factor bounds |
-| [Shared-factor coefficient discrepancy](shared-factor-gap.md) | SYRK whole-schedule result in reduced model; Cholesky local cap only; source/pin comparison open |
+| [Shared-factor coefficient discrepancy](shared-factor-gap.md) | SYRK whole-schedule full scaled model; Cholesky local cap only; original access-method probe and open end-to-end capture |
 | [Pair-affine projections](affine-projections.md) | Proven image/fiber primitive; full declaration integration open |
 | [Joint product paths](joint-products.md) | Original short path shared cap under compute-once |
 | [Selected lineages and mixed supply](joint-mixed-supply.md) | Original shallow 2MM/fork under native recomputation |
@@ -35,6 +35,7 @@ because other notes, tests, the README and external links refer to them.
 | [Fixed-CDAG vertex proofs](vertex-projections.md) | Repeated-version replay, actual selected final lineages, address-union phase caps and weaker LU/Cholesky coefficients |
 | [Einsum frontend](einsum-front-end.md) | Explicit contraction-path declarations, proof selection and per-stage geometry |
 | [Tile and schedule architecture](tiling-architecture.md) | Proof-to-geometry-to-plan boundary, inner vs outer tiles and independent replay |
+| [Physical streamed tiles](streamed-tiles.md) | Executable fresh-stage policies, exact traffic and matching leading GEMM/bundled-product terms |
 
 ## 3. Paper controls and numerical evidence
 

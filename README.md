@@ -5,14 +5,17 @@ DeinsumV2 analyzes **sequential data movement** for declared loop nests and tens
 **Current milestone — SOAP Table 2 (A3–A6).** The independent source
 ledger checks 21 declarations. Exact symbolic certificates derive eight
 algebraic matches on declared models, including boundary-corrected Jacobi,
-reduced LU and 2MM/3MM (compute-once and shallow mixed supply with
+reduced LU and 2MM/3MM (compute-once and recursive mixed supply with
 native intermediate recomputation in the long-reduction regime).
 Three are transformed controls;
 triangular SYRK and Cholesky have weaker certified coefficients.
 The [extent envelope](#derive-extent-aware-bounds) checks active size
-regimes. A pair-affine image primitive is available; full convolution
-integration, general SDG/deep-chain and version-level recomputation
-accounting and attaining tiles remain open. Full PolyBench coverage is deferred.
+regimes. A pair-affine image primitive is available; fresh coordinate covers and half-covered binary forests support arbitrary
+rank. [Physical streamed tiles](#plan-and-replay-physical-tiles) now
+produce independently checked schedules and attain leading GEMM and
+supported bundled-product asymptotics. General affine integration,
+SDG/vertex-level supply and general attaining schedules remain open.
+Full PolyBench coverage is deferred.
 See the [capability and scope matrix](papers/notes/capabilities.md),
 [research note index](papers/notes/README.md) and [architecture review](papers/notes/architecture-validation.md).
 
@@ -178,8 +181,10 @@ The [recursive proof](papers/notes/recursive-supply.md) covers chains,
 forks, fan-out and shared immutable inputs whenever the bipartite
 statement/storage incidence graph is a forest. Finite coefficients
 are derived from reduction depths; the bulk term additionally
-requires long reductions and sufficient work. Incidence cycles,
-mixed ranks and multiwriter versions require separate proofs.
+requires long reductions and sufficient work. The half-cover rule
+works for arbitrary index bundles, including batch axes and depth-one
+outer products (finite cap only). Incidence cycles, non-half-covered
+or n-ary groups and multiwriter versions require separate proofs.
 The same certificates can count only selected statements of the
 original SDG, retaining original exports, inputs and compulsory
 traffic. For example, `analyze_recursive_supply(p, statements=("Y","C"))`
@@ -307,12 +312,38 @@ assert seed.extent_adjustments == ("k",)
 ```
 
 The [tiling architecture](papers/notes/tiling-architecture.md) explains
-how physical tile policies and order lowering will consume seeds, how
+how physical tile policies and order lowering consume seeds, how
 independent replay checks legal capacity and traffic, and why the
 distributed outer domain belongs to a separate decomposition stage.
 The existing schedule families remain available; the adapter
 also derives eligible per-stage seeds from singleton group and ordered
-coordinate certificates, but does not construct physical tiles.
+coordinate certificates, but does not itself construct physical tiles.
+
+### Plan and replay physical tiles
+
+For fresh rectangular coordinate stages, the separate planner constructs
+a concrete integer materialized-stage streaming policy. It derives a
+sufficient footprint and traffic upper bound before any trace enumeration.
+The independent trace lowering and replay check that claim:
+
+```python
+from deinsum import analyze_certified, gemm, plan_streamed_tiles, replay_streamed_tiles
+
+selection = analyze_certified(gemm(8,8,8),16)
+plan = plan_streamed_tiles(selection)
+run = replay_streamed_tiles(plan)
+assert (plan.peak_upper, run.peak, run.traffic) == (15,15,448)
+assert selection.lower_bound <= run.traffic <= plan.traffic_upper
+```
+
+The same API accepts the declaration from a new binary einsum path.
+See [streamed tiles](papers/notes/streamed-tiles.md) for exact counts,
+matching lower/upper leading terms in specified growth regimes, and
+limits: materialized stages, no fusion, general ordered-domain or
+in-place schedules yet, no general optimality claim. The SYRK
+[affine-line witness](papers/notes/shared-factor-gap.md) is a separate
+full scaled ordered-control schedule, including scalar memory costs.
+
 
 ## Derive extent-aware bounds
 
@@ -527,7 +558,7 @@ schedule search/selection; measure domain performance separately.
 
 1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
 2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. LU and weaker Cholesky/SYRK projection certificates and a pair-affine primitive are implemented. Extend the affine representation and close the coefficient gaps; keep scope explicit.
-3. **Analyze programs (A6–A9).** A shared selector, explicit einsum path frontend, multiwriter and vertex-repeat contracts, and per-stage seeds are implemented. Generalize mixed-rank/multiwriter group supply, affine projection integration and the 2020 LU reuse proof. Validate against the paper and pin separately; defer RI-TK until the representative SOAP scenarios are covered.
+3. **Analyze programs (A6–A9).** A shared selector, explicit einsum path frontend, multiwriter and vertex-repeat contracts, and per-stage seeds are implemented. Extend half-covered forests to more general group supply, multiwriter/vertex supply, affine projection integration and the 2020 LU reuse proof. Validate against the paper and pin separately; defer RI-TK until the representative SOAP scenarios are covered.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
 The [review](papers/notes/soap-table2.md#proposed-work-and-acceptance-checks) gives the proposed order and acceptance checks. The [engine plan](.scratch/plans/soap-engine.md) tracks the stages and the [longer roadmap](.scratch/plans/09-20.md) covers later work.
