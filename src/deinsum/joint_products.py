@@ -1,10 +1,10 @@
-"""Joint phase bounds for forests of coordinate matrix product projections."""
+"""Joint phase bounds for forests of bundled coordinate product projections."""
 
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations
-from math import lcm
+from math import lcm, prod
 
 from ._symbolic_domain import Polynomial, dimension_map
 from .bounds import EVERY_TRACE, PhaseBound, Scope, UnsupportedProof, phase_bound
@@ -28,6 +28,7 @@ class JointProductCertificate:
     faces: tuple[tuple[str, ...], ...]
     shared: tuple[str, ...]
     work: Polynomial
+    bundles: tuple[tuple[str,str,str,str], ...]
 
     @property
     def program(self) -> Program:
@@ -73,6 +74,33 @@ class JointProductCertificate:
                            floor=self.program.compulsory, budget=budget, scope=self.scope)
 
 
+def _product_bundles(program: Program, name: str) -> tuple[str,str,str,str]:
+    """Identify the four coordinate bundles of a half-covered product.
+
+    Every axis must occur in at least two distinct roles. The reduction
+    bundle is shared by both factors; free bundles are shared by one
+    factor and the destination, or by all three (batch axes). Empty
+    bundles, including a reduction-free product, are allowed. Grouping
+    independent coordinates is a bijection, not altered access order.
+    """
+    st = program.statement(name)
+    accesses = st.accesses
+    if (st.bounds or len(st.operands)!=2 or len(accesses)!=3
+            or len({a.name for a in accesses})!=3
+            or any(a.has_offsets or len(set(a.axes))!=len(a.axes) for a in accesses)
+            or program.same_statement_reads(name)):
+        raise UnsupportedProof(f"{name}: not a fresh half-covered coordinate product")
+    roles = tuple(set(a.axes) for a in accesses)
+    bundles = tuple("".join(a for a in program.axes[name]
+                            if a in roles[i] and a in roles[j] and a not in roles[k])
+                    for i,j,k in ((0,2,1),(1,2,0),(0,1,2)))
+    bundles += ("".join(a for a in program.axes[name] if all(a in r for r in roles)),)
+    if (set("".join(bundles))!=set(program.axes[name])
+            or set(bundles[2])!=set(st.reduction)):
+        raise UnsupportedProof(f"{name}: not a fresh half-covered coordinate product")
+    return bundles
+
+
 def _product_faces(group: StatementGroup) -> tuple[tuple[str, ...], ...]:
     """Check coordinate products and the full origin of their storage faces."""
     program = group.program
@@ -80,18 +108,8 @@ def _product_faces(group: StatementGroup) -> tuple[tuple[str, ...], ...]:
         raise UnsupportedProof("joint product proof does not account for in-place storage roles")
     faces = []
     for name in group.statements:
-        st = program.statement(name)
-        axes = program.axes[name]
-        accesses = st.accesses
-        pairs = {frozenset(pair) for pair in combinations(axes, 2)}
-        if (len(axes) != 3 or len(st.reduction) != 1 or st.bounds
-                or len(st.operands) != 2 or len(accesses) != 3
-                or len({a.name for a in accesses}) != 3
-                or any(a.has_offsets or len(a.axes) != 2 for a in accesses)
-                or {frozenset(a.axes) for a in accesses} != pairs
-                or program.same_statement_reads(name)):
-            raise UnsupportedProof(f"{name}: not a fresh coordinate matrix product")
-        faces.append(tuple(a.name for a in accesses))
+        _product_bundles(program,name)
+        faces.append(tuple(a.name for a in program.statement(name).accesses))
     # Adding a fresh statement node and its three edges to three tensor
     # components creates a cycle exactly when two components coincide.
     components = {}
@@ -130,7 +148,8 @@ def analyze_joint_products(program: Program, *, dimensions=None, statements=None
                Polynomial(()))
     if work.evaluate({symbol: program.extents[axis] for axis,symbol in mapping}) != group.work:
         raise ValueError("symbolic group work disagrees with the declaration")
-    return JointProductCertificate(group, mapping, faces, shared, work)
+    return JointProductCertificate(group, mapping, faces, shared, work,
+                                   tuple(_product_bundles(program,n) for n in group.statements))
 
 
 @dataclass(frozen=True)
@@ -181,7 +200,7 @@ class JointSupplyCertificate:
         return EVERY_TRACE
 
     @property
-    def bulk_term(self) -> SymbolicTerm:
+    def bulk_term(self) -> SymbolicTerm | None:
         """Return the leading term when every producer depth dominates sqrt(S).
 
         At the base trial budget X=3S the local supply corrections are
@@ -189,6 +208,8 @@ class JointSupplyCertificate:
         grow so the last-phase correction is lower order. For an
         actual finite shape use finite_bound, not this term.
         """
+        if any(not self.base.program.statement(n).reduction for n in self.base.program.intermediates):
+            return None  # A depth-one producer cannot enter the long-reduction regime.
         return self.base.term
 
     @property
@@ -210,10 +231,10 @@ class JointSupplyCertificate:
 
 
 def analyze_joint_supply(program: Program, *, dimensions=None) -> JointSupplyCertificate:
-    """Certify mixed loaded and fully local factors in a shallow matrix-product graph.
+    """Certify mixed loaded and fully local factors in a shallow half-covered graph.
 
     Recognize the same projection path as analyze_joint_products, with
-    one final consumer, one or two reducing producers, and each producer
+    one final consumer, one or two producers, and each producer
     reading only immutable inputs. Refuse a longer dependency chain,
     where a producer could itself consume an uncharged local factor.
     """
@@ -233,7 +254,7 @@ def analyze_joint_supply(program: Program, *, dimensions=None) -> JointSupplyCer
     classes = [SupplyCap((), base.cap)]
     for size in range(1,len(producers)+1):
         for local in combinations(producers,size):
-            depths = Counter(symbols[program.statement(n).reduction] for n in local)
+            depths = Counter(symbols[a] for n in local for a in program.statement(n).reduction)
             # By LW, a local factor contributes sqrt(ab)/depth.
             # With one local factor there are four charged faces; with
             # two there are five. AM–GM maximizes their product.
@@ -255,8 +276,13 @@ class LocalAvailability:
     """
     array: str
     factors: tuple[str, str]
-    depth_symbol: str
+    depth_symbols: tuple[str,...]
     expansion: Polynomial
+
+    @property
+    def depth_symbol(self) -> str:
+        """Spell the product of the declared reduction dimension symbols."""
+        return "*".join(self.depth_symbols) or "1"
 
 
 @dataclass(frozen=True)
@@ -292,13 +318,15 @@ class RecursiveSupplyCertificate:
         return Scope(made_once=tuple(n for n in group.intermediates if n in group.imports))
 
     @property
-    def bulk_term(self) -> SymbolicTerm:
+    def bulk_term(self) -> SymbolicTerm | None:
         """Return the leading bound for a fixed forest and long producer depths.
 
         Require all expanded intermediate reduction depths to dominate sqrt(S),
         W/S**(3/2) to grow and the marking correction to be o(W/sqrt(S)). The remaining terms at X=3S are then
         lower order. This is not a finite or attaining-schedule claim.
         """
+        if any(not a.depth_symbols for a in self.availability):
+            return None  # A reduction-free local producer has depth one for every size.
         return self.base.term
 
     @property
@@ -323,7 +351,7 @@ class RecursiveSupplyCertificate:
 
 def analyze_recursive_supply(program: Program, *, dimensions=None, statements=None,
                              expand_imports: bool = True) -> RecursiveSupplyCertificate:
-    """Derive recursive supply caps for arbitrary-depth coordinate product forests.
+    """Derive recursive supply caps for arbitrary-depth half-covered coordinate product forests.
 
     Count only selected statements. By default expand upstream intermediate
     producers (even outside the group) into an incidence-forest support.
@@ -331,7 +359,7 @@ def analyze_recursive_supply(program: Program, *, dimensions=None, statements=No
     own work or marking their roots. With expand_imports=False, external
     intermediate roots instead charge once under a compute-once premise.
     Select one completed causal lineage per counted intermediate address. For
-    T=AB with depth J, write E_T for an upper bound on sqrt(|L_T|),
+    a tensor product T with full reduction depth J, write E_T for an upper bound on sqrt(|L_T|),
     the number of fully local completed addresses. If a_A, a_B are
     the charged face cardinalities, full rows and columns give
 
@@ -368,10 +396,10 @@ def analyze_recursive_supply(program: Program, *, dimensions=None, statements=No
                     cap = FaceSumWorkCap(tuple((dict(powers)["u"], c) for powers,c in polynomial.terms))
                     classes.append(RecursiveSupplyClass(name, local, cap))
         if name in program.intermediates:
-            axis = statement.reduction
-            factor = Polynomial.monomial(coefficient=Fraction(1, program.extents[axis]))
+            axes = statement.reduction
+            factor = Polynomial.monomial(coefficient=Fraction(1, prod(program.extents[a] for a in axes)))
             for n in factors:
                 factor *= u + expansions.get(n, zero)
             expansions[name] = factor
-            availability.append(LocalAvailability(name, factors, symbols[axis], factor))
+            availability.append(LocalAvailability(name, factors, tuple(symbols[a] for a in axes), factor))
     return RecursiveSupplyCertificate(base, tuple(availability), tuple(classes), support, expand_imports)

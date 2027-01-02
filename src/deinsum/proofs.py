@@ -212,8 +212,9 @@ def analyze_certified(program: Program | RepeatedAssignments | OrderedProgram, c
                                statements=members, expand_imports=expand)
             if recursive is not None:
                 offer(method, work, recursive.finite_bound(capacity), recursive,
-                      recursive.bulk_term, "fixed forest, expanded producer depths >> sqrt(S), "
-                      "W >> S**(3/2), marking correction o(W/sqrt(S))", statements=members)
+                      recursive.bulk_term, ("fixed forest, expanded producer depths >> sqrt(S), "
+                      "W >> S**(3/2), marking correction o(W/sqrt(S))" if recursive.bulk_term is not None
+                      else "finite cap only: a reduction-free producer cannot satisfy the long-depth regime"), statements=members)
 
     if infeasible is None and capacity:
         if len(names) == 1:

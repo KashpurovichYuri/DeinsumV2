@@ -31,7 +31,7 @@ class ProofSelectionTests(unittest.TestCase):
         for repeat,expected in ((True,1551),(False,2498)):
             selected = analyze_certified(p,8,recomputation=repeat,all_groups=True)
             legacy = analyze_io(p,8,recomputation=repeat)
-            self.assertEqual(selected.lower_bound,expected)
+            self.assertEqual(selected.lower_bound,expected if repeat else 2876)
             self.assertEqual(legacy.lower_bound,expected)
             group = [c.count for c in selected.candidates if c.method=="group cover"]
             self.assertEqual(group,[count for proof in legacy.certificate.groups for count in proof.counts])
@@ -42,8 +42,8 @@ class ProofSelectionTests(unittest.TestCase):
 
     def test_connected_subgroup_proofs_preserve_external_import_scope(self):
         p = three_mm(8,8,8,8,8)
-        p = Program(p.extents, (
-            Statement(Access("A","ik"),Access("B","ik"),Access("X","ik"),""),
+        p = Program(dict(p.extents,z=1), (
+            Statement(Access("A","ikz"),Access("B","ik"),Access("X","ik"),"z"),
             p.statement("Y"),p.statement("C")),p.outputs)
         default = analyze_certified(p,8)
         repeated = analyze_certified(p,8,all_groups=True)

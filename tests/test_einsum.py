@@ -45,7 +45,7 @@ class EinsumTests(unittest.TestCase):
             actual = d.analyze(8,all_groups=True,recomputation=repeats)
             expected = analyze_certified(control,8,all_groups=True,recomputation=repeats)
             self.assertEqual(actual.lower_bound,expected.lower_bound)
-            self.assertEqual(actual.lower_bound,197 if repeats else 245)
+            self.assertEqual(actual.lower_bound,197 if repeats else 385)
 
     def test_refusals_and_optional_path(self):
         for expr, sizes in (("ii,j->ij",dict(i=2,j=2)),("...i,i->",dict(i=2)),

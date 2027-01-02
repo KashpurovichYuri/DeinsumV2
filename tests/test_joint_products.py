@@ -3,6 +3,7 @@
 from dataclasses import replace
 from itertools import combinations
 from fractions import Fraction
+from math import prod
 import unittest
 
 from deinsum import (
@@ -222,7 +223,7 @@ def recursive_phase_evidence(p, trace, capacity, budget, certificate):
             st = p.statement(name)
             a,b = (len({w for w in charged if w.array==f.name} |
                        local_addresses.get(f.name,set())) for f in st.operands)
-            assert len(addresses)*p.extents[st.reduction]**2<=a*b
+            assert len(addresses)*prod(p.extents[a] for a in st.reduction)**2<=a*b
         for key, points in buckets.items():
             assert len(points)<=caps[key].floor(budget), (key,len(points),caps[key].floor(budget))
             if points:
@@ -428,8 +429,8 @@ class JointProductsTests(unittest.TestCase):
     def test_import_support_refuses_nonproducts_and_cycles(self):
         p = three_mm(2,2,2,2,2)
         _, y, c = p.statements.values()
-        nonproduct = Program(p.extents, (
-            Statement(Access("A","ik"),Access("B","ik"),Access("X","ik"),""),
+        nonproduct = Program(dict(p.extents,z=1), (
+            Statement(Access("A","ikz"),Access("B","ik"),Access("X","ik"),"z"),
             y,c),p.outputs)
         cyclic = Program(p.extents, (p.statement("X"),
             Statement(Access("X","ik"),Access("A","kl"),Access("Y","il"),"k"), c),p.outputs)
@@ -464,9 +465,40 @@ class JointProductsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"forest"):
             analyze_recursive_supply(cyclic)
 
+    def test_mixed_rank_and_batched_outer_product_phase_audit(self):
+        from deinsum import declare_einsum
+        declarations = (
+            declare_einsum("abuv,uvcd,cdef->abef",dict(a=2,b=2,u=2,v=3,c=2,d=2,e=2,f=2)).program,
+            declare_einsum("ijk,ja,ka,al->il",dict(i=2,j=2,k=2,a=2,l=2),
+                           path=((1,2),(0,2),(1,0))).program,
+        )
+        for p in declarations:
+            proof = analyze_recursive_supply(p)
+            shallow = analyze_joint_supply(p) if len(p.statements)==2 else None
+            if shallow is not None:
+                self.assertEqual(proof.availability[0].depth_symbols,("u","v"))
+                self.assertEqual(proof.availability[0].expansion.terms[0][1],Fraction(1,6))
+                self.assertEqual(shallow.classes[1].specialize(shallow.values).floor(24),6)
+                self.assertIsNotNone(proof.bulk_term)
+            else:
+                self.assertEqual(proof.base.bundles[0],("j","k","","a"))
+                self.assertIsNone(proof.bulk_term)
+            for ops,repeats in ((tuple(recursive_trace(p)),True),
+                                (tuple(emit_moves_for_grouped_updates(p,[(pt,) for n in p.statements for pt in p.points(n)])),False)):
+                run = replay(p,None,p.total_words,ops,recomputation=repeats)
+                for x in (run.peak+1,2*run.peak,3*run.peak):
+                    work,phases,_,marks = recursive_phase_evidence(p,ops,run.peak,x,proof)
+                    self.assertEqual(work,p.work)
+                    bound=proof.finite_bound(run.peak,budget=x)
+                    self.assertLessEqual(bound.full_phases,phases)
+                    self.assertLessEqual(bound.value,run.traffic)
+                self.assertLessEqual(proof.finite_bound(run.peak).value,run.traffic)
+
     def test_refuse_other_graphs_and_forged_certificate(self):
+        # Reduction axis j appears in only one access, so half weights do not cover it.
+        p = Program(dict(i=2,j=2),(Statement(Access("A","ij"),Access("B","i"),Access("C","i"),"j"),),("C",))
         with self.assertRaisesRegex(ValueError,"not a fresh"):
-            analyze_joint_products(fusion(2,2,2))
+            analyze_joint_products(p)
         q = analyze_joint_products(two_mm(3,4,5,6))
         with self.assertRaisesRegex(ValueError,"disagrees"):
             replace(q,shared=()).finite_bound(8)
