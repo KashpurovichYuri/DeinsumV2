@@ -4,12 +4,11 @@ import unittest
 from unittest.mock import patch
 
 from deinsum import (
-    OrderedProgram, Point, VertexMove, analyze_vertex_projections,
+    OrderedProgram, Point, VertexMove, Word, analyze_vertex_projections,
     compile_versions, gemm, lift_physical_trace, ordered_cholesky,
     ordered_lu, replay_vertices, scaled_gemm, trace_ordered,
 )
 from deinsum.covers import MonomialWorkCap
-from test_ordered_projections import word_at
 
 
 class VertexProjectionTests(unittest.TestCase):
@@ -79,3 +78,7 @@ class VertexProjectionTests(unittest.TestCase):
                     audit()
                     for b in proof.finite_bounds(s,budget=budget,exact_compulsory=True):
                         self.assertLessEqual(b.value,run.traffic)
+
+
+def word_at(program,point,access):
+    return Word(access.name,tuple(point.indices[program.axes[point.statement].index(a)] for a in access.axes))

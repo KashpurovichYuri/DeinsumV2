@@ -7,10 +7,13 @@ can stream, cut, reduce or ignore these hints.
 
 from dataclasses import dataclass
 
-from ._phase_algebra import PowerProduct
+from ._phase_algebra import PowerProduct, continuous_intensity, monomial_cap
+from ._group_proofs import GroupCertificate
 from .model import Program
+from .ordered import OrderedProgram
 from .proofs import ProofCandidate, ProofSelection
-from .symbolic import SymbolicReport
+from .symbolic import SymbolicReport, _box
+from .vertex_projections import VertexProjectionCertificate
 
 
 @dataclass(frozen=True)
@@ -55,8 +58,10 @@ def propose_tile_seeds(selection: ProofSelection) -> tuple[TileSeed, ...]:
 
     Inspect all applicable candidates, not merely the selected strongest
     finite count. Skip proof rules without an explicit equality shape.
-    This first adapter recognizes single-statement symbolic boxes; empty
-    results mean no supported seed, not scheduling infeasibility.
+    Recognize explicit symbolic boxes and certified single-statement
+    covers in a group or ordered report. Only unruled coordinate boxes
+    with distinct storage roles are eligible. Empty results mean no
+    supported seed, not scheduling infeasibility.
 
     >>> from deinsum import analyze_certified, gemm
     >>> seed, = propose_tile_seeds(analyze_certified(gemm(8, 8, 3), 16))
@@ -65,19 +70,45 @@ def propose_tile_seeds(selection: ProofSelection) -> tuple[TileSeed, ...]:
     >>> seed.free_sides, seed.reduction_axes
     ((('i', 4), ('j', 4)), ('k',))
     """
-    if not isinstance(selection.program, Program) or selection.capacity < 1:
+    if not isinstance(selection.program, (Program,OrderedProgram)) or selection.capacity < 1:
         return ()
     program = selection.program
-    seeds = []
+    seeds,seen = [],set()
     for candidate in selection.applicable:
         proof = candidate.proof
-        if not isinstance(proof, SymbolicReport) or not proof.tile:
+        if len(candidate.statements)!=1:
             continue
         name, = candidate.statements
-        if proof.program != program or candidate.count.capacity != selection.capacity:
-            raise ValueError("tile source belongs to a different declaration or capacity")
+        statement = program.statement(name)
+        if candidate.count.capacity != selection.capacity:
+            raise ValueError("tile source belongs to a different capacity")
+        if isinstance(proof,SymbolicReport):
+            if proof.program != program:
+                raise ValueError("tile source belongs to a different declaration")
+            tile = proof.tile
+        elif ((isinstance(proof,GroupCertificate) and candidate.method=="group cover")
+              or (isinstance(proof,VertexProjectionCertificate) and
+                  candidate.witness.kind=="address union")):
+            if isinstance(proof,VertexProjectionCertificate) and proof.program!=program:
+                raise ValueError("tile source belongs to a different declaration")
+            cover = candidate.count.cover
+            accesses = proof.roles if isinstance(proof,VertexProjectionCertificate) else statement.accesses
+            if (cover is None or statement.bounds or any(a.has_offsets for a in accesses)
+                    or len({a.name for a in accesses})!=len(accesses)):
+                continue
+            factor,_ = continuous_intensity(monomial_cap(cover.weights,"X"))
+            tile = _box(cover,accesses,program.axes[name],factor)
+        else:
+            continue
+        if not tile:
+            continue
         sides = tuple((a,_clipped_floor(length,selection.capacity,program.extents[a]))
-                      for a,length in proof.tile)
-        seeds.append(TileSeed(candidate,sides,tuple(program.statement(name).reduction),
-                              proof.extent_violations(selection.capacity)))
+                      for a,length in tile)
+        outside = tuple(a for a,length in tile
+                        for power,degree in (length.raised({"S":selection.capacity}),)
+                        if not 1<=power<=program.extents[a]**degree)
+        key = (name,sides,outside)
+        if key not in seen:
+            seen.add(key)
+            seeds.append(TileSeed(candidate,sides,tuple(statement.reduction),outside))
     return tuple(seeds)
