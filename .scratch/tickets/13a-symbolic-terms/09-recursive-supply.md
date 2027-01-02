@@ -14,7 +14,7 @@
   including in counted intermediate producers. Bound their available
   address sets recursively in declaration order; final output roots
   remain charged. Derive depth-dependent caps, not kernel constants.
-- Keep the sharper shallow mixed-supply rule; offer an explicit generic
+- Preserve the existing shallow mixed-supply rule and recover its caps exactly; offer an explicit generic
   certificate and compare only within scope. No wider vertex replay,
   arbitrary rank, incidence-cycle or in-place proof is implied.
 - Floor a polynomial envelope as a whole, not its individual monomials.
@@ -26,3 +26,12 @@
 References: [short paths](../../../papers/notes/joint-products.md),
 [mixed supply](../../../papers/notes/joint-mixed-supply.md),
 [architecture](../../../papers/notes/architecture-validation.md).
+
+## Evidence
+
+Implemented: [recursive proof](../../../papers/notes/recursive-supply.md)
+with exact class flooring and declaration checks. The prior 2MM and
+3MM fork finite caps agree; left-associated 3MM, longer chains, nested
+forks and fan-out now have native recomputation proofs. Next: typed
+selection and SDG subgraph extraction, including cyclic incidence
+and mixed-rank controls.

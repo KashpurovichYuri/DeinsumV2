@@ -11,7 +11,7 @@ chemistry-specific work. No wholesale package rewrite is warranted.
 | Declaration and versions | `model.py`, `_domain_rules.py`, `_domain_count.py`, `_domain_image.py`, `graphs.py` | Shared ordered/affine/version representation; keep exact domain cardinality and explicit refusal, not a new Program per kernel |
 | Mathematical proof rules | `covers.py`, `projections.py`, `symbolic.py`, `extents.py`, `version_projections.py`, `space_time.py`, `joint_products.py` | Derive candidate certificates from structural premises; generalize the affine and joint graph cases |
 | Algebra and optimization | `_phase_algebra.py`, `solvers.py`, `bounds.py` | One exact cap/intensity and phase-count algebra; proposals through solver seam, certified independently |
-| Proof selection | `analyze.py` and specialized certificate APIs | One typed proof/result contract for scope, work, cap/envelope, finite corrections, provenance and unsupported reason; select only certificates valid under caller contract |
+| Proof selection | `proofs.py`, `_group_proofs.py`, legacy `analyze.py` | Typed proof/result contract implemented for native candidates; next extract sound SDG subgraphs and eventually unify legacy presentation |
 | Construction and execution | `schedules.py`, `replay.py`, `sweep_replay.py`, `exact.py` | Independent legality/peak/cost check; separate search family and proven optimum |
 | Presentation and experiments | Report text, CLI, notes, kernel constructors, upstream harness | Render structured results, not reinterpret proofs; separate reproduction of the pin |
 
@@ -32,7 +32,7 @@ than importing helpers from the single-fresh-statement analyzer.
 Preserve public imports and fix root/exponent denominator handling.
 No proof coverage changes from that refactor.
 
-Next **spec before implementation**:
+Next **spec before implementation** (items 1–2 now have a proof-only implementation; see [selection](proof-selection.md). The existing report remains unchanged):
 
 1. Define a common typed candidate/certificate result (with explicit
    contract and distinct reasons for unsupported or infeasible).
@@ -45,7 +45,7 @@ Next **spec before implementation**:
    not a monomial coefficient; the common result must preserve it.
    The current APIs remain compatibility wrappers until equivalence
    is tested. Keep finite proof selection separate from schedule search.
-3. Use SDG candidate groups and supply classes to handle reducing
+3. Extend SDG candidate groups and supply classes (the [product forest](recursive-supply.md) now handles recursive matrix-product supply) to handle reducing
    intermediates, mixed loaded/made values and recomputation. Derive
    bounds that cover all relevant splits of a common budget. No
    artificial creation mark may be globally subtracted once if an
@@ -101,6 +101,15 @@ refactor (no schedule search changes); the current extended tier has
 not been rerun as a separate run. Full and extended runs remain
 required before a release or a change to schedule search/selection.
 Use `--count` to inspect selected cases without executing them.
+
+After recursive supply and proof-only selection, the fast tier ran
+655 cases in 69.767 s, all passing; discovery still selected seven
+extended cases. The final full suite has not been rerun as a whole.
+The symbolic Table 2 comparison retained eight algebraic matches on
+declared models, two known weaker bounds and zero unexpected
+differences. The count increase comes from independent lineage and
+radical-rounding checks, selection/refusal cases and executable
+examples, not copies of each kernel coefficient.
 
 An old 50 ms test occasionally failed despite correct work counts.
 It now checks huge domains against independent closed forms and

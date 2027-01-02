@@ -1,5 +1,7 @@
 # A6/A8: one joint phase cap for short matrix-product paths
 
+**Follow-up:** [recursive supply](recursive-supply.md) generalizes the shared cap to incidence forests and removes the native compute-once premise with extra local classes. The original short-path argument is retained below.
+
 Unlike adding per-statement lower bounds, or giving every member the
 full phase budget, the following uses the union of all charged tensor
 addresses. It is a specialized joint proof in the native ordered
@@ -62,7 +64,7 @@ certificate may not be selected under a rule permitting intermediate
 recomputation. Existing analyze_io group selection is unchanged. For a shallow 2MM or
 3MM fork, [the mixed-supply extension](joint-mixed-supply.md) removes
 the compute-once premise using selected lineages and depth-dependent caps;
-it does not extend that proof to the left-associated chain.
+it does not by itself extend that proof to the left-associated chain; the recursive follow-up does.
 
 Tests enumerate arbitrary small phase subsets, check the projected
 word unions in independently replayed legal traces, check finite

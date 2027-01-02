@@ -79,14 +79,14 @@ The first command compares **21 declarations**, including variants and auxiliary
 |---|---|---|
 | GEMM | `gemm(rows, cols, depth)` | Fresh output, unit product coefficient, ordered reduction. The PDF prints `2N²/√S`. The derivation and the [DaCe record](repro/upstream-soap/observed/gemm-open/summary.md) give `2N³/√S` for square matrices. |
 | 2MM | `two_mm(i, j, k, l)` | A [native joint proof](papers/notes/joint-products.md) derives `4N³/√S` at equal sizes under compute-once and under [shallow mixed supply](papers/notes/joint-mixed-supply.md) with native intermediate recomputation in the long-reduction regime; full vertex-level replay remains open. |
-| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. The joint compute-once proof gives `6N³/√S` for both; mixed supply preserves that bulk coefficient for the fork only. |
+| 3MM | `polybench_three_mm(i, j, k, l, m)`, `three_mm(...)` | The source graph forms two independent products before the last one. The legacy left chain is a separate control; equal dimensions hide the difference. The joint compute-once proof gives `6N³/√S` for both; the [recursive supply proof](papers/notes/recursive-supply.md) preserves that bulk coefficient for both under native intermediate recomputation. |
 | SYRK | `syrk(m, n)`, `triangular_syrk(m, n)` | The square has a phase count. The dedicated projection proof gives the weaker term `MN²/√(2S)` for the in-place triangle. |
 | SYMM | `symm(m, n)` | The dense control uses all of `A`. PolyBench reads one triangle and updates several outputs per loop nest. |
 | TRMM | `trmm(m, n)` | A fresh triangular sum with `k ≤ i`. The pinned in-place nest reads future rows of `B` and is outside the current version rule. |
 | LU | `lu(n)` | Trailing updates only. The projection certificate derives `2N³/(3√S)`. No pivot operations or divisions. |
 | Cholesky | `cholesky(n)` | Off-diagonal dot products with `k < j < i`. The projection certificate gives `N³/(3√(2S))`. No division, diagonal reduction or square root. |
 
-The older finite group report still withholds the new dedicated version and joint proofs. Use the explicit certificate APIs below; they do not silently alter the default execution scope. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
+The older finite group report still withholds the new dedicated version and joint proofs. Use the proof-only `analyze_certified` selector or the explicit certificate APIs below; they do not silently alter the default execution scope. The [pinned PolyBench/C sources](repro/polybench/README.md) define the loop nests. The paper's Example 1 and the fixed-tap filters test the model separately.
 
 ## Derive a symbolic statement
 
@@ -126,7 +126,7 @@ are reduced source declarations. See the [capability matrix](papers/notes/capabi
 
 ### Certify in-place and joint phases
 
-For in-place versions and two or three linked products, use the dedicated
+For in-place versions and matrix-product forests, use the dedicated
 certificates (the default `analyze_io` interface remains unchanged):
 
 ```python
@@ -158,10 +158,57 @@ The [recomputation contracts](papers/notes/recomputation-contracts.md)
 note distinguishes native intermediate restart from repeated
 vertices of a final array and records the 2020 LU derivation.
 
+### Certify recursive supply on product forests
+
+A reducing intermediate may itself consume a local intermediate.
+Use the shared incidence-forest rule to derive all such local supply
+classes and their exact finite budget:
+
+```python
+from deinsum import analyze_recursive_supply, three_mm
+
+p = three_mm(8, 8, 8, 8, 8)
+proof = analyze_recursive_supply(p, dimensions=dict.fromkeys(p.extents, "N"))
+assert str(proof.bulk_term) == "(6*N^3)*S^(-1/2)"
+assert proof.finite_bound(8).value == 722
+assert proof.finite_bound(8).scope.covers(frozenset(p.intermediates))
+```
+
+The [recursive proof](papers/notes/recursive-supply.md) covers chains,
+forks, fan-out and shared immutable inputs whenever the bipartite
+statement/storage incidence graph is a forest. Finite coefficients
+are derived from reduction depths; the bulk term additionally
+requires long reductions and sufficient work. Incidence cycles,
+mixed ranks and multiwriter versions require separate proofs.
+
 The [version proof](papers/notes/version-projections.md) checks finalization
 and overlapping role unions. The [joint proof](papers/notes/joint-products.md)
 counts all updates at one shared phase budget under compute-once, without
 summing overlapping I/O bounds.
+
+### Select certified finite bounds
+
+Use the proof-only entry point to select the strongest applicable
+finite candidate at the requested capacity. It keeps unsupported
+rules, scope rejections and original witnesses inspectable without
+running schedule search.
+
+```python
+from deinsum import analyze_certified, three_mm
+
+p = three_mm(8, 8, 8, 8, 8)
+mixed = analyze_certified(p, 8)
+strict = analyze_certified(p, 8, recomputation=False)
+assert (mixed.lower_bound, mixed.selected.method) == (722, "recursive supply")
+assert (strict.lower_bound, strict.selected.method) == (994, "joint compute-once")
+```
+
+The [selection contract](papers/notes/proof-selection.md) also adapts
+legacy covers, extent and version proofs, and strict physical sweeps.
+Pass `all_groups=True` to enumerate every existing connected SDG
+group; the whole-forest rule does not need that combinatorial search.
+The original `analyze_io` continues to offer its existing reference
+and schedule families.
 
 ## Derive extent-aware bounds
 

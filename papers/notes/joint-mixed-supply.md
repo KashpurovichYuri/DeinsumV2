@@ -4,6 +4,8 @@
 native recomputation rule for shallow coordinate matrix products
 (2MM and PolyBench's 3MM fork). Not general SOAP Theorem 1, not a
 lower bound for arbitrary programs, not an attaining schedule.
+**Follow-up:** [recursive supply](recursive-supply.md) extends these caps to incidence forests, including deeper chains. This note retains the original shallow proof and API.
+
 The native rule still protects final outputs and fixes each reduction
 order. See [strict predecessor](joint-products.md) and
 [recomputation contracts and LU](recomputation-contracts.md).
