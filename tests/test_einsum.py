@@ -2,7 +2,8 @@
 
 import importlib.util
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 from deinsum import declare_einsum, replay, trace_in_statement_order
 
@@ -43,5 +44,14 @@ class EinsumTests(unittest.TestCase):
             d = declare_einsum("ij,jk,kl->il",dict(i=2,j=3,k=4,l=5),path="optimal")
             self.assertEqual(d.path_source,"opt_einsum optimal")
             self.assertEqual(len(d.path),2)
+        proposer = Mock(return_value=([(1,2),(0,1)],None))
+        with patch.dict("sys.modules",{"opt_einsum":SimpleNamespace(contract_path=proposer)}):
+            d = declare_einsum("ij,jk,kl->il",dict(i=2,j=3,k=4,l=5),path="optimal")
+            self.assertEqual(d.path,((1,2),(0,1)))
+            self.assertEqual(d.path_source,"opt_einsum optimal")
+        proposer.assert_called_once_with("ij,jk,kl->il",(2,3),(3,4),(4,5),shapes=True,optimize="optimal")
+        with patch.dict("sys.modules",{"opt_einsum":None}):
+            with self.assertRaisesRegex(ImportError,"opt_einsum"):
+                declare_einsum("i,i->",dict(i=3),path="optimal")
         d = declare_einsum("i,i->",dict(i=3))
         self.assertEqual(d.program.work,3)
