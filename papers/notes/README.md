@@ -31,6 +31,7 @@ because other notes, tests, the README and external links refer to them.
 | [Recursive supply](recursive-supply.md) | General incidence-forest cap and exact depth-dependent local classes under native recomputation |
 | [Proof selection](proof-selection.md) | Unified native proof-only finite selection and explicit structural refusals |
 | [Recomputation contracts and LU](recomputation-contracts.md) | Version-level scope, fixed-CDAG SYRK, separate 2020 LU reference and open full factorization |
+| [Tile and schedule architecture](tiling-architecture.md) | Proof-to-geometry-to-plan boundary, inner vs outer tiles and independent replay |
 
 ## 3. Paper controls and numerical evidence
 

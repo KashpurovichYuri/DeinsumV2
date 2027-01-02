@@ -180,6 +180,11 @@ statement/storage incidence graph is a forest. Finite coefficients
 are derived from reduction depths; the bulk term additionally
 requires long reductions and sufficient work. Incidence cycles,
 mixed ranks and multiwriter versions require separate proofs.
+The same certificates can count only selected statements of the
+original SDG, retaining original exports, inputs and compulsory
+traffic. For example, `analyze_recursive_supply(p, statements=("Y","C"))`
+expands external intermediate producers without counting their work;
+`expand_imports=False` instead requires those imports made once.
 
 The [version proof](papers/notes/version-projections.md) checks finalization
 and overlapping role unions. The [joint proof](papers/notes/joint-products.md)
@@ -206,9 +211,32 @@ assert (strict.lower_bound, strict.selected.method) == (994, "joint compute-once
 The [selection contract](papers/notes/proof-selection.md) also adapts
 legacy covers, extent and version proofs, and strict physical sweeps.
 Pass `all_groups=True` to enumerate every existing connected SDG
-group; the whole-forest rule does not need that combinatorial search.
+group and try proper product subgroups with expanded or protected
+imports; the whole-forest rule does not need that combinatorial search.
 The original `analyze_io` continues to offer its existing reference
 and schedule families.
+
+### Propose tile geometry independently of schedules
+
+The continuous phase equality box is not a fast-memory tile.
+The geometry adapter specializes available certified boxes without
+constructing an order, testing peak or changing the lower bound:
+
+```python
+from deinsum import analyze_certified, gemm, propose_tile_seeds
+
+analysis = analyze_certified(gemm(8, 8, 3), 16)
+seed, = propose_tile_seeds(analysis)
+assert seed.sides == (("i", 4), ("j", 4), ("k", 3))
+assert seed.extent_adjustments == ("k",)
+```
+
+The [tiling architecture](papers/notes/tiling-architecture.md) explains
+how physical tile policies and order lowering will consume seeds, how
+independent replay checks legal capacity and traffic, and why the
+distributed outer domain belongs to a separate decomposition stage.
+The existing schedule families remain available; the adapter does
+not yet construct physical tiles for all proof families.
 
 ## Derive extent-aware bounds
 

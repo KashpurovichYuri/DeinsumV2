@@ -33,3 +33,24 @@
 
 See [recursive supply](../../../papers/notes/recursive-supply.md)
 and [proof selection](../../../papers/notes/proof-selection.md).
+
+## Implementation and remaining work
+
+- Original-program StatementGroup and strict/recursive subgroup certificates.
+- Connected subgroup proof selection (opt-in) and legacy mutable-read and
+  supply-map refusals. No arbitrary SDG accounting or multiwriter proof.
+- The [tiling architecture](../../../papers/notes/tiling-architecture.md)
+  specifies the B1–B3 interfaces; `propose_tile_seeds` is the implemented
+  single-statement geometry adapter, not a physical schedule planner.
+
+Validation: `python -m unittest tests.test_graphs tests.test_joint_products
+tests.test_proofs tests.test_tiling` (run with package installed).
+The whole-program audit tests use actual checkpoints, repeated producer
+lineages, imported boundaries with and without a compute-once premise,
+and exported fan-out. Validation on this change: fast tier 665 passed, focused graph/joint/selector/
+tile/README checks 40 passed, and the Table 2 symbolic comparison gave
+8 algebraic matches, 2 known weaker bounds and zero unexpected
+differences. The full extended tier was not rerun; no schedule-search
+algorithms changed. Next: [ordered writers](12-ordered-writers.md)
+and exact LU and Cholesky declarations, then extend the proof and
+tile-policy families.
