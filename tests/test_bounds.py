@@ -360,6 +360,33 @@ class PhaseCountTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HalfPowerWorkCap(((3,0.5),))
 
+    def test_face_sum_uses_exact_radicals_and_integer_boundaries(self):
+        from deinsum.covers import FaceSumWorkCap
+        # Exact but non-dyadic summands 1/3 and 2/3 at X=4.
+        exact = FaceSumWorkCap(((2, Fraction(1,6)), (4, Fraction(2,3))))
+        self.assertEqual(exact.floor(4), 1)
+        cap = FaceSumWorkCap(((4, Fraction(1,3)), (5, Fraction(1,6)), (7,Fraction(1,8))))
+        # Independent high precision evaluation on these small budgets.
+        from decimal import Decimal, localcontext
+        with localcontext() as ctx:
+            ctx.prec = 80
+            for x in range(1,101):
+                expected = sum(Decimal(c.numerator)/c.denominator *
+                               (Decimal(x)/d)**(Decimal(d)/2) for d,c in cap.terms)
+                self.assertEqual(cap.floor(x), int(expected))
+        base = WorkCap.from_weights((Fraction(1,2),)*3)
+        for capacity in (3,8,13):
+            for work in (30,300,3000):
+                terms = {}
+                for x in range(capacity+1,2000):
+                    size = base.floor(x)+cap.floor(x)
+                    if size:
+                        terms[x] = (x-capacity)*((work-1)//size)
+                    if size >= work:
+                        break
+                count = phase_bound(capacity,work,(base,cap))
+                self.assertEqual(count.term,max(terms.values()))
+
     def test_a_count_with_artificial_charges_must_name_a_justified_marking_rule(self):
         # Either protect all executions or name the selected-lineage proof.
         linear = WorkCap.from_weights((Fraction(1, 2), Fraction(1, 2)))

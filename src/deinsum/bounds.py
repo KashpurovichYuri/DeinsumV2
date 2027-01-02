@@ -6,7 +6,7 @@ from fractions import Fraction
 from itertools import product
 from math import ceil, prod
 
-from .covers import Cover, HalfPowerWorkCap, MonomialWorkCap, WorkCap, cover_family, tensor_weights, uncovered_axes
+from .covers import Cover, FaceSumWorkCap, HalfPowerWorkCap, MonomialWorkCap, WorkCap, cover_family, tensor_weights, uncovered_axes
 from .model import Access, Move, Point, Program, Statement, Word
 
 # A cover weights the three projections of a statement equally; the standalone three-projection count takes it.
@@ -196,7 +196,7 @@ class PhaseBound:
 
 
 def phase_bound(
-    capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap | HalfPowerWorkCap], *, artificial: int = 0, floor: int = 0,
+    capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap | HalfPowerWorkCap | FaceSumWorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
     covers: tuple[Cover, ...] = (), classes: Sequence[tuple[Sequence[Access], Cover, Sequence[tuple[str, str]]]] = (),
     lineage_marks: tuple[str, ...] = (),
@@ -275,7 +275,7 @@ def phase_bound(
     # Grouped half-power caps must be rounded as one class. Flatten only
     # the continuous envelope, never the integer work count.
     monomials = tuple(m for limit in caps
-                      for m in (limit.monomials if isinstance(limit, HalfPowerWorkCap) else (limit,)))
+                      for m in (limit.monomials if isinstance(limit, (HalfPowerWorkCap, FaceSumWorkCap)) else (limit,)))
     if all(limit.exponent == 1 for limit in monomials):
         return certify(_linear(capacity, work, artificial, monomials, cap, at))
     x = capacity + 1

@@ -222,6 +222,58 @@ class HalfPowerWorkCap:
         return (int(a*den) + isqrt(int(b*den)**2 * budget)) // den
 
 
+@dataclass(frozen=True)
+class FaceSumWorkCap:
+    """Sum caps c*(X/d)**(d/2) for charged, distinct-face expansions.
+
+    Terms of the same number d of faces have one rational multiplier.
+    Keep the AM–GM radicals exact even when different degrees occur in
+    one integer work class. A positive sum of rational square roots is
+    rational only when every summand is rational (independence of
+    distinct square-free radicals over the rationals). Therefore the
+    interval floor test terminates even at integer boundaries.
+
+    >>> cap = FaceSumWorkCap(((4, Fraction(1, 3)), (5, Fraction(1, 6))))
+    >>> cap.floor(16)
+    8
+    """
+    terms: tuple[tuple[int, Fraction], ...]
+
+    def __post_init__(self):
+        """Normalize the positive degree/multiplier pairs."""
+        object.__setattr__(self, "terms", HalfPowerWorkCap(self.terms).terms)
+
+    @property
+    def monomials(self) -> tuple[MonomialWorkCap, ...]:
+        """Expose the exact monomials for the continuous envelope."""
+        return tuple(MonomialWorkCap(c*c / d**d, 2, Fraction(d, 2)) for d,c in self.terms)
+
+    def floor(self, budget: int) -> int:
+        """Refine certified square-root intervals to the exact integer floor."""
+        if type(budget) is not int or budget < 0:
+            raise ValueError("the budget is a nonnegative integer")
+        rational, radicands = Fraction(0), []
+        for cap in self.monomials:
+            r = cap._raised(budget)
+            n, d = isqrt(r.numerator), isqrt(r.denominator)
+            if n*n == r.numerator and d*d == r.denominator:
+                rational += Fraction(n, d)
+            else:
+                radicands.append(r)
+        # Include the rational part exactly, even if its denominator
+        # is not a power of two and several contributions sum to an integer.
+        scale = rational.denominator
+        uncertainty = len(radicands)
+        while True:
+            lower = int(rational*scale)
+            for r in radicands:
+                lower += isqrt(r.numerator * scale**2 // r.denominator)
+            if not uncertainty or lower//scale == (lower+uncertainty-1)//scale:
+                return lower//scale
+            scale <<= 16
+
+
+
 def rational_power(rational: Fraction, exponent: Fraction) -> tuple[Fraction, Fraction]:
     """Enclose a rational power of a nonnegative rational between dyadic rationals of ``BITS`` places.
 
