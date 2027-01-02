@@ -22,6 +22,22 @@ def scaled_gemm(i: int, j: int, k: int, *, alpha=1, beta=1) -> OrderedProgram:
     },inputs=("A","B","C"),outputs=("C",))
 
 
+def scaled_syrk(m: int, n: int) -> OrderedProgram:
+    """Declare DaCe's triangular SYRK: beta scale, alpha product and ordered k.
+
+    Both scalar parameters are real input words (rank zero instead of
+    one-element arrays). Factor and accumulator storage match the source.
+    """
+    c = Access("C","ij")
+    return OrderedProgram(dict(i=n,j=n,k=m),{
+        "scale":Statement(output=c,operands=(c,Access("beta","")),reduction="",
+                          function=lambda x,b:x*b,order="ij",bounds={"j":(0,"i+1")}),
+        "product":Statement(output=c,operands=(Access("A","ik"),Access("A","jk"),Access("alpha",""),c),
+                            reduction="k",function=lambda a,b,alpha,x:x+alpha*a*b,
+                            order="ikj",bounds={"j":(0,"i+1")}),
+    },inputs=("A","C","alpha","beta"),outputs=("C",),dimension_aliases=dict(i="N",j="N",k="M"))
+
+
 def _divide(x, y):
     """Divide exactly for rational control inputs, refusing a zero pivot."""
     return Fraction(x)/Fraction(y)

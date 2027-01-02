@@ -8,7 +8,7 @@ declaration, not a general tiler or a claim about Cholesky. Run with
 from itertools import combinations, product
 from math import isqrt
 
-from deinsum import Move, Word, replay, triangular_syrk
+from deinsum import Move, Point, Word, replay, triangular_syrk, scaled_syrk
 
 
 def lines(q, dimension=2):
@@ -69,6 +69,36 @@ def counts(q, m, dimension=2):
     return q*(q+1)//2, m*(n*(n-1)//(q-1)+n), n*(n+1)//2, n*(n+1)//2
 
 
+def scaled_trace(q, m, dimension=2):
+    """Replay the source scaling pass and alpha/beta scalar input words."""
+    n = q**dimension
+    p, reduced = scaled_syrk(m,n), triangular_syrk(m,n)
+    beta,alpha=Word("beta",()),Word("alpha",())
+    yield Move("load",beta)
+    for i in range(n):
+        for j in range(i+1):
+            word=Word("C",(i,j))
+            yield Move("load",word)
+            yield Point("scale",(i,j))
+            yield Move("store",word)
+            yield Move("drop",word)
+    yield Move("drop",beta)
+    yield Move("load",alpha)
+    for op in trace(q,m,dimension):
+        if isinstance(op,Point):
+            coords=dict(zip(reduced.axes[op.statement],op.indices,strict=True))
+            yield Point("product",tuple(coords[a] for a in p.axes["product"]))
+        else:
+            yield op
+    yield Move("drop",alpha)
+
+
+def scaled_counts(q,m,dimension=2):
+    """Add the scaling pass and two scalar loads to the reduced witness."""
+    capacity,factors,loads,stores=counts(q,m,dimension)
+    return capacity+1,factors+2*loads+2,2*stores
+
+
 def main():
     """Compare finite witness traffic, the certified bound and the printed leading term."""
     from deinsum import analyze_projections
@@ -82,6 +112,9 @@ def main():
         assert lower <= result.traffic
         print(f"q={q}: N=M={n}, S={capacity}, lower={lower}, witness={result.traffic}, "
               f"witness/paper leading term={result.traffic*capacity**.5/n**3:.5f}")
+        full_capacity,reads,writes=scaled_counts(q,n)
+        print(f"  full scaling+scalar source witness: S={full_capacity}, Q={reads+writes}, "
+              f"Q/paper={((reads+writes)*full_capacity**.5/n**3):.5f}")
 
 
 if __name__ == "__main__":

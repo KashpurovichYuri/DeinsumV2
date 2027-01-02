@@ -117,7 +117,9 @@ def analyze_ordered_projections(program: OrderedProgram, statement: str, *,
                                 dimensions=None) -> OrderedProjectionCertificate:
     """Derive a final-factor role cap for one coordinate matrix product.
 
-    Require initial storage for all roles and every writer of that storage
+    Ignore scalar operands in the projection cover (their traffic is
+    still accounted for in the compulsory floor and replay). Require
+    initial storage for all counted roles and every writer of that storage
     to consume its own previous value. For each same-array factor, prove
     all overlapping writers precede the read, even outside the statement.
     Group factor images unless disjointness is proved. A monotone terminal
@@ -131,7 +133,8 @@ def analyze_ordered_projections(program: OrderedProgram, statement: str, *,
     if not isinstance(program,OrderedProgram):
         raise TypeError("expected an OrderedProgram")
     s = program.statement(statement)
-    factors = tuple(a for a in s.operands if a!=s.output)
+    # Ignoring scalar operands can only weaken a lower projection bound.
+    factors = tuple(a for a in s.operands if a!=s.output and a.axes)
     roles = (*factors,s.output)
     axes = tuple(program.axes[statement])
     if (not s.accumulates or len(factors)!=2 or len(axes)!=3 or len(s.reduction)!=1 or
