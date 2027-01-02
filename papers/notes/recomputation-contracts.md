@@ -107,10 +107,13 @@ derives the full-square W2 exactly, with role disjointness
 and protected chains; it has no S1 division or pivoting. Do not
 claim full LU reproduction from the matched cubic term.
 
-**Next milestone:** support multiple ordered writers of one
-physical address (including the interleaved S1/S2 stages) and a
-named vertex/ordered recomputation contract; then independently
-verify S1 access/reuse intensity, versions and both domains,
-and compare finite/asymptotic sequential and per-processor
-bounds separately. Cholesky should receive the analogous complete
-operator/version treatment. No RI-specific rule is needed.
+**Update (2027-01-02):** [ordered writers and full LU/Cholesky](ordered-writers.md)
+now provide the complete interleaved S1/S2 right-looking LU declaration,
+exact stage volumes, strict physical replay and a symbolic cross-writer
+terminal-factor proof reproducing the sequential leading S2 coefficient.
+The full right-looking Cholesky declaration retains the weaker constant.
+The previous reduced declarations above remain controls. **Next:**
+the [vertex-level recomputation contract](../../.scratch/tickets/13a-symbolic-terms/13-vertex-recomputation.md)
+and the S1 access/reuse intensity argument under repeated vertices;
+compare sequential and per-processor bounds separately. No RI-specific
+rule is needed.

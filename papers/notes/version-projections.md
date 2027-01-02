@@ -138,6 +138,8 @@ read; enumerate arbitrary small subsets and check role caps by
 integer powers; compare finite bounds and marked phases to independent
 native replay. The exact budget optimizer retains the finalization
 correction and compulsory floor. There is no claim of an optimal tile
-or schedule. The original multi-writer LU/Cholesky statements,
-general affine dependencies and non-injective §5.3 convolution
+or schedule. The [ordered-writer extension](ordered-writers.md) now checks
+terminal factor versions against all writers in the full right-looking
+LU/Cholesky declarations, under strict physical replay. General affine
+dependencies, arbitrary vertex repeats and non-injective §5.3 convolution
 projections remain separate tasks.

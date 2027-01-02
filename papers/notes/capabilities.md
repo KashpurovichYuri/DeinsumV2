@@ -8,16 +8,16 @@ checks cover 21 declarations, not 21 paper coefficients.
 
 | Feature | Certified result | Boundary of applicability |
 |---|---|---|
-| Declaration/ledger | Work, accessed words, ordered versions, initial/final identity; source fork vs chain | Reduced controls; multiple interleaved writers and omitted scalar operators open |
+| Declaration/ledger | Work, accessed words, ordered versions, initial/final identity; source fork vs chain | [OrderedProgram](ordered-writers.md) supports independent writer IDs, common outer prefix, diagonal accesses and finite source oracle; symbolic last-writer queries for general domains open |
 | Fresh symbolic product | Coordinate covers, exact domain polynomials, continuous cap and finite count | One fresh unshifted statement; no general affine or in-place proof in this API |
 | Extent envelope | Augmented exact rational vertex caps, comparisons and finite specialization | Supported finite cover family, not an exact arbitrary nonlinear tile optimizer |
 | 1D Jacobi | Two sweeps, fixed boundaries, arbitrary bulk phase cap, finite boundary/last-phase correction | 2NT/S is bulk leading term in S/N -> 0, NT >> S²; strict physical replay only; optimal temporal schedule open |
-| In-place factor roles | Final-version test, disjointness, marked finite proof; LU matches | Single accumulating statement, unshifted coordinate pairs, sufficient order test; full LU/Cholesky omitted operations open |
+| In-place factor roles | Final-version test, disjointness, marked finite proof; LU matches | Unshifted coordinate pairs and sufficient order test; full 2020 two-stage LU and right-looking Cholesky now supported by separate strict multiwriter proof; general affine finality and vertex repeats open |
 | Shared factor roles | Reflected strict half; weaker Cholesky and triangular SYRK | Separate [gap study](shared-factor-gap.md): Cholesky local panel only; SYRK whole-schedule asymptotic match of native lower/upper bounds. Source/contract reconciliation open |
 | Pair-affine image | Exact rectangular image and maximum fiber; bounds on arbitrary subsets | Not yet an Access; convolution phase cap not established |
 | Joint product forests | [Recursive supply](recursive-supply.md): common cap, recursive depth-dependent finite classes and 2W/sqrt(S) long-reduction term even with native intermediate recomputation | Fresh rectangular coordinate products, acyclic statement/storage incidence, explicit subgroup views; cycles, mixed ranks, vertex replay and general Theorem 1 open |
 | Proof selection | [analyze_certified](proof-selection.md): strongest applicable finite candidate, provenance, refusals and capacity witness | Native rules only, default singleton groups plus whole-declaration rules; connected subgroup forests on request, with expanded/protected imports; unsupported general group combinations |
-| Replay and tiles | [Separate tile seeds](tiling-architecture.md), independent finite scalar replay and existing schedule families | Seeds cover single-statement equality boxes; physical policy/lowering and general optimal schedules open |
+| Replay and tiles | [Separate tile seeds](tiling-architecture.md), independent finite scalar replay and existing schedule families | Seeds cover single-statement equality boxes; strict ordered-writer replay and reference lowering implemented separately, physical tile policies and general optimal schedules open |
 | Parallel Deinsum | Roadmap and pinned references | Grid ownership, collective traffic, redistribution, virtual ranks and MPI validation still ahead |
 
 ## Independent comparison
@@ -29,7 +29,11 @@ GEMM (corrected printed exponent), square SYRK, dense SYMM, fresh TRMM,
 Jacobi-1D, reduced LU and reduced 2MM/3MM with native recomputation in the long-reduction regime (also compute-once). The three
 transformed controls do not prove the source variants. It reports two
 known weaker bounds separately (Cholesky and triangular SYRK),
-rather than accepting them as paper matches.
+rather than accepting them as paper matches. Supplemental full
+scaling+GEMM, two-stage LU and right-looking Cholesky now reproduce
+the first two leading terms and the same weaker Cholesky constant
+under the strict physical ordered-version contract. These are not
+three additional Table 2 rows.
 
 ## Solvers and evidence
 

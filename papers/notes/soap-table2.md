@@ -14,6 +14,12 @@ Review of [DeinsumV2 at 126c759](https://github.com/KashpurovichYuri/DeinsumV2/t
 > Later follow-up: see [the shared-factor discrepancy study](shared-factor-gap.md)
 > for a complete asymptotic SYRK schedule in the reduced ordered model and
 > the narrower Cholesky phase observation. No full source equivalence is claimed.
+> **2027-01-02:** [ordered writer certificates](ordered-writers.md) now
+> add complete two-stage right-looking LU, scaled GEMM and three-stage
+> right-looking Cholesky as supplemental strict physical controls of
+> the existing rows. The first two coefficients match; the weaker
+> Cholesky constant remains. These are not extra row matches or a
+> vertex-recomputation/parallel proof.
 
 ## Review findings
 

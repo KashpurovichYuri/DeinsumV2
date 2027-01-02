@@ -99,3 +99,25 @@ See [recomputation contracts and LU](../../../papers/notes/recomputation-contrac
 and [tiling architecture](../../../papers/notes/tiling-architecture.md).
 B1 consumes this declaration/version interface after it is stable;
 it does not introduce a second, incompatible dependency model.
+
+
+## Implementation checkpoint
+
+- Gate 1: OrderedProgram and VersionLedger, with original uniquely
+  named source graph parity, ordered multiwriter source boundaries,
+  exact symbolic stage volume, diagonal access support.
+- Gate 2: scaling plus GEMM numeric/dependence/replay checks, without
+  artificial storage between operators.
+- Gate 3 (strict physical part): common outer prefix, full right-looking
+  LU/Cholesky and independently checked rational factorization.
+- Gate 4 (strict sequential part): symbolic all-writer terminality and
+  shared role phase counts; LU leading term matches, Cholesky remains
+  weaker. See the [derivation](../../../papers/notes/ordered-writers.md).
+  The 2020 reuse lemma, arbitrary repeated CDAG vertices and per-rank
+  communication are still open.
+
+Validation: 678 fast tests passed; 24 focused ordered/symbolic tests
+passed (overlap with fast). Supplemental algebraic comparisons preserve
+8 row matches, 2 known weaker bounds and 0 unexpected differences.
+The extended tier was not rerun. No search optimizer changed.
+Next: explicit [vertex-level recomputation contract](13-vertex-recomputation.md).

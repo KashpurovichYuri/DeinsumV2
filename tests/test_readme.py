@@ -27,7 +27,8 @@ class ReadmeExampleTests(unittest.TestCase):
     def test_extent_and_sweep_examples_run_as_printed(self):
         for heading in ("## Derive extent-aware bounds", "### Declare both Jacobi sweeps",
                         "### Certify in-place and joint phases", "### Certify mixed supply with recomputation",
-                        "### Certify recursive supply on product forests", "### Select certified finite bounds"):
+                        "### Certify recursive supply on product forests", "### Select certified finite bounds",
+                        "### Declare multiple writers and analyze full LU"):
             with self.subTest(heading=heading):
                 exec(compile(python_block(heading), str(README), "exec"), {})
 

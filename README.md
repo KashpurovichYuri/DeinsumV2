@@ -216,6 +216,36 @@ imports; the whole-forest rule does not need that combinatorial search.
 The original `analyze_io` continues to offer its existing reference
 and schedule families.
 
+### Declare multiple writers and analyze full LU
+
+Use independently named statement IDs when several operators share
+one physical array. The separate ordered-version model handles
+scaling plus GEMM, the 2020 paper's two-stage unpivoted LU, and full
+right-looking lower Cholesky. It derives exact stage work and checks
+sources, physical overwrites and memory.
+
+```python
+from deinsum import (ordered_lu, analyze_ordered_projections, compile_versions,
+                     trace_ordered, replay_ordered)
+
+p = ordered_lu(16)
+proof = analyze_ordered_projections(p, "update")
+assert str(proof.candidates[0].term.leading) == "(2/3*N^3)*S^(-1/2)"
+assert compile_versions(p).compulsory == 496
+bound = proof.finite_bound(8, exact_compulsory=True)
+run = replay_ordered(p, None, 8, trace_ordered(p, 8))
+assert bound.value == 654 <= run.traffic
+```
+
+The [ordered-writer proof](papers/notes/ordered-writers.md) checks the
+terminal factor roles against **all** possible writers, using their
+domains and shared outer-loop order. Its symbolic cap and work do not
+enumerate updates; the optional exact compulsory floor and physical
+replay use a finite version graph. This is a separate strict contract,
+not arbitrary vertex recomputation, and not yet integrated into the
+legacy proof selector or seed adapter. Full Cholesky retains the known
+weaker constant; no source-equivalence or parallel-optimality claim.
+
 ### Propose tile geometry independently of schedules
 
 The continuous phase equality box is not a fast-memory tile.
