@@ -146,6 +146,10 @@ class OrderedProgram:
                 raise ValueError(f"symbolic work disagrees with domain of {name}")
         return volumes
 
+    def loop_order(self, name: str) -> str:
+        """Return the reference loop order of a named statement."""
+        return "".join(self._rules[name].loop_order)
+
     def _points(self, name: str):
         """Enumerate a statement in its own reference loop order."""
         rule = self._rules[name]

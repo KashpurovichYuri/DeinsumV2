@@ -54,7 +54,10 @@ class Word:
 
 @dataclass(frozen=True)
 class Point:
-    """Identify an update by its statement's result name and domain coordinates.
+    """Identify an update by its statement ID and domain coordinates.
+
+    In the unique-writer Program the ID is the result name; ordered
+    multiwriter declarations retain separate statement IDs.
 
     >>> p = Point("C", (1, 2, 4))
     >>> p.statement, p.indices

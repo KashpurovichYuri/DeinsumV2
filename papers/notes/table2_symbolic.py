@@ -9,6 +9,7 @@ from deinsum import (
     Polynomial, PowerProduct, SymbolicTerm, analyze_symbolic, analyze_projections,
     analyze_space_time, analyze_joint_products, analyze_joint_supply, analyze_recursive_supply, cholesky, gemm, jacobi1d, lu,
     polybench_three_mm, symm, syrk, triangular_syrk, trmm, two_mm,
+    analyze_ordered_projections, ordered_lu, ordered_cholesky, scaled_gemm,
 )
 
 
@@ -96,6 +97,24 @@ def main():
         print(f"  recursive forest: {recursive.bulk_term.leading}; same finite cap at S=8: " +
               str(recursive.finite_bound(8) == mixed.finite_bound(8)))
         print(f"  leading = {report.term.leading}; target = {expected}: {'MATCH' if equal else 'DIFFERS'}")
+    # Additional full ordered-writer controls of existing rows, not new
+    # Table 2 rows. Compare under the strict physical version contract.
+    for label,program,name,paper,certified in (
+        ("GEMM scaling",scaled_gemm(7,11,13),"product",target("IJK",2),None),
+        ("LU two stages",ordered_lu(7),"update",target("NNN",Fraction(2,3)),None),
+        ("Cholesky right-looking three stages",ordered_cholesky(7),"update",
+         target("NNN",Fraction(1,3)),target("NNN",radicand=Fraction(1,18),root=2)),
+    ):
+        dims = dict(i="I",j="J",k="K") if name=="product" else None
+        report = analyze_ordered_projections(program,name,dimensions=dims)
+        term = report.candidates[-1].term.leading
+        equal = term.equivalent(paper)
+        known = certified is not None and term.equivalent(certified)
+        failed += not (equal or known)
+        volumes = "; ".join(f"{n}: {v}" for n,v in program.symbolic_work(dimensions=dims).items())
+        print(f"{label}: {report.contract}; V = {volumes}")
+        print(f"  leading = {term}; target = {paper}: "
+              f"{'MATCH' if equal else 'CERTIFIED WEAKER' if known else 'DIFFERS'} (supplemental)")
     print(f"{matches} algebraic matches on declared models, {weaker} known weaker bounds, "
           f"{failed} unexpected differences.")
     return int(bool(failed))

@@ -32,6 +32,7 @@ from .kernels.mttkrp import (
 )
 from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .ordered import OrderedProgram, Version, VersionGroup, VersionLedger, VersionUpdate, compile_versions
+from .ordered_projections import OrderedProjectionCertificate, analyze_ordered_projections
 from .ordered_replay import replay_ordered, trace_ordered
 from .replay import Replay, replay
 from .projections import AffinePairProjection, Translation1D, translated_inputs
@@ -53,7 +54,7 @@ from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, co
 
 __all__ = [
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
-    "scaled_gemm", "ordered_lu", "ordered_cholesky",
+    "scaled_gemm", "ordered_lu", "ordered_cholesky", "OrderedProjectionCertificate", "analyze_ordered_projections",
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
