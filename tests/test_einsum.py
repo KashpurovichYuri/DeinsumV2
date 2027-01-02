@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
-from deinsum import declare_einsum, replay, trace_in_statement_order
+from deinsum import analyze_certified, declare_einsum, deinsum_chain, replay, trace_in_statement_order
 
 
 class EinsumTests(unittest.TestCase):
@@ -32,6 +32,20 @@ class EinsumTests(unittest.TestCase):
         self.assertGreater(result.lower_bound,d.program.compulsory)
         self.assertEqual(result.program,d.program)
         self.assertEqual(d.path,((1,0),(0,1)))
+
+    def test_deinsum_section_ii_path_matches_existing_control(self):
+        sizes = dict(i=5,j=3,k=2,a=7,l=11)
+        d = declare_einsum("ijk,ja,ka,al->il",sizes,path=((1,2),(0,2),(1,0)),
+                           input_names=("T","J","K","L"),output_name="Z")
+        control = deinsum_chain(**sizes)
+        self.assertEqual(d.program.work,control.work)
+        self.assertEqual(d.program.compulsory,control.compulsory)
+        self.assertEqual(d.program.work,637)
+        for repeats in (False,True):
+            actual = d.analyze(8,all_groups=True,recomputation=repeats)
+            expected = analyze_certified(control,8,all_groups=True,recomputation=repeats)
+            self.assertEqual(actual.lower_bound,expected.lower_bound)
+            self.assertEqual(actual.lower_bound,197 if repeats else 245)
 
     def test_refusals_and_optional_path(self):
         for expr, sizes in (("ii,j->ij",dict(i=2,j=2)),("...i,i->",dict(i=2)),
