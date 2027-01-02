@@ -21,6 +21,7 @@ from .bounds import PhaseBound, UnsupportedProof, phase_bound
 from .covers import Cover, MonomialWorkCap, optimal_cover, tensor_weights
 from .model import Access
 from .ordered import OrderedProgram, compile_versions
+from .ordered_projections import OrderedProjectionCertificate, analyze_ordered_projections
 from .version_projections import ProjectionCandidate, _closure, _disjoint
 
 
@@ -128,3 +129,88 @@ def _derive(program, statement, dimensions, solver, cover):
     return VertexProjectionCertificate(program,statement,mapping,roles,cover,
                 prod(program.shapes[s.output.name]) if fresh else 0,
                 (s.output.name,) if fresh else (),tuple(candidates))
+
+
+@dataclass(frozen=True)
+class VertexTerminalCertificate:
+    """Use first-occurrence terminal marks to separate previously merged roles.
+
+    Retain the symbolic role geometry and finality checks, not the
+    strict execution scope, of the underlying ordered certificate.
+    Every counted address is initially backed with a prior-consuming
+    writer chain. Count each required logical update at its first
+    execution. If a counted destination is also a terminal factor in
+    a phase, the first terminal execution must lie in that phase:
+    it depends on the counted update, and it precedes the actual
+    terminal-factor read. Mark it once in the entire trace.
+
+    >>> from deinsum import ordered_lu
+    >>> proof = analyze_vertex_terminal_roles(ordered_lu(8), "update")
+    >>> str(proof.candidates[0].term.leading), proof.artificial
+    ('(2/3*N^3)*S^(-1/2)', 64)
+    """
+    geometry: OrderedProjectionCertificate
+
+    @property
+    def program(self):
+        """Return the original ordered declaration."""
+        return self.geometry.program
+
+    @property
+    def statement(self):
+        """Return the counted statement ID."""
+        return self.geometry.statement
+
+    @property
+    def dimensions(self):
+        """Return the geometry's symbolic dimension map."""
+        return self.geometry.dimensions
+
+    @property
+    def candidates(self):
+        """Return caps with independently proven vertex scope."""
+        return self.geometry.candidates
+
+    @property
+    def artificial(self):
+        """Bound first-terminal marks by destination storage size."""
+        return self.geometry.artificial
+
+    @property
+    def contract(self):
+        """Name the required fixed-CDAG execution contract."""
+        return "fixed CDAG vertices"
+
+    def finite_bounds(self, capacity: int, *, budget: int | None = None,
+                      exact_compulsory: bool = False) -> tuple[PhaseBound,...]:
+        """Recheck finality geometry and count first-terminal marked phases."""
+        if self != analyze_vertex_terminal_roles(self.program,self.statement,
+                                                 dimensions=dict(self.dimensions)):
+            raise ValueError("vertex terminal certificate disagrees with declaration")
+        if type(capacity) is not int or capacity<1 or type(exact_compulsory) is not bool:
+            raise ValueError("require positive integral capacity and Boolean floor option")
+        values = {symbol:self.program.extents[a] for a,symbol in self.dimensions}
+        floor = compile_versions(self.program).compulsory if exact_compulsory else self.program.compulsory_floor()
+        return tuple(phase_bound(capacity,int(c.work.evaluate(values)),
+                                 (MonomialWorkCap(c.cap.radicand,c.cap.root,c.cap.powers[0][1]),),
+                                 artificial=self.artificial,floor=floor,budget=budget,
+                                 terminal_marks=(self.geometry.roles[-1].name,) if self.artificial else ())
+                     for c in self.candidates)
+
+    def finite_bound(self, capacity: int, **kwargs) -> PhaseBound:
+        """Return the strongest checked terminal-role finite bound."""
+        return max(self.finite_bounds(capacity,**kwargs),key=lambda b:(b.value,b.term))
+
+
+def analyze_vertex_terminal_roles(program: OrderedProgram, statement: str, *,
+                                  dimensions=None) -> VertexTerminalCertificate:
+    """Derive terminal role geometry valid under arbitrary fixed-vertex repeats.
+
+    The first execution of each terminal writer can be marked once even
+    when later terminal copies are recreated: logical same-address
+    predecessors must have executed before the terminal, and every
+    counted point is its first occurrence. All factors must be
+    terminal versions under the checked original declaration.
+    """
+    return VertexTerminalCertificate(
+        analyze_ordered_projections(program,statement,dimensions=dimensions))

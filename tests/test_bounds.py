@@ -408,6 +408,11 @@ class PhaseCountTests(unittest.TestCase):
         self.assertTrue(selected.scope.covers(frozenset({"x"})))
         with self.assertRaisesRegex(ValueError,"distinct tensors"):
             phase_bound(3,10,(linear,),artificial=17,lineage_marks=("x","x"))
+        terminal = phase_bound(3,10,(linear,),artificial=17,terminal_marks=("x",))
+        self.assertEqual(terminal.terminal_marks,("x",))
+        self.assertTrue(terminal.scope.covers(frozenset({"x"})))
+        with self.assertRaisesRegex(ValueError,"outside other marking premises"):
+            phase_bound(3,10,(linear,),artificial=17,lineage_marks=("x",),terminal_marks=("x",))
 
 
 class PhaseLocalPremiseTests(unittest.TestCase):

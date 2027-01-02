@@ -33,7 +33,8 @@ from .kernels.mttkrp import (
 from .model import Access, ImageSize, Move, Point, Program, Statement, Word
 from .ordered import OrderedProgram, Version, VersionGroup, VersionLedger, VersionUpdate, compile_versions
 from .ordered_projections import OrderedProjectionCertificate, analyze_ordered_projections
-from .vertex_projections import VertexProjectionCertificate, analyze_vertex_projections
+from .vertex_projections import (VertexProjectionCertificate, VertexTerminalCertificate,
+                                 analyze_vertex_projections, analyze_vertex_terminal_roles)
 from .vertex_replay import Occurrence, VertexMove, VertexReplay, lift_physical_trace, replay_vertices
 from .ordered_replay import replay_ordered, trace_ordered
 from .replay import Replay, replay
@@ -62,6 +63,7 @@ __all__ = [
     "StreamTile", "StreamPlan", "certify_stream_tile", "plan_streamed_tiles", "trace_streamed_tiles", "replay_streamed_tiles",
     "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions", "replay_ordered", "trace_ordered",
     "VertexProjectionCertificate", "analyze_vertex_projections",
+    "VertexTerminalCertificate", "analyze_vertex_terminal_roles",
     "Occurrence", "VertexMove", "VertexReplay", "lift_physical_trace", "replay_vertices",
     "scaled_gemm", "scaled_syrk", "ordered_lu", "ordered_cholesky", "OrderedProjectionCertificate", "analyze_ordered_projections",
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",

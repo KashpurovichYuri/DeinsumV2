@@ -20,7 +20,8 @@ from .joint_products import (
 from .model import Point, Program, Word
 from .ordered import OrderedProgram, Version, compile_versions
 from .ordered_projections import OrderedProjectionCertificate, analyze_ordered_projections
-from .vertex_projections import VertexProjectionCertificate, analyze_vertex_projections
+from .vertex_projections import (VertexProjectionCertificate, VertexTerminalCertificate,
+                                 analyze_vertex_projections, analyze_vertex_terminal_roles)
 from .replay import Rule, resolve_rule
 from .space_time import SpaceTimeBound, SpaceTimeCertificate, analyze_space_time
 from .sweep_memory import sweep_memory
@@ -31,7 +32,7 @@ from .version_projections import ProjectionCandidate, ProjectionReport, analyze_
 
 Proof = (GroupCertificate | SymbolicReport | ExtentEnvelope | ProjectionReport |
          JointProductCertificate | RecursiveSupplyCertificate | SpaceTimeCertificate |
-         OrderedProjectionCertificate | VertexProjectionCertificate)
+         OrderedProjectionCertificate | VertexProjectionCertificate | VertexTerminalCertificate)
 
 
 @dataclass(frozen=True)
@@ -276,7 +277,9 @@ def _ordered_proofs(program,capacity,*,vertex,dimensions,solver,all_groups,exact
     if infeasible is None and capacity:
         for name in names:
             methods = [("address union",analyze_vertex_projections,dict(solver=solver))]
-            if not vertex and capacity>=3:
+            if vertex:
+                methods.insert(0,("first-terminal roles",analyze_vertex_terminal_roles,{}))
+            elif capacity>=3:
                 methods.insert(0,("strict ordered roles",analyze_ordered_projections,{}))
             for method,analyzer,parameters in methods:
                 try:

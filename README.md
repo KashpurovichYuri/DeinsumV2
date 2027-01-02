@@ -278,7 +278,7 @@ from deinsum import analyze_certified, ordered_lu
 p = ordered_lu(100)
 physical = analyze_certified(p, 16)
 vertex = analyze_certified(p, 16, contract="vertex")
-assert physical.lower_bound > vertex.lower_bound
+assert physical.lower_bound == vertex.lower_bound
 assert not vertex.exact_compulsory
 ```
 
@@ -292,8 +292,8 @@ does not prove arbitrary reference source legality. A missing capacity witness w
 opt-in is not a feasibility claim. `replay_vertices` checks repeated
 operations against their exact predecessor versions and records actual
 occurrences. The [vertex proof](papers/notes/vertex-projections.md)
-derives address-union and selected final-lineage caps. The stronger
-strict LU term is **not** assumed to apply to arbitrary vertex repeats.
+derives address-union and selected final-lineage caps. The separate first-terminal-role proof now derives the same LU term
+under fixed-CDAG vertex repeats, without transferring strict-only scope.
 Multiwriter group supply is still open.
 
 ### Propose tile geometry independently of schedules

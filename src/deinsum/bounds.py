@@ -192,6 +192,7 @@ class PhaseBound:
     covers: tuple[Cover, ...] = ()
     classes: tuple[ChargedClass, ...] = ()
     lineage_marks: tuple[str, ...] = field(default=(), repr=False)
+    terminal_marks: tuple[str, ...] = field(default=(), repr=False)
 
     @property
     def term(self) -> int:
@@ -203,7 +204,7 @@ def phase_bound(
     capacity: int, work: int, caps: Sequence[WorkCap | MonomialWorkCap | HalfPowerWorkCap | FaceSumWorkCap], *, artificial: int = 0, floor: int = 0,
     budget: int | None = None, scope: Scope = EVERY_TRACE, charged: tuple[tuple[str, Fraction], ...] = (), cover: Cover | None = None,
     covers: tuple[Cover, ...] = (), classes: Sequence[tuple[Sequence[Access], Cover, Sequence[tuple[str, str]]]] = (),
-    lineage_marks: tuple[str, ...] = (),
+    lineage_marks: tuple[str, ...] = (), terminal_marks: tuple[str, ...] = (),
 ) -> PhaseBound:
     """Bound traffic below by counting phases of at most the caps' work on a budget of ``X`` words.
 
@@ -216,8 +217,9 @@ def phase_bound(
     names the traces the count covers. An artificial correction must
     either name tensors made once in scope, or name selected lineages
     for which a separate proof charges exactly one root per address
-    even when other executions repeat. The latter does not restrict
-    recomputation. The counting optimizer trusts the supplied caps and
+    even when other executions repeat, or first-terminal writer marks
+    for which a separate proof charges a unique first execution per address.
+    Neither of the latter premises restricts recomputation. The counting optimizer trusts the supplied caps and
     correction; the structural certificate must establish them. ``classes`` lists, per cap, the accesses it charges
     under its cover. Without a ``budget`` maximize ``term`` before the
     compulsory floor raises it, even when every term is below that floor.
@@ -250,8 +252,12 @@ def phase_bound(
             or len(set(lineage_marks)) != len(lineage_marks)
             or set(lineage_marks) & set(scope.made_once)):
         raise ValueError("selected lineage marks must name distinct tensors outside the made-once premise")
-    if artificial and not (scope.made_once or lineage_marks):
-        raise ValueError("a count with artificial charges needs a scope naming the tensors a trace makes once or a selected-lineage proof")
+    if (not isinstance(terminal_marks,tuple) or any(not isinstance(name,str) or not name for name in terminal_marks)
+            or len(set(terminal_marks))!=len(terminal_marks)
+            or set(terminal_marks)&(set(scope.made_once)|set(lineage_marks))):
+        raise ValueError("first-terminal marks must name distinct tensors outside other marking premises")
+    if artificial and not (scope.made_once or lineage_marks or terminal_marks):
+        raise ValueError("a count with artificial charges needs a scope naming the tensors a trace makes once or a selected-lineage or first-terminal proof")
 
     def cap(x: int) -> int:
         """Sum the exact floors of the caps at one budget."""
@@ -262,7 +268,7 @@ def phase_bound(
         limit = cap(x)
         full = max(0, -(-work // limit) - 1) if limit else 0
         return PhaseBound(max(floor, (x - capacity) * full - artificial), capacity, x, limit, full, floor, artificial, scope,
-                          work - limit * full, charged, cover, stop, covers, lineage_marks=lineage_marks)
+                          work - limit * full, charged, cover, stop, covers, lineage_marks=lineage_marks,terminal_marks=terminal_marks)
 
     def certify(count: PhaseBound) -> PhaseBound:
         """Attach the individual projection floors and charges at the selected budget only."""
