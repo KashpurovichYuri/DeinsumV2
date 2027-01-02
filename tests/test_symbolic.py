@@ -38,6 +38,21 @@ class SymbolicTests(unittest.TestCase):
         self.assertEqual(r.extent_violations(50), ("i",))
         self.assertEqual(r.term.enclosure(dict(I=7, J=11, K=13, S=49)), (F(286), F(286)))
 
+    def test_fresh_multioperand_coordinate_cover_is_not_binary_only(self):
+        from deinsum import analyze_certified, plan_streamed_tiles, replay_streamed_tiles
+        p=Program(dict(i=3,j=4,k=5,l=6),(
+            Statement(output=Access("C","il"),operands=(Access("A","ij"),Access("B","jk"),Access("D","kl")),
+                      reduction="jk"),),("C",))
+        report=analyze_symbolic(p)
+        self.assertEqual(report.cover.exponent,F(2))
+        self.assertEqual(report.cover.weights,(F(1,2),)*4)
+        self.assertEqual(str(report.term.leading),"(4*i*j*k*l)*S^(-1)")
+        selection=analyze_certified(p,16)
+        plan=plan_streamed_tiles(selection)
+        run=replay_streamed_tiles(plan)
+        self.assertLessEqual(report.finite_bound(16).value,run.traffic)
+        self.assertEqual(run.traffic,plan.traffic_upper)
+
     def test_extent_aliases_are_explicit_or_required_by_storage_not_by_numeric_coincidence(self):
         p = gemm(8, 8, 8)
         self.assertEqual(str(analyze_symbolic(p).volumes[0].work), "i*j*k")

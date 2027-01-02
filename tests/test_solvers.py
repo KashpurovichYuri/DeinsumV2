@@ -48,6 +48,18 @@ class CoverOperationTests(unittest.TestCase):
         self.assertEqual((a * b + c * d + a * c + b * d, a * b * c * d), (16, 16))
         self.assertEqual(WorkCap.from_weights(cover.weights).floor(4), 1)  # At four the tile of side one attains the floor of the cap.
 
+    def test_identical_incidence_columns_do_not_explode_with_rank(self):
+        incidence=tuple(tuple(row[a//16] for a in range(48)) for row in GEMM)
+        cover=optimal_cover(incidence)
+        self.assertEqual(cover.weights,(Fraction(1,2),)*3)
+        self.assertEqual(cover.lengths,(Fraction(1,32),)*48)
+        self.assertEqual(cover.exponent,Fraction(3,2))
+        # Identical incidence with unequal work powers: the strongest
+        # constraint dominates and the exponent is lifted only to it.
+        weighted=optimal_cover(((1,1),(1,1)),powers=(Fraction(1),Fraction(2)))
+        self.assertEqual(weighted.lengths,(Fraction(0),Fraction(2,2)))
+        self.assertEqual(weighted.exponent,Fraction(2))
+
     def test_a_proposer_whose_pair_fails_the_check_is_refused_and_named(self):
         self.assertEqual([cover_proposer(solver)[0] for solver in (None, "vertices", "highs", Skewed())],
                          ["vertex enumeration", "vertex enumeration", "SciPy HiGHS", "skewed"])

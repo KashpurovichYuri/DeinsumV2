@@ -59,7 +59,8 @@ class VertexProposer:
     are variables; so solving every choice of that many constraints and
     keeping the feasible points is complete. The primal optimum and the dual
     optimum must agree, which is checked rather than assumed. The result is
-    the centroid of the optimal vertices, a rational cover of optimal weight;
+    the centroid of the optimal vertices in distinct incidence columns,
+    lifted uniformly onto equally weighted coordinates; a rational cover of optimal weight;
     it is not claimed to be the tightest such cover. An answer is kept by
     instance, as upstream keeps replies by request string; the exact check
     still decides on every use.
@@ -151,6 +152,26 @@ def _enumerate(incidence: tuple[tuple[int, ...], ...], powers: tuple[Fraction, .
         return [Fraction(0)] * rows, []
     if any(all(incidence[m][a] == 0 for m in range(rows)) and powers[a] > 0 for a in range(columns)):
         return None  # An axis that no access depends on cannot be covered.
+    # Identical columns describe identical cover constraints, regardless
+    # of the number of original coordinates. Keep the largest power
+    # per class and lift its total dual exponent back onto the original
+    # axes with that power. The exact public checker still sees every axis.
+    groups = {}
+    for a in range(columns):
+        groups.setdefault(tuple(row[a] for row in incidence),[]).append(a)
+    if len(groups)<columns:
+        compressed=tuple(tuple(column[m] for column in groups) for m in range(rows))
+        targets=tuple(max(powers[a] for a in axes) for axes in groups.values())
+        proposal=_enumerate(compressed,targets)
+        if proposal is None:
+            return None
+        weights,total=proposal
+        lengths=[Fraction(0)]*columns
+        for axes,target,e in zip(groups.values(),targets,total,strict=True):
+            largest=tuple(a for a in axes if powers[a]==target)
+            for a in largest:
+                lengths[a]=e/len(largest)
+        return list(weights),lengths
     # Primal: min sum w subject to E^T w >= h and w >= 0, as rows -E^T w <= -h.
     primal = _basic([tuple(-incidence[m][a] for m in range(rows)) for a in range(columns)], [-h for h in powers])
     if not primal:
@@ -221,6 +242,7 @@ def extent_vertices(incidence: tuple[tuple[int, ...], ...]) -> tuple[tuple[Fract
     rows, axes = len(incidence), len(incidence[0])
     equations = [(tuple(int(i == m) for i in range(rows)), 0) for m in range(rows)]
     equations += [(tuple(row[a] for row in incidence), 1) for a in range(axes)]
+    equations = tuple(dict.fromkeys(equations))  # Identical coordinate constraints.
     found = set()
     for chosen in combinations(equations, rows):
         point = solve_exact([row for row, _ in chosen], [rhs for _, rhs in chosen])

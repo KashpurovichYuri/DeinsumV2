@@ -28,7 +28,7 @@ class StatementVolume:
 class SymbolicReport:
     """Record the dimension map, domain volumes, proof inputs and exact continuous result.
 
-    For a single fresh statement the certified cover bounds arbitrary sets
+    For a single fresh statement of any arity the certified cover bounds arbitrary sets
     of updates; repeated tensor names share their budget. The intensity is
     the infimum of this cap divided by X-S, not an attained maximum.
     `finite_bound` applies the counting-phase theorem at the given shape;
@@ -81,7 +81,7 @@ class SymbolicReport:
             raise ValueError("a phase certificate requires a single fresh statement")
         name, = self.program.statements
         statement = self.program.statement(name)
-        if (len(statement.operands) != 2 or self.program.updates_in_place(name)
+        if (self.program.updates_in_place(name)
                 or self.program.same_statement_reads(name) or any(a.has_offsets for a in statement.accesses)):
             raise ValueError("the declaration is outside the certified phase scope")
         incidence = self.program.incidence(name)
@@ -179,8 +179,6 @@ def analyze_symbolic(program: Program, *, dimensions: Mapping[str, str] | None =
             reasons.append(f"{name}: translated access projections not derived")
         if program.updates_in_place(name) or program.same_statement_reads(name):
             reasons.append(f"{name}: in-place or same-statement version accounting not derived")
-        if len(statement.operands) != 2:
-            reasons.append(f"{name}: phase-count scope requires two operands")
     if len(volumes) != 1:
         reasons.append("joint phase accounting not derived")
     if reasons:
