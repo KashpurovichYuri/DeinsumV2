@@ -242,9 +242,54 @@ terminal factor roles against **all** possible writers, using their
 domains and shared outer-loop order. Its symbolic cap and work do not
 enumerate updates; the optional exact compulsory floor and physical
 replay use a finite version graph. This is a separate strict contract,
-not arbitrary vertex recomputation, and not yet integrated into the
-legacy proof selector or seed adapter. Full Cholesky retains the known
+not arbitrary vertex recomputation. It is integrated into
+`analyze_certified` alongside the new vertex-address-union proofs. Full Cholesky retains the known
 weaker constant; no source-equivalence or parallel-optimality claim.
+
+### Analyze a new einsum (Deinsum-style input)
+
+Declare arbitrary-rank binary contractions without a hand-coded kernel,
+select a path, and analyze the resulting SDG:
+
+```python
+from deinsum import declare_einsum, propose_tile_seeds
+
+d = declare_einsum("ij,jk,kl->il", dict(i=20,j=30,k=40,l=50))
+report = d.analyze(64, recomputation=False, all_groups=True)
+assert report.lower_bound == 15196
+assert {s.statement for s in propose_tile_seeds(report)} == {"tmp0","result"}
+```
+
+Pass explicit current-operand path pairs or `path="optimal"` with
+the optional `einsum` extra (opt_einsum arithmetic-cost search, not I/O).
+The default is a left fold. The [frontend note](papers/notes/einsum-front-end.md)
+documents supported syntax, shape-only path lowering and limits.
+
+### Choose the version-level recomputation contract
+
+```python
+from deinsum import analyze_certified, ordered_lu
+
+p = ordered_lu(100)
+physical = analyze_certified(p, 16)
+vertex = analyze_certified(p, 16, contract="vertex")
+assert physical.lower_bound > vertex.lower_bound
+assert not vertex.exact_compulsory
+```
+
+For a regular Program, omit the contract to retain the native
+intermediate-recomputation model or choose `contract="physical"` or
+`contract="vertex"` to adapt it to the ordered declaration. By default
+ordered analysis uses a conservative individual-image compulsory floor;
+`exact_compulsory=True` explicitly builds the finite graph and checks
+mandatory simultaneous slots and reference sources. Symbolic analysis
+does not prove arbitrary reference source legality. A missing capacity witness without this
+opt-in is not a feasibility claim. `replay_vertices` checks repeated
+operations against their exact predecessor versions and records actual
+occurrences. The [vertex proof](papers/notes/vertex-projections.md)
+derives address-union and selected final-lineage caps. The stronger
+strict LU term is **not** assumed to apply to arbitrary vertex repeats.
+Multiwriter group supply is still open.
 
 ### Propose tile geometry independently of schedules
 
@@ -265,8 +310,9 @@ The [tiling architecture](papers/notes/tiling-architecture.md) explains
 how physical tile policies and order lowering will consume seeds, how
 independent replay checks legal capacity and traffic, and why the
 distributed outer domain belongs to a separate decomposition stage.
-The existing schedule families remain available; the adapter does
-not yet construct physical tiles for all proof families.
+The existing schedule families remain available; the adapter
+also derives eligible per-stage seeds from singleton group and ordered
+coordinate certificates, but does not construct physical tiles.
 
 ## Derive extent-aware bounds
 
@@ -481,7 +527,7 @@ schedule search/selection; measure domain performance separately.
 
 1. **Target representative A3 source cases.** The 3MM graphs and independent ledger are corrected. Use Jacobi-1D, triangular SYRK, LU and Cholesky to close gaps in the model; defer the full source census.
 2. **Extend one-statement formulas (A4–A5).** Extent-aware caps and exact regime selection now exist for supported fresh statements. The Jacobi space-time proof and strict repeated-sweep replay are implemented. LU and weaker Cholesky/SYRK projection certificates and a pair-affine primitive are implemented. Extend the affine representation and close the coefficient gaps; keep scope explicit.
-3. **Analyze programs (A6–A9).** Integrate existing proofs through a common typed result, then generalize mixed supply/recomputation, SDG enumeration, and checked proof selection. Validate against the paper and pin separately; defer RI-TK until the representative SOAP scenarios are covered.
+3. **Analyze programs (A6–A9).** A shared selector, explicit einsum path frontend, multiwriter and vertex-repeat contracts, and per-stage seeds are implemented. Generalize mixed-rank/multiwriter group supply, affine projection integration and the 2020 LU reuse proof. Validate against the paper and pin separately; defer RI-TK until the representative SOAP scenarios are covered.
 4. **Move to Deinsum (B1–B3).** Replay legal tiles, model grid ownership, reductions and redistribution, then check virtual ranks before measuring MPI. Use the §II chain and MTTKRP before the [RI benchmark](benchmarks/ri/README.md).
 
 The [review](papers/notes/soap-table2.md#proposed-work-and-acceptance-checks) gives the proposed order and acceptance checks. The [engine plan](.scratch/plans/soap-engine.md) tracks the stages and the [longer roadmap](.scratch/plans/09-20.md) covers later work.

@@ -43,6 +43,19 @@ an open source/pin reconciliation: native SYRK has a whole-schedule
 asymptotic witness, Cholesky only a local cap witness. Preserve both
 under their named models.
 
+**2027-01-02 checkpoint.** The proof-only selector now supports native
+unique-writer programs, strict ordered physical versions, fixed-CDAG
+recomputation and strict sweeps. The [einsum frontend](../../papers/notes/einsum-front-end.md)
+lowers new binary contraction paths; the [vertex proof](../../papers/notes/vertex-projections.md)
+establishes address-union caps and selected fresh final lineages.
+Applicable single-stage covers yield tile seeds, not legal schedules.
+Next: (1) general mixed-rank group supply and initial/intermediate
+boundary accounting, (2) derive the 2020 S1 LU reuse lemma with actual
+occurrences and investigate shared-factor gaps and affine projections,
+(3) implement physical tile policies and independent whole-program
+replay, (4) design Deinsum process-grid ownership and redistribution
+records, then validate on virtual ranks. Keep RI deferred.
+
 ## What should be achieved
 
 1. **Fundamentals in our terms.** The single-statement theory and the
