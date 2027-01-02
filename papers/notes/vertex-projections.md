@@ -138,6 +138,9 @@ S=16 the union-only finite counts 63540 and 22072 become 154174
 and 47720 respectively. These agree with the strict finite counts,
 not necessarily with optimal transfer costs. The Cholesky factor
 alias gap persists even with this stronger repeated-version proof.
+The separate [complete panel-pair schedule](cholesky-panel-pairs.md)
+now attains that weaker native leading term in a growing family,
+including under the lifted vertex contract.
 
 This is a direct whole-CDAG sequential argument, not a claim to
 have proved the general producer-consumer Lemma 6/Equation 7 from

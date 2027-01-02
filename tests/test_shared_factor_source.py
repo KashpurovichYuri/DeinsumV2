@@ -4,9 +4,11 @@ import unittest
 
 from deinsum import (
     Point, analyze_ordered_projections, ordered_cholesky, replay_ordered,
+    analyze_vertex_terminal_roles, lift_physical_trace, replay_vertices,
     scaled_syrk, trace_ordered,
 )
 from papers.notes.syrk_affine_plane import scaled_counts, scaled_trace
+from papers.notes.cholesky_panel_pairs import panel_pair_counts, panel_pair_trace
 
 
 class SharedFactorSourceTests(unittest.TestCase):
@@ -47,3 +49,33 @@ class SharedFactorSourceTests(unittest.TestCase):
         expected=[[l[i][j] if j<=i else a[i][j] for j in range(n)] for i in range(n)]
         self.assertEqual(result.outputs["A"],expected)
         self.assertEqual(result.updates,p.work)
+
+    def test_cholesky_panel_pairs_complete_arithmetic_and_count(self):
+        for n,q,b in ((9,2,2),(12,3,2),(18,4,2)):
+            p=ordered_cholesky(n)
+            l=[[i+j+2 if j<=i else 0 for j in range(n)] for i in range(n)]
+            a=[[sum(l[i][k]*l[j][k] for k in range(n)) for j in range(n)] for i in range(n)]
+            expected=[[l[i][j] if j<=i else a[i][j] for j in range(n)] for i in range(n)]
+            s,reads,writes=panel_pair_counts(n,q,b)
+            trace=tuple(panel_pair_trace(n,q,b))
+            run=replay_ordered(p,{"A":a},s,trace)
+            self.assertEqual(run.outputs["A"],expected)
+            self.assertEqual(run.updates,p.work)
+            self.assertLessEqual(run.peak,s)
+            self.assertLessEqual(run.reads,reads)
+            self.assertEqual(run.writes,writes)
+            self.assertLessEqual(analyze_ordered_projections(p,"update").finite_bound(s).value,run.traffic)
+            if q==2:
+                run_v=replay_vertices(p,{"A":a},s+1,lift_physical_trace(p,trace))
+                self.assertEqual(run_v.outputs["A"],expected)
+                self.assertEqual(run_v.traffic,run.traffic)
+                self.assertLessEqual(analyze_vertex_terminal_roles(p,"update").finite_bound(s+1).value,
+                                     run_v.traffic)
+
+    def test_cholesky_panel_pair_analytic_traffic_below_paper_leading_term(self):
+        # Exact large-size upper bound, not a huge replay or a numerical
+        # extrapolation. Square the positive inequality Q< N^3/(3 sqrt(S)).
+        for q in (16,32):
+            n=q**4
+            s,reads,writes=panel_pair_counts(n,q,q*q)
+            self.assertLess(9*(reads+writes)**2*s,n**6)

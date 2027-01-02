@@ -1,9 +1,11 @@
 # Open coefficient discrepancy: shared-factor projections (SOAP §5, Table 2)
 
-**Status.** Two distinct results: an asymptotically tight lower/upper
-pair for both the reduced and full scaled **triangular SYRK declaration
-under our ordered scalar-word contract**, and only a local phase-cap counterexample plus
-a certified weaker lower bound for **reduced Cholesky**. Neither
+**Status update.** Full scaled triangular SYRK and full lower Cholesky
+now both have a matching native lower/upper leading term along
+specified growing families. The [Cholesky panel-pair witness](cholesky-panel-pairs.md)
+extends the local observation below using dependency-legal panel
+factorization and a transversal pair partition of trailing updates.
+The earlier gap analysis is retained as evidence. Neither
 establishes the meaning of every assumption in the published Table 2
 or the full pinned SDFG extraction. The discrepancy is not silently resolved by
 matching a printed coefficient. See [role proof](version-projections.md).
@@ -42,7 +44,7 @@ native version-level replay remains open. Next capture the actual
   SDFG, access/SSA records, dominator expression, W, rho, and solver
   input/output for each; compare to the archive and the paper separately.
 
-## Cholesky: strengthen the local observation, not the global claim
+## Cholesky: historical local observation and the new global witness
 
 Let r be an integer >=4, take rows r+1..2r, strict pairs j<i, and
 reduction levels 0..r-1. The factor union has r² entries, the accumulator
@@ -60,7 +62,9 @@ specific pointwise cap for the native marked phases at those budgets.
 It **does not** establish a lower cost schedule for complete Cholesky,
 refute an estimate restricted to other phase budgets, or settle
 whether a more global argument using dependencies or extra source
-operators yields the published coefficient. Keep the gap open.
+operators yields the published coefficient. The later [panel-pair construction](cholesky-panel-pairs.md) now supplies
+a separate complete-factorization asymptotic witness. The full original
+DaCe extraction and contract reconciliation remain open.
 
 ## SYRK: a whole-schedule asymptotic witness
 
@@ -138,8 +142,10 @@ Numeric replay at q=2,3,5 independently checks arithmetic, peak and
 traffic; the asymptotic result follows from the formula. For
 Cholesky, a small source-loop reference and the full ordered replay
 now agree exactly, including divide and diagonal sqrt. Those
-operators interact with dependencies differently; no whole-schedule
-claim transfers.
+operators interact with dependencies differently; the independent
+[panel-pair schedule](cholesky-panel-pairs.md) now resolves the native
+whole-factorization growth-family question without transferring the SYRK
+schedule unchanged.
 
 ### Direct probe of the original DaCe implementation
 
