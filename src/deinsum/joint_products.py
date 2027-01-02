@@ -6,12 +6,12 @@ from fractions import Fraction
 from itertools import combinations
 from math import lcm
 
-from ._symbolic_domain import Polynomial
+from ._symbolic_domain import Polynomial, dimension_map
 from .bounds import EVERY_TRACE, PhaseBound, Scope, UnsupportedProof, phase_bound
 from .covers import FaceSumWorkCap, MonomialWorkCap
+from .graphs import StatementGroup, statement_group
 from .model import Program
 from ._phase_algebra import PowerProduct, SymbolicTerm, continuous_intensity
-from .symbolic import analyze_symbolic
 
 
 @dataclass(frozen=True)
@@ -23,11 +23,16 @@ class JointProductCertificate:
     >>> str(proof.term), proof.scope.made_once
     ('(4*N^3)*S^(-1/2)', ('X',))
     """
-    program: Program
+    group: StatementGroup
     dimensions: tuple[tuple[str, str], ...]
     faces: tuple[tuple[str, ...], ...]
     shared: tuple[str, ...]
     work: Polynomial
+
+    @property
+    def program(self) -> Program:
+        """Return the original declaration, not a fabricated subprogram."""
+        return self.group.program
 
     @property
     def cap(self) -> PowerProduct:
@@ -52,34 +57,30 @@ class JointProductCertificate:
     @property
     def scope(self) -> Scope:
         """The shared intermediates cannot be recomputed."""
-        return Scope(made_once=tuple(self.program.intermediates))
+        return Scope(made_once=self.group.intermediates)
 
     def finite_bound(self, capacity: int, *, budget: int | None = None) -> PhaseBound:
         """Count all group updates under one phase budget and subtract creation marks."""
-        if self != analyze_joint_products(self.program, dimensions=dict(self.dimensions)):
+        if self != analyze_joint_products(self.program, dimensions=dict(self.dimensions),
+                                          statements=self.group.statements):
             raise ValueError("joint certificate disagrees with its declaration")
         if type(capacity) is not int or capacity < 3:
             raise ValueError("capacity must accommodate three distinct words")
         cap = self.cap
-        return phase_bound(capacity, self.program.work,
+        return phase_bound(capacity, self.group.work,
                            (MonomialWorkCap(cap.radicand, cap.root, cap.powers[0][1]),),
                            artificial=sum(self.program.tensors[n].size for n in self.scope.made_once),
                            floor=self.program.compulsory, budget=budget, scope=self.scope)
 
 
-def analyze_joint_products(program: Program, *, dimensions=None) -> JointProductCertificate:
-    """Recognize a forest of rectangular coordinate matrix products.
-
-    Every statement has three distinct storage faces, each an unshifted
-    pair of its three axes, with fresh output and one ordered reduction.
-    Their bipartite statement/storage incidence graph is acyclic. A
-    shared tensor can have multiple readers; external factors can also
-    be shared. The cap is independent of names, extents and forest size.
-    """
+def _product_faces(group: StatementGroup) -> tuple[tuple[str, ...], ...]:
+    """Check coordinate products and the full origin of their storage faces."""
+    program = group.program
+    if any(n in program.statements and program.updates_in_place(n) for n in group.touched):
+        raise UnsupportedProof("joint product proof does not account for in-place storage roles")
     faces = []
-    if len(program.statements) < 2:
-        raise UnsupportedProof("joint proof requires at least two product statements")
-    for name, st in program.statements.items():
+    for name in group.statements:
+        st = program.statement(name)
         axes = program.axes[name]
         accesses = st.accesses
         pairs = {frozenset(pair) for pair in combinations(axes, 2)}
@@ -88,7 +89,7 @@ def analyze_joint_products(program: Program, *, dimensions=None) -> JointProduct
                 or len({a.name for a in accesses}) != 3
                 or any(a.has_offsets or len(a.axes) != 2 for a in accesses)
                 or {frozenset(a.axes) for a in accesses} != pairs
-                or program.updates_in_place(name) or program.same_statement_reads(name)):
+                or program.same_statement_reads(name)):
             raise UnsupportedProof(f"{name}: not a fresh coordinate matrix product")
         faces.append(tuple(a.name for a in accesses))
     # Adding a fresh statement node and its three edges to three tensor
@@ -108,11 +109,28 @@ def analyze_joint_products(program: Program, *, dimensions=None) -> JointProduct
             raise UnsupportedProof("projection incidence graph must be a forest (no cycles)")
         for root in roots[1:]:
             components[root] = roots[0]
+    return tuple(faces)
+
+
+def analyze_joint_products(program: Program, *, dimensions=None, statements=None) -> JointProductCertificate:
+    """Recognize a forest of fresh coordinate products within the original SDG.
+
+    The selected statement/storage incidence graph must be acyclic.
+    All its touched original intermediates, including imports, must
+    be made once. Outside consumers do not turn exports into final
+    stores; the compulsory floor still belongs to the entire program.
+    """
+    group = statement_group(program, statements)
+    faces = _product_faces(group)
     multiplicities = Counter(n for triple in faces for n in triple)
     shared = tuple(n for n in multiplicities if multiplicities[n] > 1)
-    symbolic = analyze_symbolic(program, dimensions=dimensions)
-    work = sum((v.work for v in symbolic.volumes), Polynomial.monomial(coefficient=0))
-    return JointProductCertificate(program, symbolic.dimensions, tuple(faces), shared, work)
+    mapping = dimension_map(program, dimensions)
+    symbols = dict(mapping)
+    work = sum((Polynomial.monomial(symbols[a] for a in program.axes[n]) for n in group.statements),
+               Polynomial(()))
+    if work.evaluate({symbol: program.extents[axis] for axis,symbol in mapping}) != group.work:
+        raise ValueError("symbolic group work disagrees with the declaration")
+    return JointProductCertificate(group, mapping, faces, shared, work)
 
 
 @dataclass(frozen=True)
@@ -262,18 +280,23 @@ class RecursiveSupplyCertificate:
     base: JointProductCertificate
     availability: tuple[LocalAvailability, ...]
     classes: tuple[RecursiveSupplyClass, ...]
+    support: StatementGroup
+    expand_imports: bool
 
     @property
     def scope(self) -> Scope:
-        """Cover every native trace, including intermediate recomputation."""
-        return EVERY_TRACE
+        """Require compute-once only for intermediate imports not expanded."""
+        if self.expand_imports:
+            return EVERY_TRACE
+        group = self.base.group
+        return Scope(made_once=tuple(n for n in group.intermediates if n in group.imports))
 
     @property
     def bulk_term(self) -> SymbolicTerm:
         """Return the leading bound for a fixed forest and long producer depths.
 
-        Require all intermediate reduction depths to dominate sqrt(S)
-        and W/S**(3/2) to grow. The remaining terms at X=3S are then
+        Require all expanded intermediate reduction depths to dominate sqrt(S),
+        W/S**(3/2) to grow and the marking correction to be o(W/sqrt(S)). The remaining terms at X=3S are then
         lower order. This is not a finite or attaining-schedule claim.
         """
         return self.base.term
@@ -287,20 +310,27 @@ class RecursiveSupplyCertificate:
     def finite_bound(self, capacity: int, *, budget: int | None = None) -> PhaseBound:
         """Recheck the declaration and optimize the common integer budget."""
         p = self.base.program
-        if self != analyze_recursive_supply(p, dimensions=dict(self.base.dimensions)):
+        if self != analyze_recursive_supply(p, dimensions=dict(self.base.dimensions),
+                                            statements=self.base.group.statements, expand_imports=self.expand_imports):
             raise ValueError("recursive supply certificate disagrees with its declaration")
         if type(capacity) is not int or capacity < 3:
             raise ValueError("capacity must accommodate three distinct words")
-        marks = tuple(p.intermediates)
-        return phase_bound(capacity, p.work, (self.base_cap, *(c.cap for c in self.classes)),
-                           artificial=sum(p.tensors[n].size for n in marks), floor=p.compulsory,
-                           budget=budget, scope=self.scope, lineage_marks=marks)
+        marks = self.base.group.produced_intermediates
+        return phase_bound(capacity, self.base.group.work, (self.base_cap, *(c.cap for c in self.classes)),
+                           artificial=sum(p.tensors[n].size for n in (*marks, *self.scope.made_once)),
+                           floor=p.compulsory, budget=budget, scope=self.scope, lineage_marks=marks)
 
 
-def analyze_recursive_supply(program: Program, *, dimensions=None) -> RecursiveSupplyCertificate:
+def analyze_recursive_supply(program: Program, *, dimensions=None, statements=None,
+                             expand_imports: bool = True) -> RecursiveSupplyCertificate:
     """Derive recursive supply caps for arbitrary-depth coordinate product forests.
 
-    Select one completed causal lineage per intermediate address. For
+    Count only selected statements. By default expand upstream intermediate
+    producers (even outside the group) into an incidence-forest support.
+    Their local values can supply counted updates without counting their
+    own work or marking their roots. With expand_imports=False, external
+    intermediate roots instead charge once under a compute-once premise.
+    Select one completed causal lineage per counted intermediate address. For
     T=AB with depth J, write E_T for an upper bound on sqrt(|L_T|),
     the number of fully local completed addresses. If a_A, a_B are
     the charged face cardinalities, full rows and columns give
@@ -314,21 +344,29 @@ def analyze_recursive_supply(program: Program, *, dimensions=None) -> RecursiveS
     by number d of leaves and bound their product by (X/d)**(d/2).
     All no-local classes share the forest cap.
     """
-    base = analyze_joint_products(program, dimensions=dimensions)
+    if type(expand_imports) is not bool:
+        raise ValueError("expand_imports must be boolean")
+    base = analyze_joint_products(program, dimensions=dimensions, statements=statements)
+    group = base.group
+    support = group.supply_support() if expand_imports else group
+    if support != group:
+        _product_faces(support)
     symbols = dict(base.dimensions)
     zero, u = Polynomial(()), Polynomial.monomial(("u",))
     expansions = {}
     availability, classes = [], []
-    for name, statement in program.statements.items():
+    for name in support.statements:
+        statement = program.statement(name)
         factors = tuple(a.name for a in statement.operands)
-        produced = tuple(n for n in factors if n in expansions)
-        for size in range(1, len(produced)+1):
-            for local in combinations(produced, size):
-                polynomial = Polynomial.monomial(("u",)*(3-size))
-                for n in local:
-                    polynomial *= expansions[n]
-                cap = FaceSumWorkCap(tuple((dict(powers)["u"], c) for powers,c in polynomial.terms))
-                classes.append(RecursiveSupplyClass(name, local, cap))
+        if name in group.statements:
+            produced = tuple(n for n in factors if n in expansions)
+            for size in range(1, len(produced)+1):
+                for local in combinations(produced, size):
+                    polynomial = Polynomial.monomial(("u",)*(3-size))
+                    for n in local:
+                        polynomial *= expansions[n]
+                    cap = FaceSumWorkCap(tuple((dict(powers)["u"], c) for powers,c in polynomial.terms))
+                    classes.append(RecursiveSupplyClass(name, local, cap))
         if name in program.intermediates:
             axis = statement.reduction
             factor = Polynomial.monomial(coefficient=Fraction(1, program.extents[axis]))
@@ -336,4 +374,4 @@ def analyze_recursive_supply(program: Program, *, dimensions=None) -> RecursiveS
                 factor *= u + expansions.get(n, zero)
             expansions[name] = factor
             availability.append(LocalAvailability(name, factors, symbols[axis], factor))
-    return RecursiveSupplyCertificate(base, tuple(availability), tuple(classes))
+    return RecursiveSupplyCertificate(base, tuple(availability), tuple(classes), support, expand_imports)

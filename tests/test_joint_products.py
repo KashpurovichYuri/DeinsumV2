@@ -120,9 +120,9 @@ def phase_evidence(p, trace, capacity, budget, certificate):
     return count,boundaries,seen,len(roots)
 
 
-def recursive_trace(p, *, reverse=False):
+def recursive_trace(p, *, reverse=False, protected=()):
     """Recompute nested producers with restored old prefixes, holding live operands."""
-    resident = set()
+    resident, completed = set(), set()
 
     def load(word):
         if word not in resident:
@@ -136,7 +136,7 @@ def recursive_trace(p, *, reverse=False):
     def supply(word):
         if word in resident:
             return
-        if word.array not in p.intermediates:
+        if word.array not in p.intermediates or word in completed:
             yield from load(word)
             return
         for step in range(p.chain_length(word)):
@@ -147,7 +147,7 @@ def recursive_trace(p, *, reverse=False):
                 yield from supply(operand)
             yield point
             resident.add(word)
-            if step == 0 and p.chain_length(word)>1:
+            if step == 0 and p.chain_length(word)>1 and word.array not in protected:
                 yield Move("store",word)
                 yield from drop(word)
                 yield point
@@ -157,6 +157,9 @@ def recursive_trace(p, *, reverse=False):
             for operand in operands:
                 if operand not in before:
                     yield from drop(operand)
+        if word.array in protected:
+            yield Move("store",word)
+            completed.add(word)
 
     for output in p.outputs:
         for point in p.points(output):
@@ -177,23 +180,27 @@ def recursive_trace(p, *, reverse=False):
 def recursive_phase_evidence(p, trace, capacity, budget, certificate):
     """Audit all executed supply uses and counted update classes independently."""
     first, reads = checked_lineages(p,trace)
-    roots = {path[0] for path in first.values()}
-    selected = {i for path in first.values() for i in path}
-    selected |= {i for i,op in enumerate(trace) if isinstance(op,Point) and op.statement in p.outputs}
+    group = certificate.base.group
+    made = group.produced_intermediates
+    marked = (*made, *certificate.scope.made_once)
+    roots = {path[0] for w,path in first.items() if w.array in marked}
+    selected = {i for w,path in first.items() if w.array in made for i in path}
+    selected |= {i for i,op in enumerate(trace) if isinstance(op,Point) and op.statement in group.final_outputs}
+    local_names = {a.array for a in certificate.availability}
     caps = {(c.statement,c.local): c.cap for c in certificate.classes}
     resident, charged = set(), set()
     start = marks = phases = total = 0
     seen = set()
 
     def check(end):
-        local_addresses = {n:set() for n in p.intermediates}
+        local_addresses = {n:set() for n in local_names}
         buckets = {key:[] for key in caps}
         base = []
         for i, op in enumerate(trace[start:end],start):
-            if not isinstance(op,Point):
+            if not isinstance(op,Point) or op.statement not in certificate.support.statements:
                 continue
             words = p.words(op)
-            local = tuple(w.array for w in words[:-1] if w in reads[i] and reads[i][w][0]>=start)
+            local = tuple(w.array for w in words[:-1] if w.array in local_names and w in reads[i] and reads[i][w][0]>=start)
             for w in words[:-1]:
                 if w.array in local:
                     path = reads[i][w]
@@ -389,6 +396,52 @@ class JointProductsTests(unittest.TestCase):
                 self.assertLessEqual(proof.finite_bound(measured.peak).value,measured.traffic)
             self.assertEqual(seen,{(c.statement,c.local) for c in proof.classes})
             self.assertTrue(proof.scope.covers(frozenset(p.intermediates)))
+
+    def test_subgroup_counts_with_imports_and_exports(self):
+        chain = three_mm(2,3,2,3,2)
+        _, fanout, _ = forest_controls()
+        for p, members in ((chain, ("Y","C")), (fanout, ("X","C")), (chain, ("C",))):
+            strict = analyze_joint_products(p, statements=members)
+            for expand in (True,False):
+                proof = analyze_recursive_supply(p, statements=members, expand_imports=expand)
+                group = proof.base.group
+                protected = proof.scope.made_once
+                self.assertEqual(proof.support, group.supply_support() if expand else group)
+                self.assertEqual(strict.scope.made_once, group.intermediates)
+                trace = tuple(recursive_trace(p, protected=protected))
+                run = replay(p,None,p.total_words,trace,
+                             recomputation={n:n not in protected for n in p.intermediates})
+                for budget in (run.peak+1,2*run.peak,3*run.peak,run.traffic+p.work+run.peak):
+                    work,phases,_,marks = recursive_phase_evidence(p,trace,run.peak,budget,proof)
+                    self.assertEqual(work,group.work)
+                    self.assertEqual(marks,sum(p.tensors[n].size for n in (*group.produced_intermediates,*protected)))
+                    bound = proof.finite_bound(run.peak,budget=budget)
+                    self.assertEqual(bound.compulsory,p.compulsory)
+                    self.assertEqual(bound.lineage_marks,group.produced_intermediates)
+                    self.assertLessEqual(bound.full_phases,phases)
+                    self.assertLessEqual(bound.value,run.traffic)
+                self.assertLessEqual(proof.finite_bound(run.peak).value,run.traffic)
+            ordinary = tuple(emit_moves_for_grouped_updates(p, [(pt,) for n in p.statements for pt in p.points(n)]))
+            run = replay(p,None,p.total_words,ordinary,recomputation=False)
+            self.assertLessEqual(strict.finite_bound(run.peak).value,run.traffic)
+
+    def test_import_support_refuses_nonproducts_and_cycles(self):
+        p = three_mm(2,2,2,2,2)
+        _, y, c = p.statements.values()
+        nonproduct = Program(p.extents, (
+            Statement(Access("A","ik"),Access("B","ik"),Access("X","ik"),""),
+            y,c),p.outputs)
+        cyclic = Program(p.extents, (p.statement("X"),
+            Statement(Access("X","ik"),Access("A","kl"),Access("Y","il"),"k"), c),p.outputs)
+        for declaration,reason in ((nonproduct,"not a fresh"),(cyclic,"forest")):
+            with self.assertRaisesRegex(ValueError,reason):
+                analyze_recursive_supply(declaration,statements=("Y","C"))
+            conditional = analyze_recursive_supply(declaration,statements=("Y","C"),expand_imports=False)
+            self.assertEqual(conditional.scope.made_once,("X",))
+            self.assertFalse(conditional.scope.covers(frozenset({"X"})))
+            trace = tuple(recursive_trace(declaration,protected=("X",)))
+            run = replay(declaration,None,declaration.total_words,trace,recomputation={"X":False,"Y":True})
+            self.assertLessEqual(conditional.finite_bound(run.peak).value,run.traffic)
 
     def test_forest_base_shared_input_and_refuse_incidence_cycles(self):
         p = Program(dict(i=2,j=2,k=2,l=2,m=2), (

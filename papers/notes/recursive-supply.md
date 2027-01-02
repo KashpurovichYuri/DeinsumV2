@@ -159,3 +159,38 @@ reconstructs actual lineage occurrences, charged address unions,
 available complete rows/columns, and each local class count from
 the trace; numerical replay checks the same outputs as ordinary
 compute-once execution.
+
+## Subgroups of the original SDG (A7/A8)
+
+Use `statement_group(program, statements)` as a view, never a new
+Program with a different storage ledger. For strict product counts
+mark roots of all touched original intermediates, including imports;
+count only the chosen statement updates. For recursive supply, close
+over the imported intermediate producers and check that the support
+incidence graph is still a forest. Expand the availability recurrence
+over that support, but form counted update classes only for chosen
+statements and mark only their intermediate lineages. A support-only
+root need not be marked: its descendant used locally is bounded by
+the fully local stripe recurrence, and a nonlocal use is charged by
+entry or load. All original final roots can be charged against their
+mandatory final stores, even outside the group. No export becomes a
+mandatory store simply by crossing a group boundary.
+
+Alternatively, `expand_imports=False` stops at intermediate imports.
+Their roots are then marked once and subtracted in the correction,
+with an explicit compute-once restriction on those names. This
+alternative can apply even when an external producer is not a fresh
+matrix product, or when expanding it would create an incidence cycle.
+Both rules refuse touched in-place storage. All bounds are on traffic
+of the *whole original trace*, at its original compulsory floor;
+taking a maximum is valid, adding them is not justified.
+
+For the equal N=8 left 3MM chain at S=8, counting Y,C only gives 620
+strict, 497 expanded (all native permissions), or 532 with X protected.
+The expanded support includes X, but its work and root correction do
+not. These finite numbers are weaker than the full forest's 994/722;
+the purpose is to handle supported parts of otherwise unsupported
+programs. Tests audit marked phases on the entire trace, including
+checkpoint/restart, external imports and fan-out exports. The bulk
+limit requires all expanded producer depths >> sqrt(S), sufficient
+counted work, and a lower-order root correction.
