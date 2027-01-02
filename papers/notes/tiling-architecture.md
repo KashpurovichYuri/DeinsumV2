@@ -50,7 +50,7 @@ subsequent records/operations below are design, not yet API promises.
 |---|---|---|
 | Declaration and SDG (`model.py`, `graphs.py`) | Define domains, actual access versions, full storage roles and boundaries | Original Program and StatementGroup view; not a synthesized program |
 | Proof (`proofs.py`, certificate modules) | Derive phase cap, budget, finite bound and valid scope; optional continuous equality geometry | ProofSelection; no schedule, no residency claim, no fit search |
-| Geometry (`tiling.py`) | Specialize candidate equality shapes at S, record extent regime, propose integer sides | TileSeed references its exact ProofCandidate; never edits it. First adapter implemented for supported fresh single-statement boxes |
+| Geometry (`tiling.py`) | Specialize candidate equality shapes at S, record extent regime, propose integer sides | TileSeed references its exact ProofCandidate; never edits it. Adapter implemented for supported single-statement and per-stage group/ordered coordinate boxes |
 | Physical tile proposal (B1, next) | Choose per-statement free-axis box, stream/order-preserving cuts, local supply, and keep/spill choices; use geometry as hints, consider degree/extent constraints and shrink/alternative shapes | Candidate tile policies with provenance, clipping, intended residency, and requested permissions; distinguish analytic sufficient fit from measured peak |
 | Schedule lowering (`schedules.py`, later new policy adapter) | Instantiate policy over original full domains and preserve values across group boundaries | Whole-program Order / trace; existing BoxOrder and BoxSequence are starting points, not dependencies of the proof |
 | Validation and selection (`replay.py`, schedule evaluation) | Independently check update versions, completeness, permissions, peak, reads/writes and (on finite controls) numerical result | Validated upper bound; NoFit only describes searched family, Infeasible requires a witness |
@@ -65,6 +65,8 @@ subgroup. A useful schedule may come from a weaker certificate or
 a hand-proposed geometry. Future conditional sources need explicit
 premise checking, never promotion to unconditional proofs.
 
+The [einsum frontend](einsum-front-end.md) now builds arbitrary-rank
+contraction declarations and supplies these proof and geometry records.
 The planner will take a ProofSelection and a set of optional seeds,
 plus a search budget/policy; it should not require a particular proof
 type to generate baseline statement orders. Use full or clipped edge

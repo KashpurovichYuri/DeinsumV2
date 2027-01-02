@@ -32,6 +32,8 @@ because other notes, tests, the README and external links refer to them.
 | [Proof selection](proof-selection.md) | Unified native proof-only finite selection and explicit structural refusals |
 | [Recomputation contracts and LU](recomputation-contracts.md) | Version-level scope, fixed-CDAG SYRK, separate 2020 LU reference and open full factorization |
 | [Ordered writers and full factorization](ordered-writers.md) | Version graph, strict replay, full LU/Cholesky stage volumes and cross-writer terminal-role proof |
+| [Fixed-CDAG vertex proofs](vertex-projections.md) | Repeated-version replay, actual selected final lineages, address-union phase caps and weaker LU/Cholesky coefficients |
+| [Einsum frontend](einsum-front-end.md) | Explicit contraction-path declarations, proof selection and per-stage geometry |
 | [Tile and schedule architecture](tiling-architecture.md) | Proof-to-geometry-to-plan boundary, inner vs outer tiles and independent replay |
 
 ## 3. Paper controls and numerical evidence

@@ -117,3 +117,10 @@ the [vertex-level recomputation contract](../../.scratch/tickets/13a-symbolic-te
 and the S1 access/reuse intensity argument under repeated vertices;
 compare sequential and per-processor bounds separately. No RI-specific
 rule is needed.
+
+
+**Further update (2027-01-02):** the [fixed-CDAG vertex replay and
+address-union proof](vertex-projections.md) now permit repeated vertex
+executions, retain actual parent occurrences, and give a weaker
+recomputation-safe LU/Cholesky bound. The 2020 stronger S1/reuse argument
+remains a separate mathematical target.

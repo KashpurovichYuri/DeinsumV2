@@ -211,16 +211,13 @@ of GEMM, LU and Cholesky without increasing the row count.
 
 ## Next seam
 
-The next task is the version-vertex CDAG contract: explicit red and
-blue pebbles on Version (not Word), repeated vertex executions,
-final-output ancestry selection and independently replayable small
-witnesses. In that model multiple versions of the same physical
-address can be resident simultaneously and consume distinct words;
-the current physical overwrite and terminal-mark argument cannot
-simply be reused. Reproduce the 2020 LU generated-data/reuse lemma
-with checked selected occurrences, then investigate Cholesky and
-SYRK. Extend symbolic compulsory union, support general affine
-last writers, and integrate with proof selection and tiling only
-after naming those contracts. The finite version ledger is an
-oracle for these symbolic rules, not a required materialization
-step of the scalable engine.
+The [version-vertex contract and address-union proofs](vertex-projections.md)
+now implement explicit red/blue pebbles, actual occurrence ancestry,
+and weaker valid phase caps. They do not reuse the strict terminal-mark
+split. The unified selector and tile seed adapter accept both ordered
+contracts; the default floor uses individual projected image maxima.
+Next reproduce the 2020 generated-data/reuse lemma with checked
+selected occurrences, then investigate Cholesky and SYRK. Extend
+symbolic compulsory unions, general affine last writers and
+multiwriter group supply. The finite version ledger remains a small
+correctness oracle, not a required materialization step.
