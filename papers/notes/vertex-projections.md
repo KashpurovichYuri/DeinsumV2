@@ -82,14 +82,14 @@ final array, not the sum of overlapping images. If projection counting
 is refused, omit that image. The opt-in finite version ledger gives the
 exact floor on valid finite declarations.
 
-## Consequences
+## Address-union consequences (fallback)
 
 For the full two-stage LU trailing update, W = N(N-1)(2N-1)/6,
 all three roles use A, with strictly disjoint factor images. The
 vertex cap is X^(3/2)/2, not (X/3)^(3/2). For N >> sqrt(S),
 the corresponding leading lower bound is
 4 N^3/(9 sqrt(3S)), versus the strict role-separated 2 N^3/(3 sqrt(S)).
-The missing factor needs a new reuse proof, not a different optimizer.
+The separate first-terminal proof below recovers the missing factor.
 
 For full right-looking Cholesky, W = (N^3-N)/6; the strict reflected
 subset has leading N^3/6. The vertex cap on that subset is
@@ -101,6 +101,52 @@ bound. The earlier SYRK affine-line witness has its own reduced
 declaration and growth conditions; do not transfer it to Cholesky.
 For fresh GEMM, three distinct role unions give 2 I J K/sqrt(S)
 with a final-lineage root correction O(IJ) in the finite bound.
+
+## First-terminal marks: stronger cap under repeated vertices
+
+For initially backed coordinate roles with all writers consuming
+their prior same-address version, reuse the whole-writer symbolic
+finality checks in [ordered writers](ordered-writers.md).
+Count each mandatory logical update at its first execution.
+Mark each load/store and **the first execution of the terminal
+logical writer at each destination address**, at most B marks for
+B physical destination words.
+
+For address w that is both a counted destination and a factor in a
+phase, let t be the first counted update at w in that phase.
+By symbolic finality, the factor read uses the terminal logical
+version of w; by prior-consuming writers this terminal version
+depends on the logical update executed at t. Consequently, its
+first execution is no earlier than t and no later than the actual
+terminal-factor use in that phase. The first terminal execution
+is in the phase and pays for the extra charged role. Recomputed
+terminal copies cannot invalidate that ordering. All touched
+physical addresses have a paid prior ancestry as in the union
+proof; disjoint factor images or one merged factor union complete
+the charge. Thus the same role-separated cap applies under arbitrary
+fixed-vertex repeats, using first-terminal marks rather than a
+compute-once assumption. Every declared point must execute (our
+fixed-CDAG contract); this does not extend to reassociated graphs or
+unpaid assigning writers. If finality fails, keep the union fallback.
+
+The separate `analyze_vertex_terminal_roles` certificate retains
+the verified geometry, with scope not restricting repeat permissions
+and with `PhaseBound.terminal_marks` naming the marked storage.
+It gives LU 2N³/(3 sqrt(S)) and Cholesky N³/(3 sqrt(2S))
+in the same long-size regime as the strict geometry. At N=100,
+S=16 the union-only finite counts 63540 and 22072 become 154174
+and 47720 respectively. These agree with the strict finite counts,
+not necessarily with optimal transfer costs. The Cholesky factor
+alias gap persists even with this stronger repeated-version proof.
+
+This is a direct whole-CDAG sequential argument, not a claim to
+have proved the general producer-consumer Lemma 6/Equation 7 from
+the 2020 paper for arbitrary subgraphs. The LU normalized panel
+entry is terminal at its own address; its prior-consuming chain
+provides the address charge, and a first-terminal mark accounts for
+role overlap. No S1 traffic is added to the S2 estimate: division
+stores are already compulsory. The parallel per-rank bound and
+general generated-data reuse remain separate.
 
 ## Verification and limits
 
@@ -114,10 +160,11 @@ graph enumeration. They are finite tests of implementation, not a
 substitute for the argument above.
 
 `analyze_certified(program, S, contract="vertex")` selects only proofs
-valid for repeated vertices. `contract="physical"` additionally tries
-strict ordered role separation. Unknown domains and non-initial-backed
+valid for repeated vertices, including the first-terminal-role rule.
+`contract="physical"` retains the strict role proof. Unknown domains and non-initial-backed
 factor intermediates are explicit refusals; no multiwriter group supply
-proof yet. The next mathematical obligation is the 2020 LU S1
-generated-data/reuse lemma under selected actual occurrences and
-per-processor accounting; then general mixed supply and the
-Cholesky/SYRK discrepancy can be revisited without mixing contracts.
+proof yet. The next mathematical obligations are general multi-statement generated-data
+reuse, per-rank accounting and Cholesky attaining schedules. The
+first-terminal proof test recreates direct predecessors from older
+saved versions, independently audits first-terminal phase marks, and
+checks role-cardinality sums as well as cap floors and total traffic.

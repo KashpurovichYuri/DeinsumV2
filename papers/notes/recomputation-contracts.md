@@ -24,7 +24,7 @@ whenever its graph, costs and schedule are included in that set.
 | Declaration | Where can recomputation matter? |
 |---|---|
 | Triangular SYRK, reduced | A and original C are inputs; C is a protected output. No intermediate tensor exists. Native permission does not change legal traces. Even with arbitrary repeated vertices of the **same fixed ordered CDAG**, selected final-output lineages give the same leading bound (below). |
-| Reduced LU and Cholesky | The single in-place array A is protected, so native permission cannot change legal traces. In a version-level pebbling the partly updated entries and completed factors can be recomputed if their predecessors are available. Factor reuse/accumulator role changes may no longer be charged with one finalization per address across all occurrences. The existing bound assumes protected chains; a new proof is required. |
+| Reduced LU and Cholesky | The single in-place array A is protected, so native permission cannot change legal traces. In a version-level pebbling the partly updated entries and completed factors can be recomputed if their predecessors are available. Mark the **first** terminal execution per address and count first executions of required updates: the new terminal-role proof preserves the strict role cap without prohibiting repeats. General nonterminal roles still use the weaker union rule. |
 | 2MM / 3MM fork | Native permits fresh reducing intermediates to restart. The [selected-lineage mixed proof](joint-mixed-supply.md) accounts for it without subtracting unlimited roots. |
 | Full source factorizations | Divisions, diagonal reductions and sqrt introduce further value vertices/roles, currently absent from the reduced declaration. No general version-level recomputation or source-equivalence claim. |
 
@@ -53,8 +53,7 @@ same word-count and memory convention (an extra O(1) scratch word
 for a non-overwriting vertex move does not change the growing-q
 limit). The matching asymptotic family is in [shared-factor-gap.md](shared-factor-gap.md).
 
-This is a mathematical extension, not an implemented arbitrary-
-version replay. It does not settle full source/DaCe, alternative
+This extension is now backed by implemented fixed-CDAG vertex replay and symbolic address-union proof. It does not settle full source/DaCe, alternative
 CDAGs for algebraically reassociated reductions, or Cholesky.
 For the latter the factor and destination roles can overlap at
 distinct versions, and a local phase counterexample is not a
@@ -112,11 +111,18 @@ now provide the complete interleaved S1/S2 right-looking LU declaration,
 exact stage volumes, strict physical replay and a symbolic cross-writer
 terminal-factor proof reproducing the sequential leading S2 coefficient.
 The full right-looking Cholesky declaration retains the weaker constant.
-The previous reduced declarations above remain controls. **Next:**
-the [vertex-level recomputation contract](../../.scratch/tickets/13a-symbolic-terms/13-vertex-recomputation.md)
-and the S1 access/reuse intensity argument under repeated vertices;
-compare sequential and per-processor bounds separately. No RI-specific
-rule is needed.
+The previous reduced declarations above remain controls. **First-terminal update:** the [vertex-level proof](vertex-projections.md#first-terminal-marks-stronger-cap-under-repeated-vertices)
+now recovers the same sequential LU coefficient under arbitrary
+fixed-CDAG vertex repeats. Instead of importing Lemma 6 as a rule for
+the complete CDAG, count first occurrences and one first terminal
+mark per address; the previous-value chain supplies the normalized
+panel address even if that vertex is recomputed. Lemma 6 applies
+to subgraphs with the stated out-degree-one input premise; an S1
+operand in the whole factorization is produced by prior trailing
+updates and is not automatically a graph input. The direct proof
+avoids that substitution. No extra S1 term is added; the compulsory
+stores already include the panel. A general statement-composition
+and per-processor proof remains open.
 
 
 **Further update (2027-01-02):** the [fixed-CDAG vertex replay and

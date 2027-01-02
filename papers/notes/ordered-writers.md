@@ -213,11 +213,12 @@ of GEMM, LU and Cholesky without increasing the row count.
 
 The [version-vertex contract and address-union proofs](vertex-projections.md)
 now implement explicit red/blue pebbles, actual occurrence ancestry,
-and weaker valid phase caps. They do not reuse the strict terminal-mark
-split. The unified selector and tile seed adapter accept both ordered
+and weaker valid address-union caps. A separate first-terminal-mark
+proof now recovers the strict geometry under arbitrary vertex repeats,
+without transferring a compute-once scope. The unified selector and tile seed adapter accept both ordered
 contracts; the default floor uses individual projected image maxima.
-Next reproduce the 2020 generated-data/reuse lemma with checked
-selected occurrences, then investigate Cholesky and SYRK. Extend
+Next generalize generated-data/reuse beyond terminal roles and
+investigate attaining Cholesky schedules and end-to-end DaCe capture. Extend
 symbolic compulsory unions, general affine last writers and
 multiwriter group supply. The finite version ledger remains a small
 correctness oracle, not a required materialization step.
