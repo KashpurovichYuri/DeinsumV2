@@ -30,6 +30,7 @@ from .kernels.mttkrp import (
     store_x_then_tile_u,
 )
 from .model import Access, ImageSize, Move, Point, Program, Statement, Word
+from .ordered import OrderedProgram, Version, VersionGroup, VersionLedger, VersionUpdate, compile_versions
 from .replay import Replay, replay
 from .projections import AffinePairProjection, Translation1D, translated_inputs
 from .sweeps import RepeatedAssignments, SweepPoint, jacobi1d
@@ -49,6 +50,7 @@ from .tiling import TileSeed, propose_tile_seeds
 from .solvers import PROPOSERS, CoverProposer, HighsProposer, VertexProposer, cover_proposer
 
 __all__ = [
+    "OrderedProgram", "Version", "VersionGroup", "VersionLedger", "VersionUpdate", "compile_versions",
     "BOX_SIDE", "Access", "AccessEdge", "BoxOrder", "BoxSequence", "Candidate", "Certificate", "ChargedClass", "Cover", "CoverProposer", "DagExcerpt",
     "Dependency", "Group", "HighsProposer", "ImageSize", "Infeasible", "Miss", "Move", "NoFit", "Order", "Point", "Program", "PROPOSERS", "Replay",
     "EVERY_TRACE", "GroupCertificate", "PhaseLocal", "Report", "Scope", "SoapReference", "Statement", "StatementOrder",
